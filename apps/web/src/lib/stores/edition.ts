@@ -39,7 +39,9 @@ export const vocab = derived(
 /** Is this route segment ("library", "status", …) shown in this edition? */
 export const routeEnabled = derived(
   [edition, featureOverrides],
-  ([$e, $o]) => (segment: string) => surfaceEnabled($e, segment, $o),
+  ([$e, $o]) =>
+    (segment: string) =>
+      surfaceEnabled($e, segment, $o),
 );
 
 /** Filter + rename sidebar/top-nav entries (`link: "/library"`, `title`). */

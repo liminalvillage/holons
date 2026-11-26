@@ -91,7 +91,7 @@ const REWRITE_SOURCES = (() => {
 })();
 
 const REWRITE_RE = new RegExp(
-  `\\b(${REWRITE_SOURCES.map((r) => escapeRe(r.word)).join('|')})\\b`,
+  `(?<![/@#\\w])(${REWRITE_SOURCES.map((r) => escapeRe(r.word)).join('|')})\\b`,
   'gi',
 );
 

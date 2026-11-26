@@ -35,6 +35,11 @@ describe('localize', () => {
       'questionnaire, holonic, click the link',
     );
   });
+  it('leaves commands, handles and URL paths alone', () => {
+    expect(localize('Use /quests or https://x.io/quests for quests', 'business')).toBe(
+      'Use /quests or https://x.io/quests for tasks',
+    );
+  });
   it('fixes the article before introduced vowel sounds', () => {
     expect(localize('Join a holon as an ambassador, or a hologram', 'business')).toBe(
       'Join an organization as an admin, or a linked item',

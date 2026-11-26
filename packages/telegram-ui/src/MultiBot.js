@@ -5,6 +5,7 @@
 
 import 'dotenv/config';
 import { Telegraf, Markup } from 'telegraf';
+import { installEditionVocabulary } from '../utils/edition.js';
 import { Client, GatewayIntentBits,ActionRowBuilder, ButtonBuilder, ButtonStyle,Events } from 'discord.js';
 import MattermostClient from 'mattermost-client';
 
@@ -46,6 +47,9 @@ class MultiBot extends Telegraf {
 
         this.commands = {}
         this.userVoiceData = {};
+
+        // Business edition (HOLONS_EDITION=org): localize outgoing text. No-op for community.
+        installEditionVocabulary(this.telegram);
 
         // Debug: Log ALL updates at the very start
         this.use((ctx, next) => {
