@@ -28,12 +28,12 @@ if (!BOT_TOKEN) {
 let hs;
 async function getHS() {
   if (hs) return hs;
-  const { createHoloSphere, resolveRelays } =
-    await import('@holons/core/holosphere');
+  const { createHoloSphere } = await import('@holons/core/holosphere');
+  const { tenantFactoryOptions } = await import('@holons/core/tenant');
   hs = await createHoloSphere({
     appName: APP,
     privateKey: process.env.HOLOSPHERE_NSEC || null,
-    relays: resolveRelays(process.env.HOLOSPHERE_RELAYS),
+    ...tenantFactoryOptions({ env: process.env }),
     store: { adapter: 'memory' },
     awaitReady: true,
   });

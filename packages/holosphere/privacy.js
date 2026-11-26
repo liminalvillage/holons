@@ -37,6 +37,13 @@ import { roleSatisfies } from './capabilities.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 
 export const VAULT_LENS = '_vault';
+/**
+ * The holon-wide scope: `{ holon, lens: '*' }`. Its vault (`_vault/*`) makes
+ * every privatizable lens of the holon private under ONE key — what an
+ * organisation edition seals by default (see PRIVACY.md). A lens or card
+ * vault of its own still governs first (the more specific scope wins).
+ */
+export const HOLON_SCOPE = '*';
 export const GRANT_SUBJECT = 'holons/grant';
 export const GRANT_TYPE = 'holons/grant';
 export const GRANT_VERSION = 2;
@@ -181,6 +188,7 @@ export function createPrivacy(holo) {
     /** Can this lens be private at all? Throws with the reason when not. */
     function assertPrivatizable(holon, lens) {
         if (isGlobal(holon)) throw new Error(`privacy: a global table (${lens}) cannot be private`);
+        if (String(lens) === HOLON_SCOPE) return;
         if (NEVER_PRIVATE.includes(String(lens))) throw new Error(`privacy: lens '${lens}' cannot be private`);
         if (holo.isAppendLens?.(lens)) throw new Error(`privacy: lens '${lens}' is an append-only log and cannot be private`);
         if (store().wire?.isStandardPrimary?.(lens)) throw new Error(`privacy: lens '${lens}' is carried on a standard Nostr kind and cannot be private`);
@@ -249,7 +257,12 @@ export function createPrivacy(holo) {
             if (vaultRecord(s)) return s;
         }
         const l = { holon: h, lens };
-        return vaultRecord(l) ? l : null;
+        if (vaultRecord(l)) return l;
+        // The holon-wide vault covers every lens that can be private at all;
+        // the machinery (settings, _members, _vault…) stays in the clear.
+        if (String(lens) === HOLON_SCOPE || !privatizable(h, lens)) return null;
+        const all = { holon: h, lens: HOLON_SCOPE };
+        return vaultRecord(all) ? all : null;
     }
 
     /** Is this address private (an item, or the lens as a whole)? */
@@ -274,6 +287,42 @@ export function createPrivacy(holo) {
         return out;
     }
 
+    /**
+     * Must a write at (holon, lens) go out sealed? The deployment's policy
+     * (`config.privacy.sealByDefault`: `true`, or `(holon, lens) => boolean`)
+     * — an organisation edition turns it on so nothing privatizable ever
+     * reaches a relay in the clear. Globals and the never-private machinery
+     * are exempt: they cannot be sealed at all.
+     */
+    function requiresSeal(holon, lens) {
+        const policy = holo.config?.privacy?.sealByDefault;
+        if (!policy || !privatizable(holon, lens) || String(lens) === HOLON_SCOPE) return false;
+        if (typeof policy === 'function') {
+            try { return !!policy(String(holon), String(lens)); } catch { return true; }   // fail closed
+        }
+        return policy === true;
+    }
+
+    /**
+     * Seal-by-default's escape hatch: ask the deployment's
+     * `config.privacy.autoSeal(holon)` hook to seal a holon a write found
+     * unsealed. One attempt in flight per holon; resolves whether the hook
+     * says the holon is sealed now. No hook → false (the write is refused).
+     */
+    const autoSealing = new Map();
+    function autoSeal(holon) {
+        const hook = holo.config?.privacy?.autoSeal;
+        if (typeof hook !== 'function' || isGlobal(holon)) return Promise.resolve(false);
+        const h = String(holon);
+        if (!autoSealing.has(h)) {
+            const p = (async () => {
+                try { return !!(await hook(h)); } catch (e) { console.warn('[privacy] auto-seal failed:', e?.message); return false; }
+            })().finally(() => autoSealing.delete(h));
+            autoSealing.set(h, p);
+        }
+        return autoSealing.get(h);
+    }
+
     /** Should a put at (holon, lens, id) be sealed? Loads the keys first. */
     async function shouldSeal(holon, lens, id) {
         if (!privatizable(holon, lens)) return false;
@@ -291,7 +340,8 @@ export function createPrivacy(holo) {
             if (!s) return null;
             try { return unsealSelf(sealed, s); } catch { return null; }
         }
-        const key = keys.get(kk({ holon, lens, item: id }, sealed.kid)) || keys.get(kk({ holon, lens }, sealed.kid));
+        const key = keys.get(kk({ holon, lens, item: id }, sealed.kid)) || keys.get(kk({ holon, lens }, sealed.kid))
+            || keys.get(kk({ holon, lens: HOLON_SCOPE }, sealed.kid));
         if (!key) return null;
         try { return unsealItem(sealed, key); } catch { return null; }
     }
@@ -362,7 +412,7 @@ export function createPrivacy(holo) {
                 const scope = scopeOfVaultId(holon, id);
                 if (scope && vaults.has(sk2(scope)) && !vaultRecord(scope)) {
                     vaults.delete(sk2(scope));
-                    store().rescan({ holon: scope.holon, lens: scope.lens });
+                    rescanScope(scope);
                 }
                 return;
             }
@@ -372,7 +422,7 @@ export function createPrivacy(holo) {
             const scope = scopeOfRecord(holon, id, item);
             if (!scope) return;
             if (id.startsWith(COPY_PREFIX)) installCopy(scope, item); else installVault(scope, item);
-            store().rescan({ holon: scope.holon, lens: scope.lens });
+            rescanScope(scope);
         }, { replay: false });
         vaultWatchers.set(holon, off);
     }
@@ -396,7 +446,7 @@ export function createPrivacy(holo) {
             watchVault(holon);
             for (const id of store().listKeys(holon, VAULT_LENS, { includeLocked: true })) {
                 const scope = scopeOfVaultId(holon, id);
-                if (!scope || scope.lens !== lens) continue;
+                if (!scope || (scope.lens !== lens && scope.lens !== HOLON_SCOPE)) continue;
                 const own = readOwnRecord(holon, id);
                 if (own && own.keys) installVault(scope, own);
             }
@@ -404,14 +454,15 @@ export function createPrivacy(holo) {
                 await holo._relaySync?.(me, VAULT_LENS, { await: true });
                 watchVault(me);
                 const prefix = `${COPY_PREFIX}${holon}:${lens}`;
+                const whole = `${COPY_PREFIX}${holon}:${HOLON_SCOPE}`;
                 for (const id of store().listKeys(me, VAULT_LENS, { includeLocked: true })) {
-                    if (id !== prefix && !id.startsWith(`${prefix}:`)) continue;
+                    if (id !== prefix && !id.startsWith(`${prefix}:`) && id !== whole) continue;
                     const copy = readOwnRecord(me, id);
                     const scope = copy ? scopeOfRecord(me, id, copy) : null;
                     if (copy && copy.keys && scope) installCopy(scope, copy);
                 }
             }
-            store().rescan({ holon, lens });
+            rescanScope({ holon, lens });
         })().catch((e) => { console.warn('[privacy] loading keys failed:', e?.message); });
         loaded.set(key, p);
         return p;
@@ -426,8 +477,12 @@ export function createPrivacy(holo) {
     /** Does a read of this lens need keys before it can show anything? */
     function wantsKeys(holon, lens) {
         if (isGlobal(holon) || !lens || lens === VAULT_LENS || !sk()) return false;
-        if (lockedScopes(holon)[lens]) return true;
-        for (const k of copies.keys()) if (k === `${holon}|${lens}` || k.startsWith(`${holon}|${lens}/`)) return true;
+        const locked = lockedScopes(holon);
+        if (locked[lens]) return true;
+        if (locked[HOLON_SCOPE] && privatizable(holon, lens)) return true;
+        for (const k of copies.keys()) {
+            if (k === `${holon}|${lens}` || k.startsWith(`${holon}|${lens}/`) || k === `${holon}|${HOLON_SCOPE}`) return true;
+        }
         return lockedPresent(holon, lens);
     }
 
@@ -512,10 +567,35 @@ export function createPrivacy(holo) {
         await holo.put(scope.holon, scope.lens, clean, { autoPropagate: false, disableHologramRedirection: true, _skipProjections: true });
     }
 
+    /**
+     * The lenses a scope's rewrite covers: its own, or — for the holon-wide
+     * scope — every privatizable lens the holon holds that no lens vault of
+     * its own governs (those keep their own key).
+     */
+    function lensesOf(scope) {
+        if (scope.lens !== HOLON_SCOPE) return [scope.lens];
+        return store().listLenses(scope.holon)
+            .filter((l) => l !== HOLON_SCOPE && privatizable(scope.holon, l) && !vaultRecord({ holon: scope.holon, lens: l }));
+    }
+
     async function rewriteScope(scope) {
-        const items = await ownItems(scope);
-        for (const item of items) await rewriteItem(scope, item);
-        return items.length;
+        let n = 0;
+        for (const lens of lensesOf(scope)) {
+            const s = lens === scope.lens ? scope : { holon: scope.holon, lens };
+            if (s !== scope) {
+                try { await holo._relaySync?.(s.holon, lens, { await: true }); } catch { /* local view */ }
+            }
+            const items = await ownItems(s);
+            for (const item of items) await rewriteItem(s, item);
+            n += items.length;
+        }
+        return n;
+    }
+
+    /** Re-decode what a scope covers (the whole holon for the holon-wide scope). */
+    function rescanScope(scope) {
+        if (scope.lens === HOLON_SCOPE) store().rescan({ holon: scope.holon });
+        else store().rescan({ holon: scope.holon, lens: scope.lens });
     }
 
     /**
@@ -548,7 +628,7 @@ export function createPrivacy(holo) {
             sent: opts.sent && typeof opts.sent === 'object' ? opts.sent : {},
         });
         const rewritten = await rewriteScope(scope);
-        store().rescan({ holon: scope.holon, lens: scope.lens });
+        rescanScope(scope);
         return { kid, rewritten };
     }
 
@@ -572,7 +652,7 @@ export function createPrivacy(holo) {
         }
         await tombstoneVault(scope);
         const rewritten = await rewriteScope(scope);
-        store().rescan({ holon: scope.holon, lens: scope.lens });
+        rescanScope(scope);
         return { rewritten };
     }
 
@@ -701,7 +781,7 @@ export function createPrivacy(holo) {
         // Our own vault copy: local-first, so it opens now and other devices recover it.
         const saved = await writeOwnRecord(me, copyId(scope), copy);
         installCopy(scope, saved);
-        store().rescan({ holon: scope.holon, lens: scope.lens });
+        rescanScope(scope);
         return { accepted: true, holon: scope.holon, lens: scope.lens, item: scope.item || null, kid: g.kid };
     }
 
@@ -752,7 +832,8 @@ export function createPrivacy(holo) {
     return {
         VAULT_LENS,
         unseal,
-        scopeOf, isPrivate, lockedScopes, wantsKeys, shouldSeal, privatizable, assertPrivatizable,
+        HOLON_SCOPE,
+        scopeOf, isPrivate, lockedScopes, wantsKeys, shouldSeal, requiresSeal, autoSeal, privatizable, assertPrivatizable,
         ensureKeys, seal,
         owned, ownedScopes,
         /** Does this identity hold a usable key for the scope (as owner or reader)? */
@@ -769,4 +850,4 @@ export function createPrivacy(holo) {
     };
 }
 
-export default { createPrivacy, parseGrant, normScope, vaultId, copyId, scopeOfVaultId, VAULT_LENS, GRANT_SUBJECT, NEVER_PRIVATE };
+export default { createPrivacy, parseGrant, normScope, vaultId, copyId, scopeOfVaultId, VAULT_LENS, HOLON_SCOPE, GRANT_SUBJECT, NEVER_PRIVATE };

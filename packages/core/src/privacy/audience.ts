@@ -12,6 +12,8 @@ import type { HoloSphere } from 'holosphere';
 import { holonReaders } from './readers.js';
 import { assertPrivatizable, audienceTag, holonOfTag, holonsOf, isPubkeyHolonId, normScope } from './scope.js';
 import type { Audience, AudienceEntry, AudienceTag, LockedScopes, Scope, SyncReport } from './types.js';
+import { HOLON_SCOPE } from './types.js';
+import { tenantOf } from '../tenant/policy.js';
 
 type PrivacyHost = HoloSphere & {
   isAppendLens?: (lens: string) => boolean;
@@ -195,4 +197,36 @@ export async function takeOver(hs: HoloSphere, scope: Scope): Promise<Audience> 
   await p.ensureKeys(s.holon, s.lens);
   if (!p.owned(s)) await p.unlock(s);
   return lock(hs, s);
+}
+
+/**
+ * Seal a whole holon: every lens that can be private, now and later, under
+ * one holon key handed to the holon's readers (its members). Existing
+ * records are rewritten sealed. Idempotent. What an organisation tenant does
+ * to every holon it founds; any holon may opt in.
+ */
+export async function sealHolon(hs: HoloSphere, holonId: string): Promise<Audience> {
+  return lock(hs, { holon: String(holonId ?? '').trim(), lens: HOLON_SCOPE });
+}
+
+/** Is the whole holon sealed (its holon-wide scope exists)? */
+export async function isHolonSealed(hs: HoloSphere, holonId: string): Promise<boolean> {
+  return isLocked(hs, { holon: String(holonId ?? '').trim(), lens: HOLON_SCOPE });
+}
+
+/**
+ * Under a tenant that seals by default, make sure a holon this identity may
+ * seal is sealed before anything is written to it — the hook for a holon
+ * that came into being without `createHolon` (a personal holon on first
+ * login, a holon adopted from before the tenant). Returns whether the holon
+ * is sealed afterwards; a community instance, or a holon this key may not
+ * lock, is left as it is (its writes are then refused, never sent plain).
+ */
+export async function ensureHolonSealed(hs: HoloSphere, holonId: string): Promise<boolean> {
+  const holon = String(holonId ?? '').trim();
+  if (!holon || !tenantOf(hs).sealByDefault) return false;
+  if (await isHolonSealed(hs, holon)) return true;
+  if (!privacyOf(hs).may(holon, 'privacy.lock')) return false;
+  await sealHolon(hs, holon);
+  return true;
 }

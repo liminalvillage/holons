@@ -13,6 +13,7 @@ import {
   resolveRelays,
   signerFromSecretKey,
 } from '@holons/core/holosphere';
+import { tenantFactoryOptions } from '@holons/core/tenant';
 import { getOrCreateKey } from '../utils/key-storage.js';
 import { generateSecretKey, getPublicKey } from 'nostr-tools';
 import { cellToLatLng } from 'h3-js';
@@ -91,11 +92,12 @@ export default function createHoloSphere(appName, options = {}) {
       getOrCreateKey(resolvedAppName, generatePrivateKey)
   );
 
-  const relays = resolveRelays(
-    Array.isArray(relaysOption) && relaysOption.length
-      ? relaysOption
-      : process.env.HOLOSPHERE_RELAYS
-  );
+  // The relays and, for an organisation tenant (HOLONS_EDITION=org…), its
+  // profile: own relay, NIP-42 AUTH, sealed by default, nothing public.
+  const { relays, tenant } = tenantFactoryOptions({
+    env: process.env,
+    relays: Array.isArray(relaysOption) ? relaysOption : null,
+  });
   const store = storeOption || {
     adapter: 'file',
     dir: process.env.HOLOSPHERE_STORE_DIR || './holosphere-store',
@@ -135,6 +137,7 @@ export default function createHoloSphere(appName, options = {}) {
     appName: resolvedAppName,
     privateKey,
     relays,
+    ...(tenant ? { tenant } : {}),
     store,
     // Shifts are NOT carried on the kind-30078 envelope: occurrences, signups
     // and the identity directory are the standard NIP-52 / kind-31926 events

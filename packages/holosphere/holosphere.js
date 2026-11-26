@@ -172,6 +172,9 @@ class HoloSphere {
             reverseSync: cfg.nostr?.reverseSync,
             trustedAuthors: cfg.nostr?.trustedAuthors,
             reverseLookbackSec: cfg.nostr?.reverseLookbackSec,
+            // NIP-42: relays that guard reads/writes get our signed AUTH.
+            auth: cfg.nostr?.auth,
+            authSigner: cfg.nostr?.authSigner,
         });
         // Subscriptions taken before the wire was up hold their watch now.
         for (const w of this._relayWatches.values()) {

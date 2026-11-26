@@ -81,9 +81,17 @@ const BY_ID: Record<string, FeatureDef> = Object.fromEntries(
 /** Admin overrides, as stored on the holon settings doc (`settings.features`). */
 export type FeatureOverrides = Partial<Record<FeatureId, boolean>>;
 
-/** Coerce an arbitrary value to an Edition (unknown → undefined). */
+/**
+ * Coerce an arbitrary value to an Edition (unknown → undefined). The one
+ * parser every surface uses (env, settings, tenant profile, auth policy);
+ * `organisation`/`organization`/`business` are accepted spellings of `org`.
+ */
 export function parseEdition(value: unknown): Edition | undefined {
-  return value === 'community' || value === 'org' ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const v = value.trim().toLowerCase();
+  if (v === 'community') return 'community';
+  if (v === 'org' || v === 'organisation' || v === 'organization' || v === 'business') return 'org';
+  return undefined;
 }
 
 /**

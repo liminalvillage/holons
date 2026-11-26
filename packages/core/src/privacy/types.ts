@@ -83,6 +83,14 @@ export const GRANT_SUBJECT = 'holons/grant';
 export const GRANT_TYPE = 'holons/grant';
 export const GRANT_VERSION = 2;
 
+/**
+ * The holon-wide scope's lens: `{ holon, lens: '*' }` seals every lens of a
+ * holon that can be private under ONE key — what an organisation tenant
+ * seals each holon with (see `sealHolon`). A lens or card locked on its own
+ * keeps its own key.
+ */
+export const HOLON_SCOPE = '*';
+
 /** Lenses that can never be private (the machinery itself, or public by design). */
 export const NEVER_PRIVATE_LENSES: readonly string[] = Object.freeze([
   'settings', '_vault', '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims',

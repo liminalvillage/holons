@@ -5,7 +5,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { browser } from '$app/environment';
-	import { createHoloSphere, resolveEnforce, resolveRelays } from '@holons/core/holosphere';
+	import { createHoloSphere, resolveEnforce } from '@holons/core/holosphere';
+	import { tenantFactoryOptions } from '@holons/core/tenant';
 	import { hexToBytes } from '@noble/hashes/utils';
 	import Layout from '../dashboard/Layout.svelte';
 	import Splash from '../components/Splash.svelte';
@@ -391,7 +392,9 @@
 		//   VITE_HOLOSPHERE_PROJECTIONS = all (default) | off | quests,…
 		// Every write is signed by the user's key and published; there is no
 		// signing mode to pick.
-		const relays = resolveRelays(import.meta.env.VITE_HOLOSPHERE_RELAYS);
+		// The relays and, for an organisation tenant (VITE_HOLONS_EDITION=org…),
+		// its profile: own relay, NIP-42 AUTH, sealed by default, nothing public.
+		const tenantOptions = tenantFactoryOptions({ prefix: 'VITE_', env: import.meta.env });
 		// Standard-kind projections (on for every lens by default): writes are
 		// ALSO published as their standard Nostr kind next to the 30078 record. The logged-in user's own
 		// key signs their kind-0 profile / RSVPs; nobody else's. See
@@ -432,7 +435,7 @@
 		holosphere = await createHoloSphere({
 			appName: environmentName,
 			privateKey: hexToBytes(privateKey),
-			relays,
+			...tenantOptions,
 			store: { adapter: 'indexeddb' },
 			// Core registers its append-only logs (fund claims, mints, rights,
 			// votes — kind 1808) itself; entries are signed here with the member's
@@ -448,7 +451,7 @@
 		if (holosphere.client) {
 			console.log("HoloSphere Public Key:", holosphere.client.publicKey);
 		}
-		console.log(`[holosphere] ${relays.length} relay(s)`);
+		console.log(`[holosphere] ${tenantOptions.relays.length} relay(s)`);
 
 		if (typeof window !== 'undefined') {
 			// Direct delete escape hatch for known-bad keys, e.g.

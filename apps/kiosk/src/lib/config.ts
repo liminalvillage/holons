@@ -23,10 +23,11 @@ import {
   isWindowPreset,
   type FlowsWindowChoice,
 } from "@holons/core/flows";
+import { resolveEnforce } from "@holons/core/holosphere";
 import {
-  resolveEnforce,
-  resolveRelays as coreResolveRelays,
-} from "@holons/core/holosphere";
+  tenantFactoryOptions,
+  type TenantFactoryOptions,
+} from "@holons/core/tenant";
 import type { TaskSort } from "./data";
 
 const HOLON_KEY = "kiosk_holon";
@@ -229,12 +230,14 @@ export function resolveEnforceReads(): boolean {
   );
 }
 
-export function resolveRelays(): string[] {
-  const env =
-    (import.meta.env.VITE_KIOSK_RELAYS as string | undefined) ||
-    (import.meta.env.VITE_HOLOSPHERE_RELAYS as string | undefined) ||
-    "";
-  return coreResolveRelays(String(env));
+export function resolveTenantOptions(): TenantFactoryOptions {
+  // The tenant profile (VITE_HOLONS_EDITION=org…: own relay, NIP-42 AUTH,
+  // sealed by default) comes along with the relays.
+  return tenantFactoryOptions({
+    prefix: "VITE_",
+    env: import.meta.env,
+    relays: (import.meta.env.VITE_KIOSK_RELAYS as string | undefined) || null,
+  });
 }
 
 /** Resolve the holon id this kiosk displays, or null if not configured. */

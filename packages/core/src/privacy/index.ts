@@ -11,13 +11,30 @@
  * group holon's NIP-29 state) and the holosphere hands those keys out as
  * NIP-17 grants. No surface ever sees or types a key.
  *
+ * A whole holon is sealed with `sealHolon` (the holon-wide scope, lens
+ * `HOLON_SCOPE`): what an organisation tenant does to every holon.
+ *
  * Verbs: `lock`, `unlock`, `share`, `unshare`; `audience` to read; `sync`
  * when membership changed; `privacyOfHolon` for the flags alone;
  * `unsharedOutbound`/`shareWithPartner` when federating (a link hands out no key).
  * See packages/holosphere/PRIVACY.md.
  */
 
-export { audience, isLocked, lock, privacyOfHolon, share, sync, syncScope, takeOver, unlock, unshare } from './audience.js';
+export {
+  audience,
+  ensureHolonSealed,
+  isHolonSealed,
+  isLocked,
+  lock,
+  privacyOfHolon,
+  sealHolon,
+  share,
+  sync,
+  syncScope,
+  takeOver,
+  unlock,
+  unshare,
+} from './audience.js';
 export { lensesToShare, shareWithPartner, unsharedOutbound } from './partner.js';
 export { holonReaders, type HolonReadersOptions } from './readers.js';
 export {
@@ -33,6 +50,7 @@ export {
   GRANT_SUBJECT,
   GRANT_TYPE,
   GRANT_VERSION,
+  HOLON_SCOPE,
   NEVER_PRIVATE_LENSES,
   type Audience,
   type AudienceEntry,

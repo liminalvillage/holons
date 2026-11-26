@@ -381,6 +381,23 @@ export async function put(holoInstance, holon, lens, data, password = null, opti
             && await holoInstance._privacy.shouldSeal(wireHolon, targetLens, String(targetKey))) {
             sealedContent = JSON.stringify(await holoInstance._privacy.seal(wireHolon, targetLens, dataToStore));
         }
+        // Sealed by default (an organisation edition): a privatizable write
+        // that found no scope to seal it under first asks the deployment's
+        // `privacy.autoSeal` hook to seal the holon (core: the holon-wide
+        // scope, when this identity may lock it), and is otherwise REFUSED —
+        // never sent in the clear. A tombstone stays plain; a local-only
+        // write never leaves.
+        if (!sealedContent && holoInstance._privacy && !isGlobal && dataToStore._deleted !== true && !options.local
+            && holoInstance._privacy.requiresSeal(wireHolon, targetLens)) {
+            if (await holoInstance._privacy.autoSeal(wireHolon)
+                && await holoInstance._privacy.shouldSeal(wireHolon, targetLens, String(targetKey))) {
+                sealedContent = JSON.stringify(await holoInstance._privacy.seal(wireHolon, targetLens, dataToStore));
+            }
+        }
+        if (!sealedContent && holoInstance._privacy && !isGlobal && dataToStore._deleted !== true && !options.local
+            && holoInstance._privacy.requiresSeal(wireHolon, targetLens)) {
+            throw new Error(`put: ${wireHolon}/${targetLens} is not sealed and this deployment seals every lens by default — seal the holon first (@holons/core/privacy sealHolon)`);
+        }
         if (sealedContent) commitOptions = { ...options, _content: sealedContent, _skipProjections: true };
         commit(holoInstance, wireHolon, targetLens, targetKey, dataToStore, commitOptions);
 

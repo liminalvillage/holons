@@ -32,6 +32,9 @@ import { GOVERNANCE_VOTES_LENS } from '../governance/votes.js';
 import type { ProjectionHook } from '../nostr/types.js';
 import { createReadAuthority, roleOfSync, type VouchContext } from './authority.js';
 import { assertNamespaceAllowed, defaultEnv, type EnvLike } from './env.js';
+import { tenantHoloSphereConfig } from '../tenant/policy.js';
+import { ensureHolonSealed } from '../privacy/audience.js';
+import type { TenantProfile } from '../tenant/profile.js';
 
 /**
  * Every append-only lens core writes (kind 1808): the protocol's own logs
@@ -100,6 +103,13 @@ export interface HoloSphereNostrOptions {
   reverseSync?: boolean;
   trustedAuthors?: (holon: string) => string[] | Promise<string[]>;
   reverseLookbackSec?: number;
+  /**
+   * NIP-42: relays to authenticate to when they challenge — `true` (all),
+   * a list of URLs, or a predicate. Default none; a tenant profile sets it.
+   */
+  auth?: boolean | string[] | ((relayUrl: string) => boolean);
+  /** Signs the kind-22242 AUTH event (default: the instance key). */
+  authSigner?: (template: { kind: number; created_at: number; tags: string[][]; content: string }) => unknown;
 }
 
 /**
@@ -167,6 +177,15 @@ export interface CreateHoloSphereOptions {
    * graph, as before — for tooling that must see everything.
    */
   enforce?: boolean;
+  /**
+   * The deployment's tenant profile (`resolveTenant` from
+   * `@holons/core/tenant`). Omitted = the community edition, unchanged. An
+   * `org` profile supplies the relays (unless `relays` is given), NIP-42
+   * AUTH to them, seal-by-default, and turns federation / H3 / standard-kind
+   * projections off unless the tenant enabled them. Carried on
+   * `config.tenant` so core domains can ask (`tenantOf`).
+   */
+  tenant?: TenantProfile;
 }
 
 /**
@@ -183,8 +202,22 @@ export function createHoloSphere(options: CreateHoloSphereOptions): HoloSphere;
 export function createHoloSphere(
   options: CreateHoloSphereOptions
 ): HoloSphere | Promise<HoloSphere> {
-  const { appName, privateKey, relays, store, nostr, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce } = options;
+  const { appName, privateKey, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce, tenant } = options;
   assertNamespaceAllowed(appName, options.env ?? defaultEnv());
+
+  // The tenant profile governs the wire: its relays (an explicit list still
+  // wins), AUTH to them, and whether standard-kind projections may leave.
+  const t = tenant ? tenantHoloSphereConfig(tenant) : null;
+  const relays = options.relays ?? t?.relays;
+  let nostr = options.nostr;
+  if (t) {
+    nostr = { ...(options.nostr ?? {}) };
+    if (nostr.auth === undefined) nostr.auth = t.auth;
+    if (!t.projections) {
+      nostr.projections = [];
+      nostr.reverseSync = false;
+    }
+  }
 
   // A lens that owns a standard kind needs the store to consume that kind.
   // Built here so no UI has to know the registry exists.
@@ -220,6 +253,22 @@ export function createHoloSphere(
         },
       }
     : {};
+  // Seal-by-default and the fan-out policy ride the holosphere's own
+  // config keys (privacy.sealByDefault, publication); see PRIVACY.md.
+  const instanceRef: { hs?: HoloSphere } = {};
+  const tenantCfg: Record<string, unknown> = t && tenant
+    ? {
+        tenant,
+        publication: t.publication,
+        privacy: {
+          ...((enforced as { privacy?: object }).privacy ?? {}),
+          sealByDefault: t.sealByDefault,
+          // A write that finds its holon unsealed seals it first (the
+          // holon-wide scope), when this identity may; else it is refused.
+          ...(t.sealByDefault ? { autoSeal: (holon: string) => (instanceRef.hs ? ensureHolonSealed(instanceRef.hs, holon) : false) } : {}),
+        },
+      }
+    : {};
   const config: Record<string, unknown> = {
     appName,
     ...(privateKey !== undefined ? { privateKey } : {}),
@@ -228,10 +277,12 @@ export function createHoloSphere(
     ...(nostr ? { nostr } : {}),
     ...(strict !== undefined ? { strict } : {}),
     ...enforced,
+    ...tenantCfg,
     ...(extra ?? {}),
   };
 
   const instance = new HoloSphere(config as any);
+  instanceRef.hs = instance;
   // The rule the reads enforce, reachable for a UI that wants to say where a
   // key stands (`writeAcceptance`) and for tests.
   if (authority) (instance as unknown as { _readAuthority?: unknown })._readAuthority = authority;

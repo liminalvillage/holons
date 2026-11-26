@@ -124,6 +124,26 @@ read stays read — nothing on a relay can un-read a message. A rotation over
 many items runs sequentially and advances `nextCreatedAt` one second per
 write.
 
+## The holon-wide scope and seal-by-default
+
+`{ holon, lens: '*' }` (`HOLON_SCOPE`) is a scope like any other: its vault
+`_vault/*` holds ONE key that covers every privatizable lens of the holon,
+present and future. A lens or card vault of its own still wins (the more
+specific scope governs). Locking it rewrites every lens the holon holds;
+grants and revocation work as for a lens.
+
+`config.privacy.sealByDefault` (`true` or `(holon, lens) => boolean`) makes
+a privatizable write that finds no scope to seal it under first call
+`config.privacy.autoSeal(holon)` (core: seal the holon-wide scope when this
+key may lock it) and, failing that, **throw** instead of publishing
+plaintext. Tombstones, `local` writes, globals and the never-private lenses
+below are exempt. `@holons/core/tenant` sets both for an organisation
+tenant (see docs/business/tenant-isolation.md).
+
+`config.publication = { federation, h3 }` (each default `true`) switches the
+cross-holon fan-outs off: `federate` throws, `propagate` skips partners
+and/or parent hexagons, home-hex mirrors stop.
+
 ## What is never private
 
 `settings`, `_vault`, `_members`, `users`, the global tables, append-only

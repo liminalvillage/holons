@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# One organisation tenant's own relay: strfry (storage) behind the NIP-42
+# gateway (the only public listener). Put TLS in front of the gateway:
+#   https/wss://relay.<tenant>.example → 127.0.0.1:7778
+#   cp allowlist.example.txt allowlist.txt   # then add the members' keys
+#   RELAY_URL=wss://relay.<tenant>.example docker compose up -d
+# See README.md. Nothing here is deployed by the repo.
+
+volumes:
+  strfry-db: {}
+
+services:
+  strfry:
+    build:
+      context: .
+      dockerfile: Dockerfile.strfry
+    command: ["relay", "--config=/etc/strfry.conf"]
+    environment:
+      ALLOWLIST_FILE: /app/allowlist.txt
+    volumes:
+      - strfry-db:/app/strfry-db
+      - ./allowlist.txt:/app/allowlist.txt:ro
+    # No published port: only the gateway reaches strfry.
+    expose:
+      - "7777"
+    restart: unless-stopped
+
+  gateway:
+    build: .
+    environment:
+      PORT: "7778"
+      UPSTREAM: ws://strfry:7777
+      RELAY_URL: ${RELAY_URL:?set RELAY_URL to the public wss:// URL}
+      ALLOWLIST_FILE: /app/allowlist.txt
+    volumes:
+      - ./allowlist.txt:/app/allowlist.txt:ro
+    ports:
+      - "127.0.0.1:7778:7778"
+    depends_on:
+      - strfry
+    restart: unless-stopped

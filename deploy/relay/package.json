@@ -1,0 +1,14 @@
+{
+  "name": "holons-tenant-relay",
+  "private": true,
+  "description": "NIP-42 gateway + strfry write policy for a Holons organisation tenant's own relay (see README.md). Not a workspace package.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "gateway": "node auth-gateway.mjs"
+  },
+  "dependencies": {
+    "nostr-tools": "2.23.5",
+    "ws": "^8.18.0"
+  }
+}
