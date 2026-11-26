@@ -45,3 +45,10 @@ the bot localizes outgoing message text at the `callApi` boundary.
 Add a `FeatureId` and its edition flags in `FEATURES`, map the tab/route id in
 `SURFACE_FEATURES`, and (for MCP) the tool-name prefix in
 `packages/mcp-ui/src/edition.ts`.
+
+## Sign-in
+
+`HOLONS_EDITION=org` (or `VITE_HOLONS_EDITION=org`) also makes sign-in
+custodial-only: email magic links and OIDC work accounts are on, raw-key,
+passkey and wallet logins are off, key export is hidden, and sessions are
+shorter. See [identity-custody.md](./identity-custody.md).
