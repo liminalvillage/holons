@@ -29,7 +29,15 @@ export { executeCommand, type ExecuteOptions } from './executor.js';
 // built-in commands on the shared registry as a side effect.
 export {
 	addToShoppingListCommand,
+	assignTaskCommand,
 	createTaskCommand,
+	listMyTasksCommand,
+	searchCommand,
+	updateTaskCommand,
+	type AssignTaskParams,
+	type ListMyTasksParams,
+	type SearchParams,
+	type UpdateTaskParams,
 	installBuiltInCommands,
 	logHoursCommand,
 	type AddToShoppingListParams,

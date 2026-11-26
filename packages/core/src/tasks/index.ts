@@ -15,3 +15,5 @@ export * from './completion-plan.js';
 export * from './completion-execute.js';
 export * from './stop.js';
 export * from './deletion.js';
+export * from './work.js';
+export * from './events.js';

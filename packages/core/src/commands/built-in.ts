@@ -10,6 +10,18 @@ import type { CommandContext, CommandError, CoreCommand } from './types.js';
 import { createTask } from '../tasks/creation.js';
 import { saveTaskToHolon } from '../tasks/persistence.js';
 import type { Quest } from '../tasks/types.js';
+import {
+	applyTaskWorkPatch,
+	assignTask,
+	myTasks,
+	resolveTaskStatuses,
+	unassignTask,
+	type TaskStatusDef,
+	type TaskWorkPatch
+} from '../tasks/work.js';
+import { assignmentEvents, emitTaskEvents, type TaskEventSink } from '../tasks/events.js';
+import { readHolonSettings } from '../settings/persistence.js';
+import { searchHolon, type SearchKind } from '../search/index.js';
 
 // ---------- shared helpers ----------
 
@@ -91,6 +103,59 @@ function validateBy(
 	};
 }
 
+// ---------- work-management helpers ----------
+
+const WORK_FIELDS_SCHEMA = {
+	assignees: { type: 'array', items: { type: 'string' }, description: 'Member ids responsible' },
+	priority: { type: 'string', enum: ['none', 'low', 'medium', 'high', 'urgent'] },
+	dueDate: { type: 'string', description: 'YYYY-MM-DD (due end of day) or ISO instant; "" clears' },
+	projectId: { type: 'string' },
+	workflowStatus: { type: 'string', description: "Key from the holon's task statuses" }
+};
+
+/** Notifications consumers register a sink on `ctx.extra.taskEventSink`. */
+function sinkFrom(ctx: CommandContext): TaskEventSink | undefined {
+	const s = ctx.extra?.taskEventSink;
+	return typeof s === 'function' ? (s as TaskEventSink) : undefined;
+}
+
+type StoreLike = {
+	get?: (h: string, l: string, k?: string) => Promise<unknown>;
+	getAll?: (h: string, l: string) => Promise<unknown>;
+	put?: (h: string, l: string, v: unknown) => Promise<unknown>;
+};
+
+async function statusesFor(ctx: CommandContext, holonId: string): Promise<TaskStatusDef[]> {
+	if (!ctx.holosphere) return resolveTaskStatuses();
+	try {
+		return resolveTaskStatuses(
+			await readHolonSettings(ctx.holosphere as Parameters<typeof readHolonSettings>[0], holonId)
+		);
+	} catch {
+		return resolveTaskStatuses();
+	}
+}
+
+function requireStore(ctx: CommandContext): StoreLike {
+	if (!ctx.holosphere) throw new Error('This command needs a holosphere in the context');
+	return ctx.holosphere as StoreLike;
+}
+
+async function loadTask(ctx: CommandContext, holonId: string, taskId: string): Promise<Quest> {
+	const task = (await requireStore(ctx).get?.(holonId, 'quests', taskId)) as Quest | null;
+	if (!task) throw new Error(`Task ${taskId} not found in ${holonId}`);
+	return task;
+}
+
+async function saveTask(ctx: CommandContext, holonId: string, task: Quest): Promise<void> {
+	const ok = await saveTaskToHolon(
+		ctx.holosphere as import('../tasks/types.js').HoloSphereLike,
+		holonId,
+		task
+	);
+	if (!ok) throw new Error(`Failed to save task ${task.id}`);
+}
+
 // ---------- createTask ----------
 
 /** Task ids must not contain underscores (Telegram callback_data parsing). */
@@ -107,7 +172,7 @@ function initiatorFromContext(ctx: CommandContext, holonId: string): Quest['init
 	};
 }
 
-export interface CreateTaskParams {
+export interface CreateTaskParams extends TaskWorkPatch {
 	holonId: string;
 	title: string;
 	description?: string;
@@ -129,7 +194,8 @@ export const createTaskCommand: CoreCommand<CreateTaskParams, CreateTaskResult> 
 			holonId: { type: 'string' },
 			title: { type: 'string' },
 			description: { type: 'string' },
-			location: { type: 'string' }
+			location: { type: 'string' },
+			...WORK_FIELDS_SCHEMA
 		}
 	},
 	validate: validateBy((p) => {
@@ -137,7 +203,7 @@ export const createTaskCommand: CoreCommand<CreateTaskParams, CreateTaskResult> 
 		requireString(p, 'title');
 	}),
 	async execute(params, ctx: CommandContext) {
-		const task = createTask({
+		let task = createTask({
 			holonId: params.holonId,
 			title: params.title,
 			initiator: initiatorFromContext(ctx, params.holonId)
@@ -145,6 +211,14 @@ export const createTaskCommand: CoreCommand<CreateTaskParams, CreateTaskResult> 
 		task.id = generateTaskId();
 		if (params.description) task.description = params.description;
 		if (params.location) task.location = params.location;
+		const { holonId: _h, title: _t, description: _d, location: _l, ...work } = params;
+		if (Object.values(work).some((v) => v !== undefined)) {
+			task = applyTaskWorkPatch(task, work, await statusesFor(ctx, params.holonId));
+		}
+		await emitTaskEvents(
+			sinkFrom(ctx),
+			assignmentEvents(params.holonId, null, task, { by: ctx.userId })
+		);
 
 		let persisted = false;
 		if (ctx.holosphere) {
@@ -252,6 +326,172 @@ export const addToShoppingListCommand: CoreCommand<AddToShoppingListParams, unkn
 	}
 };
 
+// ---------- updateTask ----------
+
+export interface UpdateTaskParams extends TaskWorkPatch {
+	holonId: string;
+	taskId: string;
+	title?: string;
+	description?: string;
+}
+
+export const updateTaskCommand: CoreCommand<UpdateTaskParams, { task: Quest }> = {
+	name: 'updateTask',
+	description: 'Update a task: title, description, assignees, priority, due date, project, status',
+	paramsSchema: {
+		type: 'object',
+		required: ['holonId', 'taskId'],
+		properties: {
+			holonId: { type: 'string' },
+			taskId: { type: 'string' },
+			title: { type: 'string' },
+			description: { type: 'string' },
+			...WORK_FIELDS_SCHEMA
+		}
+	},
+	validate: validateBy((p) => {
+		requireString(p, 'holonId');
+		requireString(p, 'taskId');
+	}),
+	async execute(params, ctx: CommandContext) {
+		const { holonId, taskId, title, description, ...work } = params;
+		const before = await loadTask(ctx, holonId, taskId);
+		let task: Quest = { ...before };
+		if (title !== undefined) task.title = title;
+		if (description !== undefined) task.description = description;
+		task = applyTaskWorkPatch(task, work, await statusesFor(ctx, holonId));
+		await saveTask(ctx, holonId, task);
+		await emitTaskEvents(
+			sinkFrom(ctx),
+			assignmentEvents(holonId, before, task, { by: ctx.userId })
+		);
+		return { task };
+	}
+};
+
+// ---------- assignTask ----------
+
+export interface AssignTaskParams {
+	holonId: string;
+	taskId: string;
+	userId: string;
+	/** Remove instead of add. */
+	unassign?: boolean;
+}
+
+export const assignTaskCommand: CoreCommand<AssignTaskParams, { task: Quest }> = {
+	name: 'assignTask',
+	description: 'Assign (or unassign) a member to a task',
+	paramsSchema: {
+		type: 'object',
+		required: ['holonId', 'taskId', 'userId'],
+		properties: {
+			holonId: { type: 'string' },
+			taskId: { type: 'string' },
+			userId: { type: 'string' },
+			unassign: { type: 'boolean' }
+		}
+	},
+	validate: validateBy((p) => {
+		requireString(p, 'holonId');
+		requireString(p, 'taskId');
+		requireString(p, 'userId');
+	}),
+	async execute(params, ctx: CommandContext) {
+		const before = await loadTask(ctx, params.holonId, params.taskId);
+		const task = params.unassign
+			? unassignTask(before, params.userId)
+			: assignTask(before, params.userId);
+		await saveTask(ctx, params.holonId, task);
+		await emitTaskEvents(
+			sinkFrom(ctx),
+			assignmentEvents(params.holonId, before, task, { by: ctx.userId })
+		);
+		return { task };
+	}
+};
+
+// ---------- listMyTasks ----------
+
+export interface ListMyTasksParams {
+	holonId: string;
+	/** Defaults to the invoking user. */
+	userId?: string;
+	includeParticipating?: boolean;
+}
+
+export const listMyTasksCommand: CoreCommand<ListMyTasksParams, { tasks: Quest[] }> = {
+	name: 'listMyTasks',
+	description: 'Open tasks assigned to a member, soonest due first',
+	paramsSchema: {
+		type: 'object',
+		required: ['holonId'],
+		properties: {
+			holonId: { type: 'string' },
+			userId: { type: 'string' },
+			includeParticipating: { type: 'boolean' }
+		}
+	},
+	validate: validateBy((p) => {
+		requireString(p, 'holonId');
+	}),
+	async execute(params, ctx: CommandContext) {
+		const userId = params.userId ?? ctx.userId;
+		if (!userId) throw new Error('userId is required (or an invoking user in context)');
+		const all = ((await requireStore(ctx).getAll?.(params.holonId, 'quests')) ?? []) as Quest[];
+		const tasks = myTasks(
+			all.filter((t) => t && !t._deleted),
+			userId,
+			{
+				includeParticipating: params.includeParticipating,
+				statuses: await statusesFor(ctx, params.holonId)
+			}
+		);
+		return { tasks };
+	}
+};
+
+// ---------- search ----------
+
+export interface SearchParams {
+	holonId: string;
+	query: string;
+	kinds?: SearchKind[];
+	limit?: number;
+}
+
+export const searchCommand: CoreCommand<SearchParams, { hits: unknown[] }> = {
+	name: 'search',
+	description: "Text search across a holon's tasks, events, library, checklists and notes",
+	paramsSchema: {
+		type: 'object',
+		required: ['holonId', 'query'],
+		properties: {
+			holonId: { type: 'string' },
+			query: { type: 'string' },
+			kinds: {
+				type: 'array',
+				items: { type: 'string', enum: ['task', 'event', 'library', 'checklist', 'note'] }
+			},
+			limit: { type: 'number', minimum: 1 }
+		}
+	},
+	validate: validateBy((p) => {
+		requireString(p, 'holonId');
+		requireString(p, 'query');
+	}),
+	async execute(params, ctx: CommandContext) {
+		const store = requireStore(ctx);
+		const hits = await searchHolon(
+			{ getAll: (h, l) => store.getAll!(h, l) },
+			params.holonId,
+			params.query,
+			{ kinds: params.kinds, limit: params.limit }
+		);
+		return { hits };
+	}
+};
+
 // ---------- registration ----------
 
 let installed = false;
@@ -266,6 +506,10 @@ export function installBuiltInCommands(): void {
 	commandRegistry.replace(createTaskCommand as CoreCommand);
 	commandRegistry.replace(logHoursCommand as CoreCommand);
 	commandRegistry.replace(addToShoppingListCommand as CoreCommand);
+	commandRegistry.replace(updateTaskCommand as CoreCommand);
+	commandRegistry.replace(assignTaskCommand as CoreCommand);
+	commandRegistry.replace(listMyTasksCommand as CoreCommand);
+	commandRegistry.replace(searchCommand as CoreCommand);
 	installed = true;
 }
 

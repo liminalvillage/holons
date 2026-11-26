@@ -72,6 +72,16 @@ export interface Quest {
   created?: string;
   initiator?: QuestInitiator;
 
+  // Work management (see ./work.ts). All optional; absent = unchanged behavior.
+  /** Member ids responsible for the task (asked, not credited — unlike participants). */
+  assignees?: string[];
+  priority?: 'none' | 'low' | 'medium' | 'high' | 'urgent';
+  /** Bare `YYYY-MM-DD` (due end of that local day) or ISO instant, like `when`. */
+  dueDate?: string;
+  projectId?: string;
+  /** Key into the holon's task statuses; independent of the lifecycle `status`. */
+  workflowStatus?: string;
+
   // Ordering / dependencies.
   orderIndex?: number;
   dependencies?: string[];
