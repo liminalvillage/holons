@@ -25,6 +25,15 @@ async function startBot() {
 
     log.info('HolonsBot started successfully');
 
+    // Optional health endpoint for uptime probes (BOT_HEALTH_PORT).
+    try {
+      const { startBotHealthServer } = await import('../utils/ops.js');
+      const telebot = await bot.container.get('telebot');
+      startBotHealthServer(telebot);
+    } catch (error) {
+      log.warn('Bot health server not started', { error: error.message });
+    }
+
     // Handle graceful shutdown
     process.on('SIGINT', async () => {
       log.info('Received SIGINT, shutting down gracefully...');
