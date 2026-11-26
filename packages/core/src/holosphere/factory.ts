@@ -6,12 +6,14 @@
  * constructor is invoked; UI wrappers add only environment-specific concerns
  * (svelte stores, Node key files, etc.).
  *
- * The factory deliberately does NOT touch `process.env`, `localStorage`, or
- * filesystem — callers must resolve their own private key. That keeps the
+ * The factory does not touch `localStorage` or the filesystem — callers must
+ * resolve their own private key. It reads only HOLONS_ENV /
+ * HOLONS_ALLOW_PROD_WRITES (via ./env.ts) for the namespace guard. That keeps the
  * core importable from any runtime (browser, Node, edge).
  */
 
 import { HoloSphere } from 'holosphere';
+import { assertNamespaceAllowed, defaultEnv, type EnvLike } from './env.js';
 
 /**
  * Configuration for {@link createHoloSphere}. Mirrors the subset of
@@ -33,6 +35,11 @@ export interface CreateHoloSphereOptions {
   strict?: boolean;
   /** When true, await `holosphere.ready()` before returning. */
   awaitReady?: boolean;
+  /**
+   * Variables for the HOLONS_ENV namespace guard. Defaults to `process.env`
+   * when available; browser callers may pass their own.
+   */
+  env?: EnvLike;
   /** Forward arbitrary extra keys to `HoloSphereConfig`. */
   extra?: Record<string, unknown>;
 }
@@ -52,6 +59,7 @@ export function createHoloSphere(
   options: CreateHoloSphereOptions
 ): HoloSphere | Promise<HoloSphere> {
   const { appName, privateKey, backend, logLevel, strict, awaitReady, extra } = options;
+  assertNamespaceAllowed(appName, options.env ?? defaultEnv());
 
   const config: Record<string, unknown> = {
     appName,
