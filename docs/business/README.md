@@ -1,0 +1,197 @@
+# Holons Business edition
+
+The Business edition (`org`) runs the same codebase as the community edition,
+set up for companies, cooperatives and self-managed teams. Several things
+change together:
+
+- **Vocabulary:** the UI says task, organization, invite and kudos.
+- **Modules:** on-chain features, lunations, hex scales and DNA are hidden.
+- **Sign-in:** custodial only (email magic links or a work account), with no
+  raw keys in the UI.
+- **Access:** members hold a role from owner down to viewer, can be grouped in
+  teams, and join through invites.
+- **Data:** the deployment uses its own relay, which requires NIP-42 login
+  (AUTH). Data is sealed by default and nothing is published to the public
+  network.
+
+The community edition is the default and behaves exactly as before.
+
+Status: the work is integrated on branch `business`. It has not been deployed
+or pushed, and nothing has been written to the production relays.
+
+## Enabling it
+
+One variable selects the edition on every surface. `core/edition`
+`parseEdition` is the only parser; it accepts `org` and also the spellings
+`organization`, `organisation` and `business`.
+
+| Where | Key |
+| --- | --- |
+| Server, bot, MCP, auth policy, API guard, tenant profile | `HOLONS_EDITION=org` |
+| Browser builds (web, kiosk) | `VITE_HOLONS_EDITION=org` |
+| One holon on a mixed deployment | guarded `settings.edition = 'org'` (admin) |
+
+With `HOLONS_EDITION=org` the deployment also needs the following, or the apps
+refuse to start (this fails closed on purpose):
+
+- `HOLONS_TENANT=<slug>`: the tenant id.
+- `HOLOSPHERE_RELAYS=wss://…`: the tenant's own relay. There is no fallback to
+  the public relays.
+- Optional: `HOLOSPHERE_RELAY_AUTH` (defaults to AUTH on every relay),
+  `HOLONS_PUBLISH=federation,h3,projections` (each is off by default), and
+  `HOLONS_TENANT_CONFIG` (JSON).
+- Sign-in:
+  - Email: `EMAIL_TRANSPORT` (`smtp`/`webhook`) and `SMTP_*`.
+  - Work accounts: `AUTH_OIDC_PROVIDERS` and `AUTH_OIDC_<ID>_*`.
+  - Key custody: `KEY_CUSTODY` (`env`/`aws-kms`/`gcp-kms`).
+  - Sessions: `AUTH_*`.
+- Environment: `HOLONS_ENV=production|staging|development`. Outside
+  production, the guard refuses the live `Holons` namespace.
+- Ops: `SENTRY_DSN`, `BOT_HEALTH_PORT`, `API_AUTH_PREFIXES`, `RATE_LIMIT_OFF`.
+
+`.env.example` documents every key. More detail is in:
+
+- [`../editions.md`](../editions.md)
+- [`../identity-custody.md`](../identity-custody.md)
+- [`../notifications.md`](../notifications.md)
+- [`tenant-isolation.md`](./tenant-isolation.md)
+- [`../runbooks/`](../runbooks/)
+
+## What the workstreams delivered
+
+| # | Workstream | Delivered |
+| --- | --- | --- |
+| 1 | **pipeline** | Committed lockfile. Blocking CI (build, typecheck, test, lint) on dev, main and business. `HOLONS_ENV` isolation with a per-env default namespace and a production-namespace guard (`core/holosphere/env.ts`). `docs/release.md` and a CHANGELOG section. |
+| 2 | **edition** | `@holons/core/edition`: the `community`/`org` switch and the feature registry (one table of what each edition shows, with admin overrides in guarded `settings.features`). `@holons/core/vocabulary` business term packs. Edition gating on kiosk tabs, web nav and routes, MCP tools (descriptions localized, hidden-module tools disabled) and Telegram bot text. |
+| 3 | **org** | `@holons/core/org`: organization record (`createOrganization`), team tree with leads, scoped RBAC (owner, admin, manager, member, guest, viewer) on the `_members` wire through the one capability table (`holosphere/capabilities.js`), and invites. Each invite has its own key pair, the token is only in the link fragment, redemption is signed, and pending seats wait for someone with the right rank. Web `/[id]/admin` (members and roles, teams, invites, modules) and `/invite/[org]/[inviteId]`. |
+| 4 | **identity** | Web sign-in: email magic links (single use, rate limited), generic OIDC (Google, Microsoft, any issuer; PKCE and nonce), and custodial keys through the core custody layer (env, AWS KMS or GCP KMS adapters, with a rotation path). One revocable session cookie with "log out on all devices" and a maximum session age. The edition policy makes `org` custodial-only and hides key export. Kiosk remembers self-custody keys only. |
+| 5 | **tenant** | `@holons/core/tenant`: tenant profile (`community` or `org`) and per-tenant relays. Private by default: a holon-wide NIP-44 key, sealing on create and on first write, and unsealable writes refused. NIP-42 AUTH in the relay transport. Federation, H3 and projections off unless the tenant enables them. `deploy/relay/`: strfry, a members-only write policy and a NIP-42 read/write gateway (not deployed). Threat model in `tenant-isolation.md`. |
+| 6 | **notify** | `@holons/core/notifications`: event routing (the actor is skipped), preferences (channels, digest, mutes, pause), templates, digest planning and persistence. It owns the **one `EmailTransport`**, used by notifications, auth magic links and org invites. Web: SMTP, webhook or dev-console email plus a Telegram Bot API transport, a `/notifications` preferences page and a rate-limited test endpoint. |
+| 7 | **legal** | `legal/business/`: drafts of the ToS, privacy policy, DPA (Art. 28 + SCC), subprocessors (taken from the code), security overview, pilot SLA, pilot order form and a CLA outreach plan. **All are drafts and need counsel.** |
+| 8 | **tasks** | Task assignees, priority, due date, project and workflow status (`core/tasks/work.ts`). Assigned and due-soon events (`events.ts`). Cross-lens search (`@holons/core/search`). Core commands `updateTask`, `assignTask`, `listMyTasks` and `search`. Wired into MCP (`task_assign`, `search`, work fields on `task_create` and `task_update`), Telegram, web and the kiosk task form, list and detail chips. |
+| 9 | **ops** | 64 KiB event guard: a core pre-check plus a holosphere backstop before the store or outbox. `@holons/core/ops`: SSRF guard, rate limiter, PII scrub, error reporter, health report, and an API guard (in the org edition, a session is required on proxy, media and AI routes). `/api/health` and `/api/client-error` on web and kiosk, optional Sentry, and a bot health port. `deploy/backup/`: encrypted off-site backup, restore drill and systemd timer. `docs/runbooks/`. |
+
+### Integration decisions (made on `business`)
+
+- **One EmailTransport**, owned by `@holons/core/notifications`, adapted to the
+  dispatcher by `emailChannel`. The web builds it once in
+  `apps/web/src/lib/server/notifications/email.ts`; auth and invites use the
+  same instance. Setting `SMTP_HOST` alone now also enables email sign-in.
+- **One edition vocabulary.** `core/edition` `parseEdition` is used by the
+  tenant profile, the auth policy and the API guard; each previously had its
+  own `'business'` or `'org'` check.
+- **One holosphere factory.** `createHoloSphere` applies the namespace guard
+  (pipeline) and the tenant profile (tenant) together.
+- **Kiosk task form:** priority and due date join the existing autosave form;
+  they are not a separate edit mode.
+- **Telegram:** the tasks branch still imported `reflectJoin`/`reflectLeave`,
+  which no longer exist (the roster mirror replaced them). Those imports were
+  dropped.
+
+## NEEDS HUMAN (consolidated checklist)
+
+### Infrastructure and deployment
+
+- [ ] Turn on branch protection that requires the CI `gate` check on dev, main
+      and business.
+- [ ] Set `HOLONS_ENV=production` on the live deployments (Netlify and the bot
+      server). Set up a staging site with its own relays and namespace
+      `HolonsStaging`.
+- [ ] Confirm that the Node 22 used in CI matches the deploy runtimes.
+- [ ] Review the regenerated `pnpm-lock.yaml`.
+- [ ] Tenant relay:
+  - Decide how `deploy/relay/allowlist.txt` gets populated: a job that reads
+    each holon's `_members` log, or a signed membership feed.
+  - Pin the strfry and node image tags and check that strfry is glibc-based.
+  - Nothing is deployed yet.
+- [ ] Backups:
+  - Provision the off-site bucket, encryption key and credentials.
+  - Install the systemd timer.
+  - Run the restore drill on staging.
+  - Add uptime monitors on `/api/health` and the bot health port.
+- [ ] Set `SENTRY_DSN` in each environment.
+
+### Email, sign-in and custody
+
+- [ ] Pick a mail provider. Set `SMTP_*` (or `EMAIL_TRANSPORT=webhook`) and
+      configure SPF and DKIM for the sender domain.
+- [ ] Add double opt-in for self-declared notification email addresses before
+      mailing arbitrary addresses.
+- [ ] Register OIDC apps (Google and Microsoft) with the redirect URI
+      `https://<host>/api/auth/oidc/<id>/callback` and set
+      `AUTH_OIDC_*`.
+- [ ] KMS: for `aws-kms` or `gcp-kms`, create the key and register the SDK
+      client at startup. Importing `NOSTR_DERIVATION_SECRET` keeps existing
+      identities.
+- [ ] Build a shared revocation store (Redis or a DB table) for multi-instance
+      or serverless deployments. Until then, logout-everywhere and single-use
+      links hold only within one instance.
+- [ ] Automate the key-rotation re-seat. **Do not rotate the custody key on a
+      deployment that has custodial users until this exists.**
+- [ ] Move kiosk, telegram-ui and the kiosk shifts and flows routes off direct
+      `NOSTR_DERIVATION_SECRET` reads onto the core custody layer. Add email
+      and OIDC to the kiosk login.
+- [ ] Known limit: in org mode the browser still holds the derived key.
+      Keeping it off the client entirely needs server-side signing.
+
+### Product and policy decisions
+
+- [ ] `HOLONS_EDITION=org` implies tenant isolation (own relay and
+      `HOLONS_TENANT`). Confirm this coupling, or give vocabulary-only use its
+      own key.
+- [ ] `HOLONS_PUBLISH` is deployment-wide. Decide whether org admins need a
+      per-holon switch.
+- [ ] Decide on tag minimisation: the `h`, `l`, `d` and `n` tags and the
+      `users`, `_members` and NIP-29 metadata are still visible to the relay
+      operator.
+- [ ] Erasure and crypto-shredding are not implemented. A GDPR procedure needs
+      both relay-side deletion and key destruction.
+- [ ] Org invites store the invitee's email in the `invites` lens. Seal it by
+      default on org deployments.
+- [ ] Invites are accepted only when an admin or manager opens `/admin`.
+      Decide whether a server or bot key should accept them automatically.
+- [ ] Nothing calls the notification producers yet: task assign, invite and
+      due-soon events are emitted but not delivered. There is also no digest
+      scheduler. Template localisation is English only.
+- [ ] Telegram notifications use a direct Bot API adapter. Decide whether to
+      route them through the bot's `dm()` instead.
+- [ ] Open the `/admin` and `/invite` pages in a browser. They were only
+      checked with svelte-check.
+
+### Legal (all drafts need qualified counsel)
+
+- [ ] Counsel review of every document in `legal/business/`, then fill the
+      `[PLACEHOLDER]` fields: address, VAT, REA number, support email, pricing
+      and SLA credits.
+- [ ] Verify the `[VERIFY]` vendor facts: hosting country and DPA/SCC status
+      of Netlify, the relay, Blossom and commonshub; AI provider retention and
+      training terms; Telegram under a DPA.
+- [ ] Pick the email, error-monitoring and billing vendors, then update
+      `subprocessors.md`.
+- [ ] Identify who operates the `Atlas` git author.
+- [ ] Get CLA confirmations from external contributors (or plan clean-room
+      rewrites), and decide how to treat the AI co-authored commits.
+- [ ] Remove the `[[DEPENDS: …]]` markers once their features have shipped, or
+      have counsel rewrite them as roadmap statements.
+
+### Tasks
+
+- [ ] Add the work fields (assignees, priority, due date, status) to the
+      `core/actions` catalogue so voice and MCP parity cover them. MCP
+      `task_update` currently applies them after the catalogue action runs.
+
+## Phase 1 remaining
+
+- **Billing and entitlements:** plans, seats, Stripe (or another provider),
+  and entitlement checks feeding the feature registry.
+- **Slack integration:** notifications and slash commands, alongside Telegram.
+- **Calendar sync:** two-way Google and Microsoft calendar sync. ICS feeds
+  exist today.
+- **REST API and webhooks:** a stable public API over the core commands,
+  outgoing webhooks for task and invite events, and API keys per org.
+- **Projects, timesheets and approvals:** project records (tasks already carry
+  `projectId`), time entries, and approval workflows.
+- **Single shell:** one Business app shell instead of separate web, kiosk and
+  admin entry points.
+- **E2E:** browser end-to-end tests of sign-in, invite, admin and the task
+  flows against a throwaway tenant relay.
