@@ -102,11 +102,19 @@ const REWRITE_RE = new RegExp(
  */
 export function localize(text: string, pack: TermPackId): string {
   if (pack === 'community') return text;
-  return text.replace(REWRITE_RE, (match) => {
+  const out = text.replace(REWRITE_RE, (match) => {
     const src = REWRITE_SOURCES.find((r) => r.word === match.toLowerCase());
     if (!src) return match;
     return matchCase(match, term(pack, src.concept, { plural: src.plural }));
   });
+  // "a holon" -> "a organization" is wrong: fix the article before a vowel
+  // sound the rewrite introduced (only for words this pack defines).
+  const vowelWords = Object.values(TERM_PACKS[pack])
+    .map((d) => d.forms[0])
+    .filter((w) => /^[aeiou]/i.test(w));
+  if (!vowelWords.length) return out;
+  const re = new RegExp(`\\b([Aa]) (?=(?:${vowelWords.map(escapeRe).join('|')})\\b)`, 'g');
+  return out.replace(re, (_m, a: string) => `${a}n `);
 }
 
 /** Convenience: localize for an edition. */

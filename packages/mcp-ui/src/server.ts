@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getHoloSphere } from './holosphere.js';
 import { resolveActor } from './identity.js';
+import { applyEdition, mcpEdition } from './edition.js';
 import { registerAllTools, type ToolDeps } from './tools/index.js';
 
 export async function createServer(): Promise<McpServer> {
@@ -10,6 +11,7 @@ export async function createServer(): Promise<McpServer> {
     description:
       'MCP server exposing every @holons/core function as an independently-callable tool.',
   });
+  applyEdition(server, mcpEdition());
   const deps: ToolDeps = { getHoloSphere, resolveActor };
   await registerAllTools(server, deps);
   return server;
