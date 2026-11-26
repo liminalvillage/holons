@@ -36,9 +36,17 @@
 // The `n` (namespace) tag scopes events to one app namespace so `Holons` and
 // `HolonsDebug` can share a relay; globals (holon == null) use the `_g`
 // sentinel in `h`.
+//
+// NIP-42 AUTH: a relay that guards reads or writes (a tenant's own relay,
+// see deploy/relay/) sends an AUTH challenge; with `auth` configured for
+// that relay the transport answers it with a kind-22242 event signed by its
+// signer — on connect, and again when a REQ is CLOSED or an EVENT refused
+// with `auth-required:`. A relay `auth` does not name is never answered:
+// authenticating to a public relay would only hand it our pubkey.
 
 import { matchFilter } from 'nostr-tools/filter';
-import { buildEvent, getPublicKey, HOLOSPHERE_KIND } from './nostr-events.js';
+import { normalizeURL } from 'nostr-tools/utils';
+import { buildEvent, getPublicKey, signEvent, HOLOSPHERE_KIND } from './nostr-events.js';
 import { createProjector } from './projections.js';
 import { createReverseSync } from './reverse-sync.js';
 import { GLOBAL_HOLON } from './store/address.js';
@@ -89,6 +97,31 @@ const OUTBOX_RETRY_MS = [5000, 15000, 60000, 300000];
  *  or a newer claim — an OK=true duplicate counts as acknowledged). Anything
  *  else — connection failure, rate limit, an unexplained refusal — is retried. */
 const TERMINAL_VERDICT = /^(invalid|blocked|pow|restricted|duplicate|replaced):/i;
+
+/** NIP-42 client authentication event kind. */
+export const AUTH_KIND = 22242;
+
+/**
+ * Which relays the transport authenticates to (NIP-42), as a predicate over
+ * a relay URL. `auth` is `false`/absent (none — the default), `true` (every
+ * relay of the set), a list of relay URLs, or a `(url) => boolean`.
+ */
+export function authPredicate(auth, relays = []) {
+  if (!auth) return () => false;
+  const norm = (u) => { try { return normalizeURL(String(u)); } catch { return String(u); } };
+  if (typeof auth === 'function') return (url) => { try { return !!auth(norm(url)); } catch { return false; } };
+  const list = new Set((auth === true ? relays : Array.isArray(auth) ? auth : [auth]).map(norm));
+  return (url) => list.has(norm(url));
+}
+
+/**
+ * The relay a NIP-42 template is for (its `relay` tag), or ''. nostr-tools
+ * builds the template from the challenge, so this is the relay asking.
+ */
+export function authRelayOf(template) {
+  const t = (template?.tags || []).find((x) => x[0] === 'relay');
+  return t ? String(t[1] || '') : '';
+}
 
 /** What nostr-tools' pool FULFILS a publish with when a relay cannot be reached. */
 const UNREACHABLE = /^connection (failure|skipped)/i;
@@ -169,6 +202,10 @@ export function createRelayTransport(holo, {
   reverseSync = true,
   trustedAuthors = null,
   reverseLookbackSec,
+  // NIP-42: which relays to authenticate to (see `authPredicate`), and the
+  // signer for the kind-22242 event — by default the transport's own key.
+  auth = false,
+  authSigner = null,
 } = {}) {
   if (!relays.length) throw new Error('relay-transport: at least one relay is required');
   if (!privateKey) throw new Error('relay-transport: a privateKey is required');
@@ -179,6 +216,30 @@ export function createRelayTransport(holo, {
   const store = holo.store;
   const vlog = (...a) => { if (verbose) console.log('[nostr-transport]', ...a); };
   const projector = createProjector({ projections, privateKey, signerFor, providerKey, verbose });
+
+  // ---- NIP-42 ------------------------------------------------------------------
+
+  const authsTo = authPredicate(auth, relays);
+  const authed = new Set(); // relay URLs (normalised) we answered a challenge for
+  /**
+   * Sign a relay's AUTH challenge — only for a relay `auth` names. nostr-tools
+   * hands every challenge of every relay to the same function (pool-level
+   * `automaticallyAuth`, per-call `onauth`), so the relay check lives here.
+   */
+  async function onauth(template) {
+    const relay = authRelayOf(template);
+    if (!authsTo(relay)) throw new Error(`auth not configured for ${relay || 'this relay'}`);
+    if (template.kind !== AUTH_KIND) throw new Error(`refusing to sign kind ${template.kind} as AUTH`);
+    const signed = authSigner ? await authSigner(template) : signEvent(template, privateKey);
+    try { authed.add(normalizeURL(relay)); } catch { authed.add(relay); }
+    vlog('AUTH answered for', relay);
+    return signed;
+  }
+  // The per-call hook nostr-tools retries an `auth-required:` refusal with:
+  // the relay's challenge (sent on connect) is answered the first time a REQ
+  // is CLOSED or an EVENT refused for want of it; the connection then stays
+  // authenticated.
+  const authParams = auth ? { onauth } : {};
 
   let pool = null;
   let closed = false;
@@ -198,6 +259,11 @@ export function createRelayTransport(holo, {
     // Reconnect keeps the live REQ alive across relay drops: nostr-tools
     // reopens the socket and re-fires open subscriptions with `since` set
     // past what they last emitted.
+    // NIP-42 rides the per-call `onauth` (see `authParams`), not the pool's
+    // `automaticallyAuth`: nostr-tools rethrows a REFUSED automatic AUTH as an
+    // unhandled rejection — a key the relay does not list would crash a Node
+    // host — while a per-call retry settles into the REQ's or EVENT's own
+    // result (a CLOSED reason, a `restricted:` verdict).
     pool = new mod.SimplePool({ enableReconnect: true });
     return pool;
   })();
@@ -231,7 +297,7 @@ export function createRelayTransport(holo, {
       if (closed) return [];
       const p = await poolReady;
       if (closed) return [];
-      return p.querySync(relays, filter, { maxWait: syncTimeoutMs });
+      return p.querySync(relays, filter, { maxWait: syncTimeoutMs, ...authParams });
     });
   }
 
@@ -291,7 +357,7 @@ export function createRelayTransport(holo, {
     try {
       const p = await poolReady;
       if (closed) return 0;
-      const results = await Promise.allSettled(p.publish(targets, event));
+      const results = await Promise.allSettled(p.publish(targets, event, authParams));
       // nostr-tools: a relay's OK fulfils with its message, an unreachable
       // relay FULFILS (or, in newer versions, rejects) with "connection
       // failure: …", and an OK=false or a timeout rejects. Only the first is
@@ -736,6 +802,7 @@ export function createRelayTransport(holo, {
     for (const group of chunks(filters, maxFiltersPerReq)) {
       const requests = relays.flatMap((url) => group.map((filter) => ({ url, filter })));
       const sub = p.subscribeMap(requests, {
+        ...authParams,
         onevent: dispatch,
         oneose: () => { live.reopenAttempts = 0; },
         onclose: (reasons) => {
@@ -772,6 +839,10 @@ export function createRelayTransport(holo, {
   return {
     pubkey,
     relays: [...relays],
+    /** Relays this transport answered a NIP-42 challenge for (normalised URLs). */
+    authenticatedRelays: () => [...authed],
+    /** Does the transport authenticate to this relay (NIP-42)? */
+    authsTo: (url) => authsTo(url),
     publishWrite,
     publishEvents,
     subscribeRaw,
@@ -816,4 +887,4 @@ export function createRelayTransport(holo, {
   };
 }
 
-export default { createRelayTransport, mergeFilters, GLOBAL_HOLON_TAG };
+export default { createRelayTransport, mergeFilters, authPredicate, authRelayOf, AUTH_KIND, GLOBAL_HOLON_TAG };
