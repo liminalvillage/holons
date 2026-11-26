@@ -1,0 +1,168 @@
+# Tenant isolation and private-by-default data
+
+Status: phase 0 of the Business edition. Opt-in, per deployment. A
+deployment that sets nothing runs the community edition exactly as before.
+
+## What a tenant is
+
+A **tenant** is one organisation running its own Holons deployment: its own
+relay, its own namespace, its own members. The edition is resolved once, in
+`@holons/core/tenant`:
+
+```ts
+import { tenantFactoryOptions } from '@holons/core/tenant';
+createHoloSphere({ appName, ...tenantFactoryOptions({ env: process.env }), … });
+```
+
+`resolveTenant({ env, config, prefix })` reads a plain env record (and an
+optional JSON tenant config) and returns a `TenantProfile`;
+`tenantFactoryOptions` turns it into factory options and omits the profile
+for a plain community deployment, so that instance is built the same way it
+always was. The web app, kiosk, Telegram bot, bot API and MCP server all
+resolve it this way. Browsers read the `VITE_`-prefixed keys.
+
+| Key | Meaning |
+| --- | --- |
+| `HOLONS_EDITION` | `community` (default) or `org` |
+| `HOLONS_TENANT` | tenant slug (`a-z0-9-`); required for `org` |
+| `HOLOSPHERE_RELAYS` | the relay set; **required** for `org`, which never falls back to the public relays |
+| `HOLOSPHERE_RELAY_AUTH` | NIP-42: `all` (the `org` default), `none`, or a list of relay URLs |
+| `HOLONS_PUBLISH` | public channels an admin re-enables: `federation`, `h3`, `projections`, `all`, `none` |
+| `HOLONS_TENANT_CONFIG` | the same keys as one JSON object (`{ edition, id, relays, relayAuth, publish }`); env keys win |
+
+A misconfigured `org` tenant fails to start, with an error saying why: no
+id, no relay of its own, or a relay that is not a `ws://`/`wss://` URL. It
+never starts on the public network instead.
+
+The `@holons/core/edition` feature registry (another workstream) reads the
+same `HOLONS_EDITION` to choose vocabulary and modules. Setting it to `org`
+also turns on everything below, so an `org` deployment needs the tenant
+keys too.
+
+## What `org` changes
+
+| Layer | Community (default) | Organisation tenant |
+| --- | --- | --- |
+| Relays | `wss://relay.holons.io`, `wss://relay.commonshub.dev` | the tenant's own relay only (`deploy/relay/`) |
+| Relay access | open | NIP-42 AUTH before any REQ or EVENT; allow-listed member keys only |
+| Record content | plaintext unless a holon locks a lens or card | every privatizable lens sealed (NIP-44) under a holon-wide key; a write that cannot be sealed is **refused** |
+| Federation (links, partner fan-out) | as each holon configures | off (`federate` throws, `propagate` skips partners) |
+| H3 scalespace (parent-hex climbs, home-hex mirrors) | on | off |
+| Standard-kind projections (kind 0, 31923/31925, 30402, 30003 …) and their reverse sync | on | off |
+
+Each channel comes back one at a time with `HOLONS_PUBLISH`. In core code,
+`publicationAllowed(hs, channel)` and `assertPublicationAllowed` answer the
+question; the holosphere enforces it through `config.publication`.
+
+### Sealed by default
+
+- The **holon-wide scope** `{ holon, lens: '*' }` (`HOLON_SCOPE`) is one
+  vault, `_vault/*`, whose key covers every privatizable lens of the holon,
+  including lenses created later. It uses the existing NIP-44 vault and
+  NIP-17 grant machinery (`packages/holosphere/PRIVACY.md`). Members get the
+  key as one grant. Seating or unseating a member runs `sync`, which hands
+  the key out or rotates it as it does for a locked lens.
+- `createHolon` seals every holon it founds under an `org` tenant
+  (`ensureHolonSealed`).
+- A holon that came into being another way (Telegram-born, a personal holon
+  on first login, adopted from before the tenant) is sealed by its first
+  write: the holosphere calls the factory's `autoSeal` hook, and core seals
+  the holon when the writing key may `privacy.lock` it (any seated member).
+- A write that still finds no scope (the key is not a member) **throws**.
+  Plaintext never goes out silently. Tombstones and `local` writes are exempt.
+
+## Threat model
+
+Assets: the content of an organisation's records (tasks, events, expenses,
+notes, inventory, roles …), its membership, and its activity patterns.
+
+| Adversary | Before (community) | With an `org` tenant |
+| --- | --- | --- |
+| Anyone on the internet | reads every record on the public relays | cannot connect usefully: REQ/EVENT need AUTH by an allow-listed key |
+| Another tenant / community holon | reads everything; may federate | not on the relay; federation off |
+| Public Nostr clients | see projected events (profiles, calendars, listings) | nothing is projected |
+| Relay operator (us, if we host) | everything | ciphertext of sealed lenses, plus the metadata listed below |
+| A removed member | everything | what they already read; new writes use a rotated key (revocation is forward-only), and the relay refuses them once their key leaves the allow-list |
+| A current member | everything in their holons | everything in their holons. The tenant relay does not partition between teams; holon keys do |
+| A compromised member device | everything that key can read | the same. Custody and session revocation are the identity workstream's |
+
+### What is still exposed, and why
+
+On the tenant's own relay these are visible to the **relay operator** and to
+any **authenticated member key**, not to the public:
+
+- **Event tags of every kind-30078 record**: `h` (holon id), `l` (lens
+  name), `d` (`holon/lens/item-id`), `n` (namespace), plus `pubkey` and
+  `created_at`. Relays need them to filter (`#h`, `#l`, `#d`), and every read
+  path, catch-up cursor and live subscription relies on them. Hashing them
+  would need a keyed mapping that every member and every surface shares, and
+  a different read path. That is deferred (see "Not yet" below). Exposure is
+  therefore limited to the tenant boundary. Item ids are random or slugs;
+  they carry no content unless a surface puts content in an id.
+- **Never-private lenses**, which stay plaintext: `settings`, `_members`,
+  `_vault` (holds only wrapped keys), `users` (member profiles: names,
+  avatars), `federation`, the global tables, and other machinery listed in
+  `NEVER_PRIVATE_LENSES`. Membership and authority are checked from these,
+  so they cannot be sealed under keys they define.
+- **Append-only protocol logs** (kind 1808: fund claims, mints, rights,
+  votes, membership): the read authority verifies them, so they stay
+  plaintext.
+- **Lenses carried on standard kinds** (shifts: NIP-52 / 31926): a sealed
+  NIP-52 event is no longer NIP-52.
+- **Explicit protocol events** published straight to the relays: NIP-29 group
+  state (39000–39002, including the holon name), join requests (9021),
+  kind-0 profiles written by `publishProfile`, and NIP-17 gift wraps (the
+  recipient `p` tag is visible, the content is not).
+- **Traffic analysis**: event sizes, timing, the authenticated pubkey per
+  connection.
+
+Off the relay: the local store (IndexedDB or file) holds decrypted records
+on each device. The bot or server key (`HOLOSPHERE_NSEC`) is a member and
+reads everything its holons hold.
+
+## The tenant relay
+
+`deploy/relay/` (not deployed by the repo):
+
+- `strfry.conf`: strfry with 64 KB events, 20 REQs per connection, and
+  negentropy off (negentropy would bypass the read gate).
+- `auth-gateway.mjs`: the only public listener. It sends a NIP-42 challenge
+  on connect, verifies the AUTH event (kind 22242, challenge, relay URL,
+  ±10 minutes, signature, allow-list), closes REQ/COUNT before AUTH, and
+  refuses EVENT before AUTH or from a non-member.
+- `write-policy.mjs` + `policy.mjs`: strfry's write-policy plugin applying the
+  same membership rule a second time. NIP-17 gift wraps (signed by throwaway
+  keys) are accepted only when every recipient is a member.
+- `allowlist.txt`: member pubkeys. Both processes re-read it when it changes.
+
+The client side is `nostr.auth` in the relay transport
+(`packages/holosphere/relay-transport.js`). It answers a challenge only from
+a relay it is configured for, because authenticating to a public relay would
+hand it our pubkey. It answers with the instance key or `nostr.authSigner`.
+It retries a REQ that was CLOSED or an EVENT that was refused with
+`auth-required:`. `restricted:` and `blocked:` are terminal and are not
+retried.
+
+Tests: `packages/holosphere/test/relay-auth.test.js` (transport against a
+mock AUTH relay), `test/tenant-relay-gateway.test.js` (the real gateway in
+front of a plain relay), `test/privacy-holon-scope.test.js`, and the core
+specs in `src/tenant/`, `src/holosphere/factory.test.ts` and
+`src/holons/index.test.ts`.
+
+## Not yet (follow-ups)
+
+- **Allow-list sync**: `allowlist.txt` is maintained by hand. It should be
+  generated from the tenant's `_members` logs, which needs a small job on the
+  relay host or a signed membership feed.
+- **Tag minimisation** (hashed `h`/`l`/`d` under a tenant key) needs a
+  read-path redesign. It is a phase-1 decision.
+- **Per-team relay partitioning**: today the relay boundary is the tenant,
+  and inside it holon keys are the boundary.
+- **Crypto-shredding / erasure**: dropping a holon key does not erase
+  ciphertext already on the relay or on devices. A GDPR erasure procedure
+  needs relay-side deletion plus key destruction.
+- **Re-enabling a channel** is deployment-wide (`HOLONS_PUBLISH`). There is no
+  per-holon admin toggle yet.
+- The kiosk's server-side calendar feed (`apps/kiosk/src/lib/server/feedEnv.ts`)
+  still resolves relays on its own. A sealed holon's feed would be empty
+  there anyway, because a public ICS URL cannot carry a key.

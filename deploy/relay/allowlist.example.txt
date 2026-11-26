@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Members of this tenant relay: one Nostr pubkey (64 hex, not npub) per line.
+# Copy to allowlist.txt (gitignored). Both the gateway and the strfry write
+# policy re-read it when it changes — seat or unseat a key without a restart.
+#
+# Include: every member's key, the tenant's bot/server key(s) (HOLOSPHERE_NSEC),
+# and any kiosk device keys. A key removed here can no longer read or write.
+#
+# 0000000000000000000000000000000000000000000000000000000000000000
