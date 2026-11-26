@@ -39,6 +39,16 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
     return json({ error: "Expected a JSON body" }, { status: 400 });
   }
 
+  const provider = PROVIDERS.includes(body.provider as KeyProvider)
+    ? (body.provider as KeyProvider)
+    : "nostr";
+  if (!isMethodAllowed(ctx.policy, provider)) {
+    return json(
+      { error: "Key sign-in is disabled on this server" },
+      { status: 403 },
+    );
+  }
+
   const verdict = verifyAuthEvent(body.event, {
     url: `${url.origin}/api/auth/key`,
     method: "POST",
@@ -50,15 +60,6 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
     );
   }
 
-  const provider = PROVIDERS.includes(body.provider as KeyProvider)
-    ? (body.provider as KeyProvider)
-    : "nostr";
-  if (!isMethodAllowed(ctx.policy, provider)) {
-    return json(
-      { error: "Key sign-in is disabled on this server" },
-      { status: 403 },
-    );
-  }
   const { token, expiresAt } = await mintSession(
     { kind: "key", pubkey: verdict.pubkey, provider },
     ctx.session,
