@@ -52,7 +52,7 @@ export interface OrgModuleRow {
 export function orgModules(settings: unknown): OrgModuleRow[] {
   const s = settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : {};
   const overrides = parseFeatureOverrides(s.features);
-  return FEATURES.map((d) => ({ id: d.id, enabled: featureEnabled(ORG_EDITION, d.id, overrides), toggleable: d.toggle[ORG_EDITION] }));
+  return FEATURES.filter((d) => d.id !== 'admin').map((d) => ({ id: d.id, enabled: featureEnabled(ORG_EDITION, d.id, overrides), toggleable: d.toggle[ORG_EDITION] }));
 }
 
 function normalizeSettings(raw: unknown): OrganizationSettings {
