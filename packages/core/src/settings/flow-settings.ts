@@ -71,6 +71,10 @@ export interface HolonSettings {
   };
   /** Canonical creation/last-touch timestamp (ISO string). */
   created: string;
+  /** Edition override for this holon ('community' | 'org'); see @holons/core/edition. */
+  edition?: 'community' | 'org';
+  /** Admin feature toggles honoured by the feature registry. */
+  features?: Record<string, boolean>;
 }
 
 export interface FlowVisualizationData {

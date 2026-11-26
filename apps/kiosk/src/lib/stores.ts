@@ -12,6 +12,8 @@ import type { Role } from "@holons/core/roles";
 import type { Checklist } from "@holons/core/checklists";
 import type { ShiftOccurrence, ShiftRsvp } from "@holons/core/shifts";
 import type { FlowsWindowChoice } from "@holons/core/flows";
+import { surfaceEnabled } from "@holons/core/edition";
+import { edition, featureOverrides } from "./edition";
 import {
   toEvents,
   toBacklog,
@@ -824,6 +826,8 @@ export const visibleTabs = derived(
     stockEnabled,
     offersEnabled,
     appService,
+    edition,
+    featureOverrides,
   ],
   ([
     $tabs,
@@ -838,12 +842,19 @@ export const visibleTabs = derived(
     $stock,
     $offers,
     $app,
+    $edition,
+    $overrides,
   ]) =>
-    // A Mini App is its one service, whatever this device's switches say.
+    // The edition's feature registry gates first (community passes every
+    // tab through); a Mini App is then its one service, whatever this
+    // device's switches say, and otherwise per-device preferences narrow.
     $app
-      ? $tabs.filter((t) => t.id === $app)
+      ? $tabs.filter(
+          (t) => t.id === $app && surfaceEnabled($edition, t.id, $overrides),
+        )
       : $tabs.filter(
           (t) =>
+            surfaceEnabled($edition, t.id, $overrides) &&
             (t.id !== "tasks" || $tasks) &&
             (t.id !== "calendar" || $calendar) &&
             (t.id !== "library" || $library) &&
@@ -859,8 +870,14 @@ export const visibleTabs = derived(
 
 /** The tabs a caretaker could add back: in order, not currently shown. */
 export const hiddenTabs = derived(
-  [orderedTabs, visibleTabs],
-  ([$all, $shown]) => $all.filter((t) => !$shown.some((s) => s.id === t.id)),
+  [orderedTabs, visibleTabs, edition, featureOverrides],
+  ([$all, $shown, $edition, $overrides]) =>
+    // A tab the edition hides is not the caretaker's to add back.
+    $all.filter(
+      (t) =>
+        surfaceEnabled($edition, t.id, $overrides) &&
+        !$shown.some((s) => s.id === t.id),
+    ),
 );
 
 /**

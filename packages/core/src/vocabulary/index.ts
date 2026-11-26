@@ -349,3 +349,8 @@ export function fillHolonNoun(text: string, words: HolonWords): string {
     return body !== 'gender' && words[body] != null ? words[body] : whole;
   });
 }
+
+// Edition term packs (community | business): concept words and free-text
+// rewriting. The holon noun above stays the per-deployment display noun; the
+// business pack is what the `org` edition speaks for the rest of the jargon.
+export * from './terms.js';

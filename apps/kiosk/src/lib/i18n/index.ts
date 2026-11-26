@@ -25,6 +25,9 @@ import type { Msg } from "./types";
 import { en, type MessageKey } from "./en";
 import { it } from "./it";
 import { es } from "./es";
+import { businessEn, businessIt, businessEs, type Overlay } from "./business";
+import { edition } from "../edition";
+import type { Edition } from "@holons/core/edition";
 
 export type Lang = "en" | "it" | "es";
 export type Params = Record<string, string | number>;
@@ -103,18 +106,34 @@ export const HOLON_NOUN = resolveHolonNoun({
   host: typeof location !== "undefined" ? location.hostname : null,
 });
 
-/** Pure translator factory — exported for tests; falls back to English per key. */
-export function makeTranslator(l: Lang, noun: string = HOLON_NOUN): Translator {
+const BUSINESS: Record<Lang, Overlay> = {
+  en: businessEn,
+  it: businessIt,
+  es: businessEs,
+};
+
+/**
+ * Pure translator factory — exported for tests. Per key: the org edition's
+ * business overlay (same language) → the community catalog → English, then
+ * the deployment's holon noun fills the `{@…}` tokens. The community edition
+ * reads the catalogs unchanged.
+ */
+export function makeTranslator(
+  l: Lang,
+  noun: string = HOLON_NOUN,
+  ed: Edition = "community",
+): Translator {
   const cat = CATALOGS[l];
+  const over = ed === "org" ? BUSINESS[l] : undefined;
   const words = holonWords(noun, l);
   return (key, params) =>
-    fillHolonNoun(formatMsg(cat[key] ?? en[key], params), words);
+    fillHolonNoun(formatMsg(over?.[key] ?? cat[key] ?? en[key], params), words);
 }
 
 /** Reactive translator: `{$t("tabs.tasks")}` in markup re-renders on switch. */
-// Not `derived(lang, makeTranslator)`: derived hands its callback `set` as a
-// second argument, which would land in `noun`.
-export const t: Readable<Translator> = derived(lang, (l) => makeTranslator(l));
+export const t: Readable<Translator> = derived([lang, edition], ([$l, $e]) =>
+  makeTranslator($l, HOLON_NOUN, $e),
+);
 
 /**
  * Imperative snapshot for .ts call sites (toasts, errors) — call at event

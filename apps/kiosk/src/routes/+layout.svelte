@@ -64,6 +64,7 @@
   import { bindFedRequests } from "$lib/fedrequests";
   import { bindMyHolonOpen } from "$lib/myholon";
   import { sessionKeyPub } from "$lib/sessionKey";
+  import { applyHolonEdition } from "$lib/edition";
   import { loadSettings } from "@holons/core/settings";
   import { get } from "svelte/store";
   import {
@@ -277,6 +278,7 @@
       rawStock.set([]);
       holonName.set("");
       holonLang.set(null);
+      applyHolonEdition(null);
       partnerNames.set({});
       awaitingReady = false;
       if (readyTimer) clearTimeout(readyTimer);
@@ -371,6 +373,7 @@
       loadSettings(hs, id)
         .then((raw) => {
           if (boundHolon !== id) return;
+          applyHolonEdition(raw);
           const l =
             typeof raw?.language === "string"
               ? raw.language.slice(0, 2).toLowerCase()

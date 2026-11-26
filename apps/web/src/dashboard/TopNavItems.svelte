@@ -4,6 +4,10 @@
 	import { goto } from '$app/navigation';
 	import { ID } from './store';
 	import { data } from './sidebar/data';
+	import { navItems } from '../lib/stores/edition';
+
+	// Edition-gated, vocabulary-localized nav (feature registry in @holons/core/edition).
+	const nav = navItems(data);
 
 	// Get current holon ID
 	$: currentHolonId = $ID;
@@ -74,7 +78,7 @@
 	aria-label="Main navigation"
 >
 	<div class="tabs__list" role="tablist" bind:this={listEl} on:scroll={updateEdges}>
-		{#each data as item (item.title)}
+		{#each $nav as item (item.link)}
 			<button
 				class="tab"
 				class:tab--active={isActive(item.link)}
