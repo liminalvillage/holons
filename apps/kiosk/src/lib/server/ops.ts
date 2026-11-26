@@ -3,7 +3,7 @@
 //
 // Server-side operations wiring for the kiosk: error reporter (inert unless
 // SENTRY_DSN is set) and the API guard (rate limits; session requirement when
-// HOLONS_EDITION=business). Logic lives in @holons/core/ops.
+// HOLONS_EDITION=org). Logic lives in @holons/core/ops.
 
 import { env } from "$env/dynamic/private";
 import { createApiGuardFromEnv, createErrorReporter } from "@holons/core/ops";

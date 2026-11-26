@@ -3,10 +3,22 @@ import { describe, it, expect } from 'vitest';
 import {
   enabledFeatures,
   featureEnabled,
+  parseEdition,
   parseFeatureOverrides,
   resolveEdition,
   surfaceEnabled,
 } from './features.js';
+
+describe('parseEdition', () => {
+  it('is the one edition parser: org and its spellings, else undefined', () => {
+    expect(parseEdition('org')).toBe('org');
+    expect(parseEdition(' Business ')).toBe('org');
+    expect(parseEdition('organization')).toBe('org');
+    expect(parseEdition('community')).toBe('community');
+    expect(parseEdition('enterprise')).toBeUndefined();
+    expect(parseEdition(undefined)).toBeUndefined();
+  });
+});
 
 describe('resolveEdition', () => {
   it('defaults to community', () => {

@@ -6,7 +6,9 @@ import { createApiGuard, createApiGuardFromEnv, editionFromEnv } from './apiGuar
 describe('editionFromEnv', () => {
   it('defaults to community', () => {
     expect(editionFromEnv({})).toBe('community');
-    expect(editionFromEnv({ HOLONS_EDITION: ' Business ' })).toBe('business');
+    expect(editionFromEnv({ HOLONS_EDITION: ' org ' })).toBe('org');
+    expect(editionFromEnv({ HOLONS_EDITION: 'Business' })).toBe('org');
+    expect(editionFromEnv({ VITE_HOLONS_EDITION: 'org' })).toBe('org');
     expect(editionFromEnv({ HOLONS_EDITION: 'enterprise' })).toBe('community');
   });
 });
@@ -34,12 +36,12 @@ describe('createApiGuard', () => {
   it('community env: no auth requirement; business env: auth required', async () => {
     const anon = { path: '/api/image', clientKey: 'k', isAuthenticated: async () => false };
     expect(await createApiGuardFromEnv({})(anon)).toBeNull();
-    expect((await createApiGuardFromEnv({ HOLONS_EDITION: 'business' })(anon))?.status).toBe(401);
+    expect((await createApiGuardFromEnv({ HOLONS_EDITION: 'org' })(anon))?.status).toBe(401);
   });
 
   it('API_AUTH_PREFIXES overrides; surfaces can narrow the business list', async () => {
     const anon = (path: string) => ({ path, clientKey: 'k', isAuthenticated: async () => false });
-    const narrow = createApiGuardFromEnv({ HOLONS_EDITION: 'business' }, { businessPrefixes: ['/api/ai'] });
+    const narrow = createApiGuardFromEnv({ HOLONS_EDITION: 'org' }, { businessPrefixes: ['/api/ai'] });
     expect(await narrow(anon('/api/image'))).toBeNull();
     expect((await narrow(anon('/api/ai/x')))?.status).toBe(401);
     const explicit = createApiGuardFromEnv({ API_AUTH_PREFIXES: '/api/image' });

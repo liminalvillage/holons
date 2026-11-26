@@ -7,17 +7,20 @@
 // address and how to verify a session; the rules live here.
 //
 // Edition: community deployments keep their existing behaviour (rate limits
-// only). Setting HOLONS_EDITION=business additionally requires a signed-in
-// session on the proxy/media endpoints (PROTECTED_PREFIXES).
+// only). The org (Business) edition, HOLONS_EDITION=org, additionally
+// requires a signed-in session on the proxy/media endpoints
+// (BUSINESS_PROTECTED_PREFIXES). The edition id comes from core/edition.
 
+import { DEFAULT_EDITION, parseEdition, type Edition } from '../edition/features.js';
 import { DEFAULT_RATE_RULES, createRouteLimiter, type RateRule } from './ratelimit.js';
 
-export type Edition = 'community' | 'business';
+export type { Edition };
 
 type Env = Record<string, string | undefined>;
 
+/** The deployment edition from env (HOLONS_EDITION, else VITE_HOLONS_EDITION). */
 export function editionFromEnv(env: Env): Edition {
-  return (env.HOLONS_EDITION ?? '').trim().toLowerCase() === 'business' ? 'business' : 'community';
+  return parseEdition(env.HOLONS_EDITION || env.VITE_HOLONS_EDITION) ?? DEFAULT_EDITION;
 }
 
 /** Endpoints that fetch/stream third-party content or spend money (AI). */
@@ -67,7 +70,7 @@ export function createApiGuard(opts: ApiGuardOptions = {}): ApiGuard {
 
 /**
  * Guard configured from env:
- *   HOLONS_EDITION=business   session required on `businessPrefixes`
+ *   HOLONS_EDITION=org        session required on `businessPrefixes`
  *   API_AUTH_PREFIXES=a,b     explicit comma list; overrides the edition default
  *   RATE_LIMIT_OFF=1          disable rate limits
  * Surfaces with public read-only views (the kiosk) pass a narrower
@@ -77,7 +80,7 @@ export function createApiGuardFromEnv(
   env: Env,
   opts: { businessPrefixes?: string[] } = {},
 ): ApiGuard {
-  const business = editionFromEnv(env) === 'business';
+  const business = editionFromEnv(env) === 'org';
   const explicit = (env.API_AUTH_PREFIXES ?? '')
     .split(',')
     .map((p) => p.trim())
