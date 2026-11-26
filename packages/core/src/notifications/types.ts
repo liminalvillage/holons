@@ -58,6 +58,8 @@ export interface NotificationEvent {
 export interface NotificationPreferences {
   userId: string;
   version: 1;
+  /** The user's own email address (self-declared contact detail). */
+  email?: string;
   channels: Record<Channel, boolean>;
   digest: DigestFrequency;
   mutedKinds: EventKind[];

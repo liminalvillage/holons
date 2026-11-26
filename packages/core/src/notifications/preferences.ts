@@ -60,6 +60,7 @@ export function normalizePreferences(
     mutedKinds: [...new Set(mutedKinds)],
     mutedHolons: [...new Set(mutedHolons)],
   };
+  if (isValidEmail(r.email)) out.email = r.email.trim().toLowerCase();
   if (
     typeof r.mutedUntil === 'string' &&
     !Number.isNaN(Date.parse(r.mutedUntil))
@@ -67,6 +68,15 @@ export function normalizePreferences(
     out.mutedUntil = r.mutedUntil;
   }
   return out;
+}
+
+/** Pragmatic address check: one @, no spaces, a dot in the domain. */
+export function isValidEmail(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    v.length <= 254 &&
+    /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(v)
+  );
 }
 
 export function isMutedNow(prefs: NotificationPreferences, now: Date): boolean {

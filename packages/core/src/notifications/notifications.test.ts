@@ -219,6 +219,12 @@ describe('digest + dispatch + prefs', () => {
     expect(p.mutedUntil).toBeUndefined();
     expect(p.channels.email).toBe(true);
   });
+
+  it('keeps only valid emails, lowercased', () => {
+    expect(normalizePreferences('u', { email: 'Ann@X.test' }).email).toBe('ann@x.test');
+    expect(normalizePreferences('u', { email: 'a b@x' }).email).toBeUndefined();
+    expect(normalizePreferences('u', { email: 'a@b>.c' }).email).toBeUndefined();
+  });
 });
 
 function memDb(): NotificationDB {
