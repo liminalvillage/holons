@@ -15,10 +15,7 @@
 //   (none of the above)       no transport: email sign-in is not offered
 
 import nodemailer from "nodemailer";
-import type {
-  EmailMessage,
-  EmailTransport,
-} from "@holons/core/notifications";
+import type { EmailMessage, EmailTransport } from "@holons/core/notifications";
 
 type Env = Record<string, string | undefined>;
 

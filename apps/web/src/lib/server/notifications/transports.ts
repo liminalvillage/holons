@@ -10,10 +10,7 @@
 //
 // Env: see ./email.ts for email; BOT_TOKEN for telegram.
 
-import {
-  emailChannel,
-  type Transport,
-} from "@holons/core/notifications";
+import { emailChannel, type Transport } from "@holons/core/notifications";
 import { emailTransportFromEnv } from "./email";
 
 type Env = Record<string, string | undefined>;

@@ -151,10 +151,16 @@ describe("business edition overlay", () => {
   spec(
     "org layers business wording per language, falling through otherwise",
     () => {
-      expect(makeTranslator("en", "holon", "org")("tabs.flows")).toBe("Budgets");
+      expect(makeTranslator("en", "holon", "org")("tabs.flows")).toBe(
+        "Budgets",
+      );
       expect(makeTranslator("it", "holon", "org")("tabs.flows")).toBe("Budget");
-      expect(makeTranslator("es", "holon", "org")("tabs.flows")).toBe("Presupuestos");
-      expect(makeTranslator("en", "holon", "org")("common.close")).toBe("Close");
+      expect(makeTranslator("es", "holon", "org")("tabs.flows")).toBe(
+        "Presupuestos",
+      );
+      expect(makeTranslator("en", "holon", "org")("common.close")).toBe(
+        "Close",
+      );
     },
   );
   spec("overlay keeps {slot} parity with the community string", () => {
