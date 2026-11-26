@@ -70,6 +70,11 @@ describe('assertPublicUrl', () => {
     ).rejects.toThrow(SsrfError);
   });
 
+  it('allowPrivate skips address checks but keeps scheme rules', async () => {
+    expect((await assertPublicUrl('http://10.0.0.5/x', { allowPrivate: true })).hostname).toBe('10.0.0.5');
+    await expect(assertPublicUrl('file:///x', { allowPrivate: true })).rejects.toThrow(/Scheme/);
+  });
+
   it('reports unresolvable hosts as 502', async () => {
     await expect(
       assertPublicUrl('https://nx.test', {

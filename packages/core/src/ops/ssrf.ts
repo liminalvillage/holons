@@ -116,6 +116,12 @@ export interface UrlGuardOptions {
   ports?: string[];
   /** DNS resolver (injectable for tests). */
   resolve?: Resolver;
+  /**
+   * Skip the address checks (scheme/credentials/port rules still apply). Only
+   * for operator-configured upstreams (e.g. an internal bot server), never
+   * for caller-supplied URLs.
+   */
+  allowPrivate?: boolean;
 }
 
 const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.home.arpa'];
@@ -143,6 +149,7 @@ export async function assertPublicUrl(target: string | URL, opts: UrlGuardOption
     .toLowerCase()
     .replace(/\.$/, '');
   if (!host) throw new SsrfError('Missing host');
+  if (opts.allowPrivate) return url;
   if (isIP(host)) {
     if (isPrivateAddress(host)) throw new SsrfError('Address not allowed', 403);
     return url;

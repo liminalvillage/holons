@@ -11,3 +11,4 @@ export * from './ratelimit.js';
 export * from './scrub.js';
 export * from './errors.js';
 export * from './health.js';
+export * from './apiGuard.js';
