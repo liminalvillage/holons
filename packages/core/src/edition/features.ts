@@ -24,7 +24,8 @@ export type FeatureId =
   | 'onchain'
   | 'hexScales'
   | 'dna'
-  | 'federation';
+  | 'federation'
+  | 'admin';
 
 export interface FeatureDef {
   id: FeatureId;
@@ -69,6 +70,8 @@ export const FEATURES: readonly FeatureDef[] = [
   f('hexScales', true, false, false, false),
   f('dna', true, false, false, false),
   f('federation', true, true, true, true),
+  // The organization admin area (core/org): members, teams, invites, modules.
+  f('admin', false, true, false, false),
 ];
 
 const BY_ID: Record<string, FeatureDef> = Object.fromEntries(
@@ -157,6 +160,7 @@ export const SURFACE_FEATURES: Readonly<Record<string, FeatureId>> = {
   flow: 'onchain',
   contracts: 'onchain',
   federation: 'federation',
+  admin: 'admin',
 };
 
 /** Is this UI surface (tab/route id) visible? Unlisted ids are visible. */

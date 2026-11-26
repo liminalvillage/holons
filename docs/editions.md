@@ -45,3 +45,34 @@ the bot localizes outgoing message text at the `callApi` boundary.
 Add a `FeatureId` and its edition flags in `FEATURES`, map the tab/route id in
 `SURFACE_FEATURES`, and (for MCP) the tool-name prefix in
 `packages/mcp-ui/src/edition.ts`.
+
+## Organizations, roles, teams and invites
+
+`@holons/core/org` is the organization model behind the org edition.
+
+- **Organization**: a key-founded holon whose guarded `settings.organization`
+  record (name, slug, plan placeholder, owner, invite defaults) and
+  `settings.edition = 'org'` opt it in. `createOrganization` founds it; the
+  founding key is the genesis and first owner. Module switches are this
+  registry's `settings.features`, written by `setOrgModules` (admin; refused
+  for features the edition does not let an admin flip).
+- **Roles**: the `_members` log carries a rank on each seat — owner, admin,
+  manager, member, guest, viewer — next to the coarse wire role old readers
+  fold (owner/admin as admin, the rest as member). The capability table
+  (`holosphere/capabilities.js`) is the one rule; under `{ edition: 'org' }`
+  actions it does not name are denied.
+- **Teams**: sub-holons listed in guarded `settings.orgTeams` with `parentId`
+  (reports to) and `lead`. Owners and admins are seated in every team; a
+  team's lead is its `manager` and manages that team only.
+- **Invites**: a one-off key pair per invite. The secret (token) goes in the
+  link's fragment and the email (`EmailTransport`, shared with auth magic
+  links); the `invites` lens keeps the public half. The invitee signs a
+  redemption proven with the token; `acceptRedemptions`, run by anyone whose
+  rank may seat that role (the web `/admin` area runs it on open), seats the
+  key in the team's and/or organization's log. Invite records include the
+  invitee's email: seal the `invites` lens (private lenses) on deployments
+  where the relay is not the organization's own.
+- **Web**: `/<org>/admin` (members and roles, team tree, invites, modules) and
+  `/invite/<org>/<invite>` (accept). The web creates invites client-side and
+  shows the link to send; mailing it from a server needs a configured
+  `EmailTransport`.

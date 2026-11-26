@@ -1,0 +1,406 @@
+<script lang="ts">
+  // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+  // SPDX-License-Identifier: AGPL-3.0-or-later
+  //
+  // The organization admin area: members and roles, the team tree, invites,
+  // and module switches. Every rule — who may seat whom, which roles an
+  // inviter may offer, which modules an admin may flip — is
+  // `@holons/core/org`'s; this only renders it and hands the clicks back.
+  // Opening it as a steward (or a team manager) also seats any redeemed
+  // invites the key may seat (`acceptRedemptions`).
+  import { getContext, onMount } from "svelte";
+  import { goto } from "$app/navigation";
+  import type { HoloSphere } from "holosphere";
+  import { nameMap, resolvedName } from "$lib/stores/nameResolver";
+  import { applyHolonEdition } from "$lib/stores/edition";
+  import {
+    acceptRedemptions,
+    buildTeamTree,
+    createInvite,
+    createOrganization,
+    createTeam,
+    flattenTeamTree,
+    grantableRoles,
+    isSteward,
+    listInvites,
+    listOrgMembers,
+    myRank,
+    orgModules,
+    readOrganization,
+    readSettings,
+    readTeams,
+    removeFromOrg,
+    revokeInvite,
+    setOrgModules,
+    setOrgRole,
+    teamRank,
+    updateOrganization,
+    updateTeam,
+    type Invite,
+    type InviteStatus,
+    type OrgMember,
+    type OrgModuleRow,
+    type Organization,
+    type RbacRole,
+    type Team,
+    type TeamKind,
+  } from "@holons/core/org";
+
+  interface Props {
+    holonId: string;
+  }
+  let { holonId }: Props = $props();
+
+  const holosphere = getContext("holosphere") as HoloSphere;
+
+  type Tab = "members" | "teams" | "invites" | "modules";
+  const TABS: { id: Tab; label: string }[] = [
+    { id: "members", label: "Members" },
+    { id: "teams", label: "Teams" },
+    { id: "invites", label: "Invites" },
+    { id: "modules", label: "Modules" },
+  ];
+  const KINDS: TeamKind[] = ["team", "department", "circle"];
+
+  let tab = $state<Tab>("members");
+  let loading = $state(true);
+  let error = $state("");
+  let notice = $state("");
+  let busy = $state(false);
+
+  let org = $state<Organization | null>(null);
+  let rank = $state<RbacRole | null>(null);
+  let members = $state<OrgMember[]>([]);
+  let teams = $state<Team[]>([]);
+  let invites = $state<Array<Invite & { state: InviteStatus }>>([]);
+  let modules = $state<OrgModuleRow[]>([]);
+  let waiting = $state<Array<{ inviteId: string; pubkey: string; reason: string }>>([]);
+
+  const steward = $derived(isSteward(rank));
+  const grantable = $derived(grantableRoles(rank));
+  const tree = $derived(flattenTeamTree(buildTeamTree(teams)));
+  const teamName = (id: string | null) => (id ? (teams.find((t) => t.id === id)?.name ?? id) : "Organization");
+  const who = (key: string | null | undefined) => (key ? resolvedName(key, $nameMap) : "—");
+
+  // forms
+  let newOrgName = $state("");
+  let orgName = $state("");
+  let teamForm = $state({ name: "", kind: "team" as TeamKind, parentId: "", lead: "" });
+  let inviteForm = $state({ email: "", role: "member" as RbacRole, team: "", message: "" });
+  let lastLink = $state("");
+
+  const me = () => String(holosphere?.currentPubkey ?? "").toLowerCase();
+  const mySeatIn = (team: string) => members.find((m) => m.pubkey === me())?.teams.find((t) => t.team === team)?.rank ?? null;
+  // Which seats this key may offer in the scope the invite names: a team's
+  // manager invites into their team, a steward anywhere.
+  const inviteRoles = $derived(grantableRoles(inviteForm.team ? teamRank(rank, mySeatIn(inviteForm.team)) : rank));
+  const mayManage = (team: string) => grantableRoles(teamRank(rank, mySeatIn(team))).length > 0;
+  const inviteTeams = $derived(teams.filter((t) => !t.archived && (steward || mayManage(t.id))));
+
+
+  async function load() {
+    error = "";
+    try {
+      org = await readOrganization(holosphere, holonId);
+      if (!org) return;
+      orgName = org.name;
+      rank = await myRank(holosphere, holonId);
+      try {
+        const res = await acceptRedemptions(holosphere, holonId);
+        waiting = res.waiting;
+        if (res.accepted.length) notice = `${res.accepted.length} invitation(s) accepted and seated.`;
+      } catch {
+        waiting = [];
+      }
+      [members, teams, invites] = await Promise.all([
+        listOrgMembers(holosphere, holonId),
+        readTeams(holosphere, holonId),
+        listInvites(holosphere, holonId),
+      ]);
+      const settings = await readSettings(holosphere, holonId);
+      modules = orgModules(settings);
+      applyHolonEdition(settings);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function act(fn: () => Promise<unknown>, done?: string) {
+    busy = true;
+    error = "";
+    notice = "";
+    try {
+      await fn();
+      if (done) notice = done;
+      await load();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  onMount(load);
+
+  const found = () =>
+    act(async () => {
+      const created = await createOrganization(holosphere, { name: newOrgName });
+      await goto(`/${created.id}/admin`);
+    });
+
+  const rename = () => act(() => updateOrganization(holosphere, holonId, { name: orgName }), "Saved.");
+
+  const changeRole = (key: string, role: string) =>
+    act(() => setOrgRole(holosphere, holonId, key, role as RbacRole), "Role changed.");
+
+  const remove = (key: string) => {
+    if (!confirm(`Remove ${who(key)} from the organization and all its teams?`)) return;
+    act(async () => {
+      const left = await removeFromOrg(holosphere, holonId, key);
+      if (left.length) throw new Error(`Removed, except from: ${left.map(teamName).join(", ")}`);
+    }, "Removed.");
+  };
+
+  const addTeam = () =>
+    act(async () => {
+      await createTeam(holosphere, holonId, {
+        name: teamForm.name,
+        kind: teamForm.kind,
+        parentId: teamForm.parentId || null,
+        lead: teamForm.lead || null,
+      });
+      teamForm = { name: "", kind: "team", parentId: "", lead: "" };
+    }, "Team created.");
+
+  const moveTeam = (id: string, parentId: string) =>
+    act(() => updateTeam(holosphere, holonId, id, { parentId: parentId || null }), "Team moved.");
+  const leadTeam = (id: string, lead: string) =>
+    act(() => updateTeam(holosphere, holonId, id, { lead: lead || null }), "Lead changed.");
+  const archiveTeam = (t: Team) =>
+    act(() => updateTeam(holosphere, holonId, t.id, { archived: !t.archived }), t.archived ? "Restored." : "Archived.");
+
+  const sendInvite = () =>
+    act(async () => {
+      const { link } = await createInvite(holosphere, holonId, {
+        email: inviteForm.email,
+        role: inviteForm.role,
+        team: inviteForm.team || null,
+        message: inviteForm.message || undefined,
+        baseUrl: location.origin,
+      });
+      lastLink = link ?? "";
+      inviteForm = { ...inviteForm, email: "", message: "" };
+    }, "Invitation created. Send the link below to the invitee (it is shown once).");
+
+  const revoke = (id: string) => act(() => revokeInvite(holosphere, holonId, id), "Invitation withdrawn.");
+
+  const toggleModule = (m: OrgModuleRow) =>
+    act(() => setOrgModules(holosphere, holonId, { [m.id]: !m.enabled }), "Modules updated.");
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notice = "Link copied.";
+    } catch {
+      /* the link stays selectable */
+    }
+  };
+</script>
+
+<div class="admin">
+  {#if loading}
+    <p class="muted">Loading…</p>
+  {:else if !org}
+    <section class="card">
+      <h2>Not an organization</h2>
+      <p class="muted">
+        This holon runs the community edition. An organization is a new holon your key founds and owns; its members, teams and
+        invitations are managed here.
+      </p>
+      <form class="row" onsubmit={(e) => { e.preventDefault(); found(); }}>
+        <input placeholder="Organization name" bind:value={newOrgName} required />
+        <button disabled={busy || !newOrgName.trim()}>Create organization</button>
+      </form>
+    </section>
+  {:else}
+    <header class="head">
+      <div>
+        <h1>{org.name}</h1>
+        <p class="muted">/{org.slug} · plan {org.plan} · your role: <strong>{rank ?? "none"}</strong></p>
+      </div>
+      {#if steward}
+        <form class="row" onsubmit={(e) => { e.preventDefault(); rename(); }}>
+          <input aria-label="Organization name" bind:value={orgName} />
+          <button disabled={busy || !orgName.trim() || orgName === org.name}>Rename</button>
+        </form>
+      {/if}
+    </header>
+
+    <nav class="tabs" aria-label="Admin sections">
+      {#each TABS as t (t.id)}
+        <button class:active={tab === t.id} aria-pressed={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
+      {/each}
+    </nav>
+
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+
+    {#if tab === "members"}
+      <section class="card">
+        <table>
+          <thead><tr><th>Person</th><th>Role</th><th>Teams</th><th></th></tr></thead>
+          <tbody>
+            {#each members as m (m.pubkey)}
+              <tr>
+                <td title={m.pubkey}>{who(m.pubkey)}</td>
+                <td>
+                  {#if m.rank && grantable.length && grantable.includes(m.rank)}
+                    <select value={m.rank} disabled={busy} onchange={(e) => changeRole(m.pubkey, e.currentTarget.value)}>
+                      {#each grantable as r}<option value={r}>{r}</option>{/each}
+                    </select>
+                  {:else}
+                    {m.rank ?? "—"}
+                  {/if}
+                </td>
+                <td>{m.teams.map((t) => `${teamName(t.team)} (${t.rank})`).join(", ") || "—"}</td>
+                <td>
+                  {#if steward && m.rank && grantable.includes(m.rank)}
+                    <button class="ghost" disabled={busy} onclick={() => remove(m.pubkey)}>Remove</button>
+                  {/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </section>
+    {:else if tab === "teams"}
+      <section class="card">
+        {#if tree.length === 0}<p class="muted">No teams yet.</p>{/if}
+        <ul class="tree">
+          {#each tree as n (n.team.id)}
+            <li style={`--depth:${n.depth}`}>
+              <span class="team-name">{n.team.name}</span>
+              <span class="muted">{n.team.kind} · lead {who(n.team.lead)}</span>
+              {#if steward}
+                <select aria-label="Reports to" disabled={busy} value={n.team.parentId ?? ""} onchange={(e) => moveTeam(n.team.id, e.currentTarget.value)}>
+                  <option value="">Reports to the organization</option>
+                  {#each teams.filter((t) => t.id !== n.team.id) as p (p.id)}<option value={p.id}>Reports to {p.name}</option>{/each}
+                </select>
+                <select aria-label="Lead" disabled={busy} value={n.team.lead ?? ""} onchange={(e) => leadTeam(n.team.id, e.currentTarget.value)}>
+                  <option value="">No lead</option>
+                  {#each members as m (m.pubkey)}<option value={m.pubkey}>{who(m.pubkey)}</option>{/each}
+                </select>
+                <button class="ghost" disabled={busy} onclick={() => archiveTeam(n.team)}>Archive</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+      {#if steward}
+        <section class="card">
+          <h2>New team</h2>
+          <form class="grid" onsubmit={(e) => { e.preventDefault(); addTeam(); }}>
+            <input placeholder="Name" bind:value={teamForm.name} required />
+            <select bind:value={teamForm.kind}>{#each KINDS as k}<option value={k}>{k}</option>{/each}</select>
+            <select bind:value={teamForm.parentId}>
+              <option value="">Reports to the organization</option>
+              {#each teams as t (t.id)}<option value={t.id}>Reports to {t.name}</option>{/each}
+            </select>
+            <select bind:value={teamForm.lead}>
+              <option value="">No lead</option>
+              {#each members as m (m.pubkey)}<option value={m.pubkey}>{who(m.pubkey)}</option>{/each}
+            </select>
+            <button disabled={busy || !teamForm.name.trim()}>Create team</button>
+          </form>
+        </section>
+      {/if}
+    {:else if tab === "invites"}
+      <section class="card">
+        <h2>Invite someone</h2>
+        <form class="grid" onsubmit={(e) => { e.preventDefault(); sendInvite(); }}>
+          <input type="email" placeholder="email@company.com" bind:value={inviteForm.email} required />
+          <select bind:value={inviteForm.role}>{#each inviteRoles as r}<option value={r}>{r}</option>{/each}</select>
+          <select bind:value={inviteForm.team}>
+            <option value="">Organization seat</option>
+            {#each inviteTeams as t (t.id)}<option value={t.id}>Team: {t.name}</option>{/each}
+          </select>
+          <input placeholder="Note (optional)" bind:value={inviteForm.message} />
+          <button disabled={busy || !inviteForm.email.trim()}>Create invitation</button>
+        </form>
+        {#if lastLink}
+          <div class="link">
+            <input readonly value={lastLink} aria-label="Invitation link" onfocus={(e) => e.currentTarget.select()} />
+            <button onclick={() => copy(lastLink)}>Copy</button>
+          </div>
+        {/if}
+        {#if waiting.length}
+          <p class="muted">
+            {waiting.length} redeemed invitation(s) need an admin to finish seating: {waiting.map((w) => who(w.pubkey)).join(", ")}.
+          </p>
+        {/if}
+      </section>
+      <section class="card">
+        <table>
+          <thead><tr><th>Email</th><th>Seat</th><th>Status</th><th>Expires</th><th></th></tr></thead>
+          <tbody>
+            {#each invites as i (i.id)}
+              <tr>
+                <td>{i.email}</td>
+                <td>{i.role} · {teamName(i.team)}</td>
+                <td>{i.state}{i.acceptedBy ? ` by ${who(i.acceptedBy)}` : ""}</td>
+                <td>{new Date(i.expiresAt).toLocaleDateString()}</td>
+                <td>{#if i.state === "pending"}<button class="ghost" disabled={busy} onclick={() => revoke(i.id)}>Withdraw</button>{/if}</td>
+              </tr>
+            {:else}
+              <tr><td colspan="5" class="muted">No invitations.</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </section>
+    {:else if tab === "modules"}
+      <section class="card">
+        <ul class="modules">
+          {#each modules as m (m.id)}
+            <li>
+              <label>
+                <input type="checkbox" checked={m.enabled} disabled={busy || !steward || !m.toggleable} onchange={() => toggleModule(m)} />
+                {m.id}
+              </label>
+              {#if !m.toggleable}<span class="muted">{m.enabled ? "always on" : "not in this edition"}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .admin { max-width: 64rem; margin: 0 auto; padding: 1rem; color: #e5e7eb; display: grid; gap: 1rem; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; align-items: end; }
+  h1 { font-size: 1.5rem; font-weight: 700; }
+  h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 0.5rem; }
+  .muted { color: #9ca3af; font-size: 0.875rem; }
+  .card { background: #1f2937; border-radius: 0.75rem; padding: 1rem; overflow-x: auto; }
+  .tabs { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+  .tabs button { padding: 0.5rem 1rem; border-radius: 999px; background: #374151; min-height: 44px; }
+  .tabs button.active { background: #4f46e5; color: #fff; }
+  .row, .link { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  .grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+  input, select { background: #111827; border: 1px solid #374151; border-radius: 0.5rem; padding: 0.5rem; color: inherit; min-height: 44px; }
+  .link input { flex: 1; min-width: 12rem; }
+  button { background: #4f46e5; color: #fff; border-radius: 0.5rem; padding: 0.5rem 1rem; min-height: 44px; }
+  button:disabled { opacity: 0.5; }
+  button.ghost { background: transparent; border: 1px solid #4b5563; color: #e5e7eb; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid #374151; vertical-align: middle; }
+  .tree { display: grid; gap: 0.5rem; }
+  .tree li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding-left: calc(var(--depth) * 1.5rem); }
+  .team-name { font-weight: 600; }
+  .modules { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
+  .modules label { display: flex; gap: 0.5rem; align-items: center; min-height: 44px; }
+  .error { color: #fca5a5; }
+  .notice { color: #86efac; }
+</style>

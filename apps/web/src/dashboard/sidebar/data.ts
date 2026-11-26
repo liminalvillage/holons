@@ -98,6 +98,12 @@ export const data = [
     link: "/settings",
   },
   {
+    // The organization admin area (org edition only; core/edition gates it).
+    title: "Admin",
+    icon: MyHolonsIcon,
+    link: "/admin",
+  },
+  {
     title: "Database",
     icon: DatabaseIcon,
     link: "/db",

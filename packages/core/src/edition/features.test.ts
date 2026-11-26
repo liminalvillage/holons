@@ -23,7 +23,8 @@ describe('resolveEdition', () => {
 
 describe('featureEnabled', () => {
   it('community shows everything (unchanged default)', () => {
-    expect(enabledFeatures('community')).toHaveLength(13);
+    expect(enabledFeatures('community')).toHaveLength(14);
+    expect(enabledFeatures('community')).not.toContain('admin');
   });
   it('org hides on-chain, lunations, hex, dna, library, scoring, leaderboards', () => {
     for (const id of ['onchain', 'lunations', 'hexScales', 'dna', 'library', 'scoring', 'leaderboards'] as const) {
@@ -61,6 +62,11 @@ describe('surfaceEnabled', () => {
     expect(surfaceEnabled('org', 'map')).toBe(false);
     expect(surfaceEnabled('org', 'flows')).toBe(true);
     expect(surfaceEnabled('community', 'flow')).toBe(true);
+  });
+  it('shows the organization admin area in org only', () => {
+    expect(surfaceEnabled('org', 'admin')).toBe(true);
+    expect(surfaceEnabled('community', 'admin')).toBe(false);
+    expect(surfaceEnabled('community', 'admin', { admin: true })).toBe(false);
   });
   it('unlisted surfaces are visible', () => {
     expect(surfaceEnabled('org', 'whatever')).toBe(true);
