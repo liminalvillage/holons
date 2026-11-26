@@ -42,7 +42,7 @@ export function installEditionVocabulary(telegram, env = process.env) {
     original(
       method,
       TEXT_METHODS.has(method) ? localizePayload(payload, pack) : payload,
-      ...rest,
+      ...rest
     );
   return true;
 }
