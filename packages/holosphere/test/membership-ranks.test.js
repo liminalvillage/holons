@@ -56,9 +56,9 @@ describe('capabilities: the role ladder', () => {
     expect(roleSatisfies('manager', 'org.teams')).toBe(false);
     expect(roleSatisfies('admin', 'org.billing')).toBe(false);
     expect(roleSatisfies('owner', 'org.billing')).toBe(true);
-    expect(requiredRole('never-heard-of-it', { edition: 'business' })).toBeNull();
-    expect(roleSatisfies('owner', 'never-heard-of-it', { edition: 'business' })).toBe(false);
-    expect(roleSatisfies('owner', 'toString', { edition: 'business' })).toBe(false);
+    expect(requiredRole('never-heard-of-it', { edition: 'org' })).toBeNull();
+    expect(roleSatisfies('owner', 'never-heard-of-it', { edition: 'org' })).toBe(false);
+    expect(roleSatisfies('owner', 'toString', { edition: 'org' })).toBe(false);
   });
 });
 

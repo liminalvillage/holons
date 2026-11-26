@@ -21,6 +21,8 @@ describe('the capability table', () => {
     expect(requiredRole('federation')).toBe('admin');
     expect(requiredRole('settings.guarded')).toBe('admin');
     expect(GUARDED_SETTINGS_FIELDS).toContain('valueEquation');
+    // The edition switch and module toggles are an ambassador's call.
+    expect(GUARDED_SETTINGS_FIELDS).toEqual(expect.arrayContaining(['edition', 'features']));
     expect(Object.keys(CAPABILITIES).sort()).toEqual(
       [
         'content', 'content.comment', 'federation', 'library.manage', 'members',
@@ -42,11 +44,11 @@ describe('the capability table', () => {
     expect(may(accepted('admin'), 'org.billing')).toBe(false);
     expect(may('owner', 'org.ownership')).toBe(true);
     expect(may('admin', 'something-unknown' as never)).toBe(true);
-    expect(may('owner', 'something-unknown' as never, { edition: 'business' })).toBe(false);
+    expect(may('owner', 'something-unknown' as never, { edition: 'org' })).toBe(false);
     expect(whyNot(accepted('member', 'guest'), 'content')).toMatch(/member/);
     expect(whyNot(accepted('member', 'viewer'), 'content.comment')).toMatch(/guest or above/);
     expect(whyNot(accepted('admin'), 'org.billing')).toMatch(/owner/);
-    expect(whyNot(accepted('admin', 'owner'), 'something-unknown' as never, { edition: 'business' })).toMatch(/Nobody/);
+    expect(whyNot(accepted('admin', 'owner'), 'something-unknown' as never, { edition: 'org' })).toMatch(/Nobody/);
   });
 
   it('may() weighs a standing or a bare role', () => {

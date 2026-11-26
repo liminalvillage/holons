@@ -168,6 +168,9 @@ export const GUARDED_SETTINGS_FIELDS = Object.freeze([
   // An organization's record and team tree (core/org): only an ambassador
   // (owner or admin) decides its name, plan, modules and structure.
   'organization', 'orgTeams',
+  // The edition switch and its per-holon module toggles (core/edition): which
+  // product a holon runs is an ambassador's call, never a member's.
+  'edition', 'features',
 ]);
 
 /**
@@ -179,13 +182,13 @@ export const HOLON_OWNED_GLOBAL_TABLES = Object.freeze(['federation']);
 /**
  * The weakest role an action needs. An unknown action needs an ambassador in
  * a community holon (the historical default, unchanged); under
- * `{ edition: 'business' }` it is DENIED — null, which no role satisfies — so
+ * `{ edition: 'org' }` it is DENIED — null, which no role satisfies — so
  * a capability nobody put in the table can never be exercised by accident.
  */
 export function requiredRole(action, opts) {
   const need = Object.prototype.hasOwnProperty.call(CAPABILITIES, action) ? CAPABILITIES[action] : undefined;
   if (need) return need;
-  return opts && opts.edition === 'business' ? null : 'admin';
+  return opts && opts.edition === 'org' ? null : 'admin';
 }
 
 /** Does `role` (any of ROLES, or null) satisfy `action`? */

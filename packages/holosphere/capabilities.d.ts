@@ -26,9 +26,9 @@ export const CAPABILITIES: Readonly<{
   'org.ownership': 'owner';
 }>;
 export type Capability = keyof typeof CAPABILITIES;
-/** Which edition's defaults apply: `business` denies unknown actions. */
+/** Which edition's defaults apply: `org` (the Business edition) denies unknown actions. */
 export interface CapabilityOptions {
-  edition?: 'community' | 'business' | string;
+  edition?: 'community' | 'org' | string;
 }
 /** Settings fields that come from an ambassador's envelope under an authorized read. */
 export const GUARDED_SETTINGS_FIELDS: readonly string[];
@@ -42,7 +42,7 @@ export function wireRole(role: unknown): WireRole | null;
 export function roleAtLeast(role: unknown, min: RbacRole): boolean;
 /** The stronger of two roles. */
 export function strongerRole(a: RbacRole | null | undefined, b: RbacRole | null | undefined): RbacRole | null;
-/** The weakest role an action needs; unknown actions need an ambassador (community) or nobody (business: null). */
+/** The weakest role an action needs; unknown actions need an ambassador (community) or nobody (org: null). */
 export function requiredRole(action: string, opts?: CapabilityOptions): RbacRole | null;
 /** Does `role` satisfy `action`? */
 export function roleSatisfies(role: RbacRole | null | undefined, action: string, opts?: CapabilityOptions): boolean;

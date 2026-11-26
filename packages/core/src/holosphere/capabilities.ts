@@ -65,7 +65,7 @@ export {
  * Would a key with this standing (or bare role) count for `action`?
  * An open holon (nobody defined) allows everything; a held key nothing.
  * A standing's `rank` (owner … viewer) is weighed when the log carries one,
- * its coarse `role` otherwise. `opts.edition: 'business'` denies actions the
+ * its coarse `role` otherwise. `opts.edition: 'org'` denies actions the
  * table does not name.
  */
 export function may(standing: WriteStanding | RbacRole | null | undefined, action: Capability, opts?: CapabilityOptions): boolean {
