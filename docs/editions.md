@@ -76,3 +76,10 @@ Add a `FeatureId` and its edition flags in `FEATURES`, map the tab/route id in
   `/invite/<org>/<invite>` (accept). The web creates invites client-side and
   shows the link to send; mailing it from a server needs a configured
   `EmailTransport`.
+
+## Sign-in
+
+`HOLONS_EDITION=org` (or `VITE_HOLONS_EDITION=org`) also makes sign-in
+custodial-only: email magic links and OIDC work accounts are on, raw-key,
+passkey and wallet logins are off, key export is hidden, and sessions are
+shorter. See [identity-custody.md](./identity-custody.md).

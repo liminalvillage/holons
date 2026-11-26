@@ -5,7 +5,10 @@
 	// The sign-in card. Your own key is the suggested path; passkey, your own Nostr
 	// key and an Ethereum wallet are equal secondary options. Every option ends
 	// in a `login` event carrying a ProviderLogin (a usable Nostr key) — except
-	// Telegram, which is a full-page OIDC redirect (`telegram` event).
+	// the server-custodied ones: Telegram (`telegram` event) and OIDC providers
+	// are full-page redirects, email sends a magic link. Which options show is
+	// the server's call (/api/auth/config): an org deployment offers only
+	// email / work accounts and never a raw key.
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import MyHolonsIcon from '../../dashboard/sidebar/icons/MyHolonsIcon.svelte';
@@ -14,10 +17,11 @@
 	import { isPasskeySupported, signInWithPasskey } from '$lib/auth/passkey';
 	import { isWalletAvailable, signInWithEthereum } from '$lib/auth/ethereum';
 	import { AuthUiError, type ProviderLogin } from '$lib/auth/types';
+	import { authConfig, authConfigLoaded, loadAuthConfig, methodOffered } from '$lib/stores/authConfig';
 
 	const dispatch = createEventDispatcher<{ login: ProviderLogin; telegram: void }>();
 
-	type Busy = null | 'passkey' | 'ethereum' | 'nostr';
+	type Busy = null | 'passkey' | 'ethereum' | 'nostr' | 'email';
 	let busy: Busy = null;
 	let error = '';
 	let errorSoft = false;
@@ -29,7 +33,45 @@
 	onMount(() => {
 		passkeyOk = isPasskeySupported();
 		walletOk = isWalletAvailable();
+		void loadAuthConfig();
 	});
+
+	$: has = $methodOffered;
+	$: tileCount = (['telegram', 'passkey', 'ethereum'] as const).filter((m) => has(m)).length;
+	$: custodialTop = has('email') || $authConfig.oidcProviders.length > 0;
+	$: nothingOffered = $authConfigLoaded && $authConfig.methods.length === 0;
+
+	function returnTo(): string {
+		return window.location.pathname + window.location.search;
+	}
+
+	function oidc(id: string) {
+		if (busy) return;
+		window.location.href = `/api/auth/oidc/${encodeURIComponent(id)}/login?returnTo=${encodeURIComponent(returnTo())}`;
+	}
+
+	let email = '';
+	let emailSentTo = '';
+	async function sendMagicLink() {
+		if (busy || !email.trim()) return;
+		busy = 'email';
+		error = '';
+		try {
+			const res = await fetch('/api/auth/email/start', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ email: email.trim(), returnTo: returnTo() })
+			});
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new AuthUiError(body?.error || 'Could not send the email.');
+			emailSentTo = email.trim();
+		} catch (e) {
+			error = (e as Error)?.message || 'Could not send the email.';
+			errorSoft = false;
+		} finally {
+			busy = null;
+		}
+	}
 
 	async function run(kind: Exclude<Busy, null>, fn: () => Promise<ProviderLogin>) {
 		if (busy) return;
@@ -64,24 +106,80 @@
 	{#if sheet === 'nostr'}
 		<NostrKeySheet on:login={onNostrLogin} on:back={() => { sheet = 'none'; error = ''; }} />
 	{:else}
-		<p class="subtitle">Your {words.holon}, your key. Pick how you'd like to sign in.</p>
+		<p class="subtitle">
+			{#if $authConfig.custodialOnly}
+				Sign in with your work account or email.
+			{:else}
+				Your {words.holon}, your key. Pick how you'd like to sign in.
+			{/if}
+		</p>
 
-		<button class="telegram nostr" type="button" disabled={!!busy} on:click={() => { sheet = 'nostr'; error = ''; }}>
-			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<circle cx="8" cy="15" r="4.5" /><path d="M11.2 11.8 20 3M16 7l2.5 2.5M13.5 9.5 16 12" />
-			</svg>
-			<span>Sign in with your key</span>
-			<span class="pill">Recommended</span>
-		</button>
+		{#if has('nostr')}
+			<button class="telegram nostr" type="button" disabled={!!busy} on:click={() => { sheet = 'nostr'; error = ''; }}>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<circle cx="8" cy="15" r="4.5" /><path d="M11.2 11.8 20 3M16 7l2.5 2.5M13.5 9.5 16 12" />
+				</svg>
+				<span>Sign in with your key</span>
+				<span class="pill">Recommended</span>
+			</button>
+		{/if}
 
-		<div class="divider" role="separator"><span>or sign in another way</span></div>
+		{#if custodialTop}
+			{#if has('nostr')}
+				<div class="divider" role="separator"><span>or</span></div>
+			{/if}
+			<div class="custodial">
+				{#each $authConfig.oidcProviders as p (p.id)}
+					<button class="account" type="button" disabled={!!busy} on:click={() => oidc(p.id)}>
+						Continue with {p.label}
+					</button>
+				{/each}
+				{#if has('email')}
+					{#if emailSentTo}
+						<p class="sent" role="status">
+							We emailed a sign-in link to <strong>{emailSentTo}</strong>. Open it on this device.
+						</p>
+						<button class="link" type="button" on:click={() => { emailSentTo = ''; }}>Use another address</button>
+					{:else}
+						<form class="email" on:submit|preventDefault={sendMagicLink}>
+							<label class="sr-only" for="login-email">Email address</label>
+							<input
+								id="login-email"
+								type="email"
+								autocomplete="email"
+								inputmode="email"
+								placeholder="you@example.org"
+								required
+								bind:value={email}
+								disabled={!!busy}
+							/>
+							<button class="account" type="submit" disabled={!!busy || !email.trim()}>
+								{busy === 'email' ? 'Sending…' : 'Email me a sign-in link'}
+							</button>
+						</form>
+					{/if}
+				{/if}
+			</div>
+		{/if}
 
-		<div class="tiles">
+		{#if nothingOffered}
+			<p class="error error--soft" role="status">Sign-in isn't configured on this server yet.</p>
+		{/if}
+
+		{#if tileCount > 0}
+		{#if has('nostr') || custodialTop}
+			<div class="divider" role="separator"><span>or sign in another way</span></div>
+		{/if}
+
+		<div class="tiles" style:grid-template-columns="repeat({tileCount}, minmax(0, 1fr))">
+			{#if has('telegram')}
 			<ProviderTile label="Telegram" hint="Through the bot" disabled={!!busy} on:click={() => dispatch('telegram')}>
 				<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
 					<path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.479.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
 				</svg>
 			</ProviderTile>
+			{/if}
+			{#if has('passkey')}
 			<ProviderTile
 				label="Passkey"
 				hint={passkeyOk ? 'Face ID, Touch ID or security key' : 'Not available in this browser'}
@@ -93,6 +191,8 @@
 					<circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.6 2.9-6 6.5-6 1.4 0 2.6.3 3.6.9" /><circle cx="17.5" cy="13.5" r="2.5" /><path d="M17.5 16v5l1.5-1.2M17.5 18.5l1.5 1" />
 				</svg>
 			</ProviderTile>
+			{/if}
+			{#if has('ethereum')}
 			<ProviderTile
 				label="Ethereum"
 				hint={walletOk ? 'MetaMask, Rabby, Brave…' : 'No wallet detected'}
@@ -104,9 +204,11 @@
 					<path d="M12 2.5 5.5 12.4 12 16.2l6.5-3.8L12 2.5Z" /><path d="m5.5 13.9 6.5 8.6 6.5-8.6L12 17.7l-6.5-3.8Z" />
 				</svg>
 			</ProviderTile>
+			{/if}
 		</div>
+		{/if}
 
-		{#if offerCreatePasskey && passkeyOk}
+		{#if offerCreatePasskey && passkeyOk && has('passkey')}
 			<button class="link" type="button" disabled={!!busy} on:click={() => passkey(true)} transition:fade={{ duration: 150 }}>
 				No passkey yet? Create one for this device
 			</button>
@@ -224,8 +326,64 @@
 	}
 	@media (max-width: 380px) {
 		.tiles {
-			grid-template-columns: 1fr;
+			grid-template-columns: 1fr !important;
 		}
+	}
+	.custodial {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+	.account {
+		width: 100%;
+		padding: 0.75rem 1rem;
+		border-radius: 0.75rem;
+		border: 1px solid var(--color-border);
+		background: var(--color-bg-primary);
+		color: var(--color-text-primary);
+		font-size: 0.9375rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.account:hover:not(:disabled) {
+		border-color: var(--color-accent);
+	}
+	.account:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	.account:focus-visible,
+	.email input:focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 2px;
+	}
+	.email {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+	.email input {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 0.75rem 0.875rem;
+		border-radius: 0.75rem;
+		border: 1px solid var(--color-border);
+		background: var(--color-bg-primary);
+		color: var(--color-text-primary);
+		font-size: 1rem;
+	}
+	.sent {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--color-text-secondary);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
 	}
 	.link {
 		margin-top: 0.75rem;

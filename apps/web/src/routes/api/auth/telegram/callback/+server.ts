@@ -8,17 +8,19 @@
 
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
+import { isMethodAllowed, safeReturnTo } from "@holons/core/auth";
+import { exchangeCodeForProfile } from "$lib/server/telegramAuth";
 import {
-  authConfig,
-  exchangeCodeForProfile,
   mintSession,
   sessionCookieOptions,
   SESSION_COOKIE,
   type TelegramProfile,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
+import { authContext } from "$lib/server/auth/context";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-  const cfg = authConfig();
+  const ctx = authContext();
+  const cfg = { ...ctx.telegram, jwtSecret: ctx.jwtSecret };
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const oauthError = url.searchParams.get("error");
@@ -46,6 +48,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   }
   if (state !== savedState) {
     error(400, "OAuth callback: state mismatch — start a fresh login.");
+  }
+  if (!isMethodAllowed(ctx.policy, "telegram")) {
+    error(403, "Telegram sign-in is disabled on this server");
   }
 
   // Surface misconfiguration plainly instead of a generic "auth failed".
@@ -78,21 +83,19 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     error(401, `Telegram authentication failed: ${reason}`);
   }
 
-  const token = await mintSession(profile, cfg.jwtSecret);
+  const { token, expiresAt } = await mintSession(
+    { kind: "telegram", profile },
+    ctx.session,
+  );
   cookies.set(
     SESSION_COOKIE,
     token,
-    sessionCookieOptions(url.protocol === "https:"),
+    sessionCookieOptions(url.protocol === "https:", expiresAt),
   );
 
   // Back to where login started (deep link into a holon), if we recorded one.
   // Re-validate: cookies are client-writable, so only same-origin relative
   // paths ("/..." but not "//...") are honored.
-  const returnTo =
-    savedReturnTo &&
-    savedReturnTo.startsWith("/") &&
-    !savedReturnTo.startsWith("//")
-      ? savedReturnTo
-      : "/";
+  const returnTo = safeReturnTo(savedReturnTo) ?? "/";
   redirect(303, returnTo);
 };

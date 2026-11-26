@@ -5,6 +5,8 @@
 	import { Key, ChevronDown, Copy, Check, LogOut } from 'svelte-feathers';
 	import { nostrStore, nostrPublicKey, nostrPrivateKey } from '$lib/stores/nostr';
 	import { authStore } from '$lib/stores/auth';
+	import { allowKeyExport, loadAuthConfig } from '$lib/stores/authConfig';
+	import { onMount } from 'svelte';
 	import { nostrUtils } from 'holosphere';
 
 	const { hexToNsec } = nostrUtils;
@@ -21,7 +23,13 @@
 
 	// Who this key is — the name the relays and the holon know it by — else its short npub.
 	$: shortenedPubKey = $nostrPublicKey ? resolvedName($nostrPublicKey, $nameMap) : 'Not set';
-	$: displayNsec = $nostrPrivateKey ? hexToNsec($nostrPrivateKey) : '';
+	// Never derived on a custodial-only (org) deployment.
+	$: displayNsec = $allowKeyExport && $nostrPrivateKey ? hexToNsec($nostrPrivateKey) : '';
+	$: if (!$allowKeyExport) {
+		showPrivateKey = false;
+		currentView = 'main';
+	}
+	onMount(() => void loadAuthConfig());
 
 	// Load collapse state from localStorage
 	if (typeof window !== 'undefined') {
@@ -75,6 +83,12 @@
 		dispatch('keyChanged', { action: 'exit' });
 		// One logout for every provider: clears the server session cookie too.
 		void authStore.logout();
+	}
+
+	function logoutEverywhere() {
+		dispatch('keyChanged', { action: 'exit' });
+		// Ends this identity's sessions on every device, then this one.
+		void authStore.logout({ everywhere: true });
 	}
 
 	function resetView() {
@@ -142,29 +156,37 @@
 
 				<!-- Actions -->
 				<div class="keys-section__actions">
+					{#if $allowKeyExport}
 					<button class="keys-section__action" on:click={() => showPrivateKey = !showPrivateKey}>
 						<i class="fas {showPrivateKey ? 'fa-eye-slash' : 'fa-eye'}"></i>
 						<span>{showPrivateKey ? 'Hide Key' : 'Export Key'}</span>
 					</button>
+					{/if}
 
-					{#if showPrivateKey}
+					{#if showPrivateKey && displayNsec}
 						<div class="keys-section__private-key" transition:slide>
 							<p class="keys-section__private-key-label">nsec (keep secret!)</p>
 							<code class="keys-section__private-key-value">{displayNsec}</code>
 						</div>
 					{/if}
 
+					{#if $allowKeyExport}
 					<button class="keys-section__action" on:click={() => currentView = 'import'}>
 						<i class="fas fa-exchange-alt"></i>
 						<span>Switch Identity</span>
 					</button>
+					{/if}
 					<button class="keys-section__action keys-section__action--danger" on:click={logout}>
 						<LogOut size="14" />
 						<span>Logout</span>
 					</button>
+					<button class="keys-section__action keys-section__action--danger" on:click={logoutEverywhere}>
+						<LogOut size="14" />
+						<span>Log out on all devices</span>
+					</button>
 				</div>
 
-			{:else if currentView === 'import'}
+			{:else if currentView === 'import' && $allowKeyExport}
 				<!-- Import View -->
 				<div class="keys-section__import">
 					<button class="keys-section__back" on:click={resetView}>

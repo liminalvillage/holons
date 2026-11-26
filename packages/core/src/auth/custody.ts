@@ -17,7 +17,7 @@
 //   - `createMacCustody`      — any other MAC oracle (Vault transit, an HSM…).
 //
 // The KMS adapters take a minimal structural client so core carries no cloud
-// SDK; the server wires the real client in (see docs/business/identity.md).
+// SDK; the server wires the real client in (see docs/identity-custody.md).
 //
 // FROZEN: the derivation messages below. The Telegram message predates the
 // `holons-identity-v1` prefix and must stay unprefixed — changing ANY of them

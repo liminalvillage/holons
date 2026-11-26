@@ -34,16 +34,16 @@ describe('community edition (default)', () => {
   });
 });
 
-describe('business edition', () => {
+describe('org (business) edition', () => {
   it('is custodial-only, hides key export and shortens sessions', () => {
-    const p = authPolicyFromEnv({ HOLONS_EDITION: 'business' });
+    const p = authPolicyFromEnv({ HOLONS_EDITION: 'org' });
     expect(p.custodialOnly).toBe(true);
     expect(p.allowKeyExport).toBe(false);
     expect(p.session).toEqual(BUSINESS_SESSION_POLICY);
     expect(isMethodAllowed(p, 'nostr')).toBe(false);
     expect(isMethodAllowed(p, 'telegram')).toBe(false);
     expect(publicAuthConfig(p, allConfigured)).toEqual({
-      edition: 'business',
+      edition: 'org',
       methods: ['email', 'oidc'],
       oidcProviders: [{ id: 'google', label: 'Google' }],
       allowKeyExport: false,
@@ -51,14 +51,19 @@ describe('business edition', () => {
     });
   });
 
+  it('reads the web edition variable too; unknown edition names stay community', () => {
+    expect(authPolicyFromEnv({ VITE_HOLONS_EDITION: 'org' }).edition).toBe('org');
+    expect(authPolicyFromEnv({ HOLONS_EDITION: 'business' }).edition).toBe('community');
+  });
+
   it('custodial-only beats an explicit method list', () => {
-    const p = authPolicyFromEnv({ HOLONS_EDITION: 'business', AUTH_METHODS: 'email,telegram,nostr' });
+    const p = authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_METHODS: 'email,telegram,nostr' });
     expect(publicAuthConfig(p, allConfigured).methods).toEqual(['telegram', 'email']);
   });
 
   it('can opt back into self-custody and key export explicitly', () => {
     const p = authPolicyFromEnv({
-      HOLONS_EDITION: 'business',
+      HOLONS_EDITION: 'org',
       AUTH_CUSTODIAL_ONLY: 'false',
       AUTH_ALLOW_KEY_EXPORT: 'yes',
       AUTH_METHODS: 'email,passkey',

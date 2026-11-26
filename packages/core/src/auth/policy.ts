@@ -7,15 +7,14 @@
 //
 // Community edition (default — no env set) is exactly today's behaviour:
 // every method available, key export allowed, 30-day sliding sessions.
-// Business edition (HOLONS_EDITION=business) is custodial-only: users sign in
+// Org (Business) edition (HOLONS_EDITION=org) is custodial-only: users sign in
 // with email / OIDC (Telegram opt-in), never see an nsec, and cannot sign in
 // with a raw key, passkey PRF or wallet.
 
+import { parseEdition, type Edition } from '../edition/features.js';
 import type { EnvLike } from './custody.js';
 import { normalizeEmail, emailDomain } from './magic-link.js';
 import { BUSINESS_SESSION_POLICY, COMMUNITY_SESSION_POLICY, type SessionPolicy } from './session.js';
-
-export type Edition = 'community' | 'business';
 
 export type LoginMethod = 'telegram' | 'email' | 'oidc' | 'passkey' | 'nostr' | 'ethereum';
 
@@ -48,20 +47,20 @@ export interface AuthPolicyInput {
 
 /** Edition defaults, then explicit overrides. */
 export function resolveAuthPolicy(input: AuthPolicyInput = {}): AuthPolicy {
-  const edition: Edition = input.edition === 'business' ? 'business' : 'community';
-  const business = edition === 'business';
+  const edition: Edition = parseEdition(input.edition) ?? 'community';
+  const org = edition === 'org';
   const methods: Record<LoginMethod, boolean> = {
-    telegram: !business,
+    telegram: !org,
     email: true,
     oidc: true,
-    passkey: !business,
-    nostr: !business,
-    ethereum: !business,
+    passkey: !org,
+    nostr: !org,
+    ethereum: !org,
     ...(input.methods ?? {}),
   };
-  const custodialOnly = input.custodialOnly ?? business;
+  const custodialOnly = input.custodialOnly ?? org;
   if (custodialOnly) for (const m of SELF_CUSTODY_METHODS) methods[m] = false;
-  const base = business ? BUSINESS_SESSION_POLICY : COMMUNITY_SESSION_POLICY;
+  const base = org ? BUSINESS_SESSION_POLICY : COMMUNITY_SESSION_POLICY;
   return {
     edition,
     methods,
@@ -93,15 +92,17 @@ function num(v: string | undefined): number | undefined {
 
 /**
  * Policy from env:
- *   HOLONS_EDITION          community (default) | business
+ *   HOLONS_EDITION          community (default) | org — falls back to
+ *                           VITE_HOLONS_EDITION so one variable sets both
+ *                           the edition's UI and its auth policy
  *   AUTH_METHODS            explicit allow-list, e.g. "email,oidc,telegram"
- *   AUTH_CUSTODIAL_ONLY     true|false (business default true)
+ *   AUTH_CUSTODIAL_ONLY     true|false (org default true)
  *   AUTH_ALLOW_KEY_EXPORT   true|false (default = !custodialOnly)
  *   AUTH_EMAIL_DOMAINS      "acme.coop,acme.it"
  *   AUTH_SESSION_IDLE_TTL_S, AUTH_SESSION_MAX_AGE_S (0 = no absolute cap)
  */
 export function authPolicyFromEnv(env: EnvLike): AuthPolicy {
-  const edition = (env.HOLONS_EDITION || '').trim().toLowerCase() === 'business' ? 'business' : 'community';
+  const edition = parseEdition((env.HOLONS_EDITION || env.VITE_HOLONS_EDITION || '').trim().toLowerCase());
   let methods: Partial<Record<LoginMethod, boolean>> | undefined;
   const listed = (env.AUTH_METHODS || '')
     .split(',')

@@ -35,9 +35,9 @@ import {
 } from "@holons/core/ai";
 import {
   verifySessionIdentity,
-  authConfig,
   SESSION_COOKIE,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
+import { authContext } from "$lib/server/auth/context";
 
 export const POST: RequestHandler = async ({ request, cookies }) => {
   if (!aiConfigured(env)) {
@@ -50,7 +50,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
   if (import.meta.env.PROD) {
     const identity = await verifySessionIdentity(
       cookies.get(SESSION_COOKIE),
-      authConfig().jwtSecret,
+      authContext().session,
     );
     if (!identity) {
       return json({ error: "Sign in to use AI breakdown." }, { status: 401 });

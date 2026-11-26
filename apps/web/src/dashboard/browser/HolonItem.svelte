@@ -8,6 +8,7 @@
 	import { Star, Copy, Check, MoreVertical, Key, LogOut, Home, ChevronDown, X, Settings, ArrowDown, ArrowUp } from 'svelte-feathers';
 	import { nostrStore, nostrPublicKey, nostrPrivateKey } from '$lib/stores/nostr';
 	import { authStore } from '$lib/stores/auth';
+	import { allowKeyExport, loadAuthConfig } from '$lib/stores/authConfig';
 	import { nostrUtils } from 'holosphere';
 
 	const { hexToNsec } = nostrUtils;
@@ -41,8 +42,9 @@
 	let copied: boolean = false;
 	let showPrivateKey: boolean = false;
 
-	// Derive nsec for display
-	$: displayNsec = $nostrPrivateKey ? hexToNsec($nostrPrivateKey) : '';
+	// Derive nsec for display — never on a custodial-only (org) deployment.
+	$: displayNsec = $allowKeyExport && $nostrPrivateKey ? hexToNsec($nostrPrivateKey) : '';
+	$: if (showKeyMenu) void loadAuthConfig();
 
 	// Pending lens config changes (tracked locally before sending). Per-direction
 	// to mirror Federation.svelte and the BrowserPanel add modal.
@@ -359,12 +361,14 @@
 								</span>
 							</div>
 
+							{#if $allowKeyExport}
 							<button class="holon-item__dropdown-action" on:click={() => showPrivateKey = !showPrivateKey}>
 								<i class="fas {showPrivateKey ? 'fa-eye-slash' : 'fa-eye'}"></i>
 								<span>{showPrivateKey ? 'Hide Key' : 'Export Key'}</span>
 							</button>
+							{/if}
 
-							{#if showPrivateKey}
+							{#if showPrivateKey && displayNsec}
 								<div class="holon-item__dropdown-key">
 									<code>{displayNsec}</code>
 								</div>

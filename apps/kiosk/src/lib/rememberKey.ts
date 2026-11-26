@@ -17,7 +17,8 @@ export const REMEMBER_KEY = "kiosk_remembered_key";
 export type RememberedKey = {
   ncryptsec: string;
   pubkey: string;
-  provider: Exclude<AuthProvider, "telegram">;
+  /** Only self-custody keys are remembered; server-custodied ones restore via the cookie. */
+  provider: Exclude<AuthProvider, "telegram" | "email" | "oidc">;
   label?: string;
   /** When it was sealed (ms epoch). */
   at: number;

@@ -28,9 +28,9 @@ import {
 } from "@holons/core/flows";
 import {
   verifySessionIdentity,
-  authConfig,
   SESSION_COOKIE,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
+import { authContext } from "$lib/server/auth/context";
 
 /** How many recent transactions to summarise. */
 const TX_LIMIT = 100;
@@ -58,7 +58,7 @@ export const GET: RequestHandler = async ({ url, cookies, fetch }) => {
   if (token && import.meta.env.PROD) {
     const identity = await verifySessionIdentity(
       cookies.get(SESSION_COOKIE),
-      authConfig().jwtSecret,
+      authContext().session,
     );
     if (!identity) {
       return json(

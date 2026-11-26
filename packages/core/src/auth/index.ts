@@ -10,7 +10,7 @@
  * wallet. This domain owns the parts that must agree across every UI — how
  * entropy or a verified subject becomes a key, how a key proves itself to a
  * server, session lifetime/revocation, and the deployment auth policy
- * (community vs business edition). Browser/OS specifics (WebAuthn calls,
+ * (community vs org edition). Browser/OS specifics (WebAuthn calls,
  * `window.ethereum`) and network flows (OIDC discovery, SMTP) stay in the
  * UIs/servers.
  *
@@ -137,7 +137,6 @@ export {
   isMethodAllowed,
   isEmailAllowed,
   publicAuthConfig,
-  type Edition,
   type LoginMethod,
   type AuthPolicy,
   type AuthPolicyInput,
