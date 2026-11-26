@@ -208,3 +208,27 @@ describe('my holons', () => {
     await expect(rememberHolon(store, founder.pk, { id: ' ' })).rejects.toThrow();
   });
 });
+
+describe('createHolon under an organisation tenant', () => {
+  it('seals the new holon before anything is written; a write to it goes out sealed', async () => {
+    const { resolveTenant } = await import('../tenant/profile.js');
+    const { isHolonSealed } = await import('../privacy/audience.js');
+    const tenant = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'wss://relay.acme.example' } });
+    // An explicit empty relay list keeps the test local-only.
+    const hs = createHoloSphere({ appName: APP, privateKey: bytesToHex(founder.sk), store: { adapter: 'memory' }, relays: [], tenant });
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP, name: 'Acme' });
+    expect(await isHolonSealed(hs, H)).toBe(true);
+    await hs.put(H, 'quests', { id: 'q1', title: 'Payroll review' });
+    expect(await hs.get(H, 'quests', 'q1')).toMatchObject({ title: 'Payroll review' });
+    expect(hs.privacy.isPrivate(H, 'quests', 'q1')).toBe(true);
+    await hs.close();
+  });
+
+  it('a community instance founds an open holon, as before', async () => {
+    const { isHolonSealed } = await import('../privacy/audience.js');
+    const { hs } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP });
+    expect(await isHolonSealed(hs, H)).toBe(false);
+    await hs.close();
+  });
+});

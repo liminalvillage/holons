@@ -47,9 +47,11 @@ export {
 } from './write.js';
 export {
   DEFAULT_RELAYS,
+  isRelayUrl,
   parseRelayList,
   resolveRelays,
   resolveEnforce,
+  type ResolveRelaysOptions,
 } from './relays.js';
 export { canWriteToHolon, resolveActingAs, type ActingAsResolver } from './identity.js';
 export {

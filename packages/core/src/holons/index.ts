@@ -38,7 +38,7 @@ import {
   groupStateHash,
 } from '../nostr/groups.js';
 import type { EventTemplate, NostrEventLike, ProjectionCtx } from '../nostr/types.js';
-import { sync as syncPrivacy } from '../privacy/audience.js';
+import { ensureHolonSealed, sync as syncPrivacy } from '../privacy/audience.js';
 import { addHolonMember, foundHolon, holonMembers, myHolonRole, newHolonId, removeHolonMember } from '../protocol/founding.js';
 import { readMembersLog } from '../protocol/membership.js';
 import type { Role } from '../protocol/types.js';
@@ -95,12 +95,16 @@ export interface CreateHolonResult {
 }
 
 /**
- * Mint an id, found it with this instance's key (genesis ambassador), publish the
- * group state and, when given, the founder's profile.
+ * Mint an id, found it with this instance's key (genesis ambassador), seal it
+ * when the instance's tenant seals by default, publish the group state and,
+ * when given, the founder's profile.
  */
 export async function createHolon(hs: HoloSphere, signer: NostrSigner, opts: CreateHolonOptions = {}): Promise<CreateHolonResult> {
   const holon = newHolonId();
   const { anchor } = await foundHolon(hs, holon, { name: opts.name });
+  // An organisation tenant seals every holon before anything is written to
+  // it (no-op on a community instance).
+  await ensureHolonSealed(hs, holon);
   await publishGroupState(hs, holon, signer, opts);
   if (opts.profile) await ensureProfile(hs, holon, opts.profile);
   return { holon, anchor };
