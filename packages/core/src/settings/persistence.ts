@@ -45,7 +45,17 @@ export function getDefaultHolonSettings(holonId: string): HolonSettings {
  * with sane defaults for any missing fields.
  */
 export function parseHolonSettings(data: any): HolonSettings {
+  const edition =
+    data.edition === 'org' || data.edition === 'community' ? data.edition : undefined;
+  const features =
+    data.features && typeof data.features === 'object' && !Array.isArray(data.features)
+      ? (Object.fromEntries(
+          Object.entries(data.features).filter(([, v]) => typeof v === 'boolean'),
+        ) as Record<string, boolean>)
+      : undefined;
   return {
+    ...(edition ? { edition } : {}),
+    ...(features ? { features } : {}),
     id: data.id || '',
     name: data.name || '',
     version: data.version || 1,

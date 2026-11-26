@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { describe, it, expect } from 'vitest';
+import {
+  enabledFeatures,
+  featureEnabled,
+  parseFeatureOverrides,
+  resolveEdition,
+  surfaceEnabled,
+} from './features.js';
+
+describe('resolveEdition', () => {
+  it('defaults to community', () => {
+    expect(resolveEdition({})).toBe('community');
+    expect(resolveEdition({ envDefault: 'bogus' })).toBe('community');
+  });
+  it('env default applies, holon setting wins', () => {
+    expect(resolveEdition({ envDefault: 'org' })).toBe('org');
+    expect(resolveEdition({ envDefault: 'org', settings: { edition: 'community' } })).toBe('community');
+    expect(resolveEdition({ settings: { edition: 'org' } })).toBe('org');
+    expect(resolveEdition({ envDefault: 'org', settings: { edition: 'x' } })).toBe('org');
+  });
+});
+
+describe('featureEnabled', () => {
+  it('community shows everything (unchanged default)', () => {
+    expect(enabledFeatures('community')).toHaveLength(13);
+  });
+  it('org hides on-chain, lunations, hex, dna, library, scoring, leaderboards', () => {
+    for (const id of ['onchain', 'lunations', 'hexScales', 'dna', 'library', 'scoring', 'leaderboards'] as const) {
+      expect(featureEnabled('org', id)).toBe(false);
+    }
+    expect(featureEnabled('org', 'budgets')).toBe(true);
+    expect(featureEnabled('org', 'tasks')).toBe(true);
+  });
+  it('admin can opt in to scoring and library in org', () => {
+    expect(featureEnabled('org', 'scoring', { scoring: true })).toBe(true);
+    expect(featureEnabled('org', 'library', { library: true })).toBe(true);
+  });
+  it('non-toggleable features ignore overrides (on-chain stays off in org)', () => {
+    expect(featureEnabled('org', 'onchain', { onchain: true })).toBe(false);
+    expect(featureEnabled('community', 'tasks', { tasks: false })).toBe(true);
+  });
+  it('unknown feature is off', () => {
+    expect(featureEnabled('org', 'nope' as never)).toBe(false);
+  });
+});
+
+describe('surfaceEnabled', () => {
+  it('gates kiosk tabs through the registry', () => {
+    expect(surfaceEnabled('org', 'status')).toBe(false);
+    expect(surfaceEnabled('org', 'flows')).toBe(true);
+    expect(surfaceEnabled('org', 'library')).toBe(false);
+    expect(surfaceEnabled('org', 'library', { library: true })).toBe(true);
+    expect(surfaceEnabled('community', 'status')).toBe(true);
+  });
+  it('unlisted surfaces are visible', () => {
+    expect(surfaceEnabled('org', 'whatever')).toBe(true);
+  });
+});
+
+describe('parseFeatureOverrides', () => {
+  it('keeps only known boolean entries', () => {
+    expect(parseFeatureOverrides({ library: true, scoring: 'yes', zzz: true })).toEqual({ library: true });
+    expect(parseFeatureOverrides(null)).toEqual({});
+  });
+});
