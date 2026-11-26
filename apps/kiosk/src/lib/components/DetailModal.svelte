@@ -32,6 +32,7 @@
     sourceGlow,
     sourceLabel,
     holoSeed,
+    PRIORITY_KEYS,
   } from "$lib/data";
   import { linkify } from "$lib/linkify";
   import { resolveImage } from "$lib/image";
@@ -61,6 +62,8 @@
   } from "@holons/core/tasks";
   import { breakdownAvailable, requestBreakdownProposal } from "$lib/breakdown";
   import { t, locale } from "$lib/i18n";
+  import { TASK_PRIORITIES, taskPriority } from "@holons/core/tasks";
+  import type { TaskPriority } from "@holons/core/tasks";
 
   // Read the quest fresh from Holosphere before a membership mutation, so the
   // participate-XOR-appreciate toggle is applied to current data (the modal's
@@ -409,6 +412,8 @@
   let fEndTime = "";
   let fLocation = "";
   let fCategory = "";
+  let fPriority: TaskPriority = "none";
+  let fDueDate = "";
   let fDescription = "";
   let fType = "other";
   let fValue = 0;
@@ -562,6 +567,8 @@
       fTitle = q.title ?? "";
       fLocation = String(q.location ?? "");
       fCategory = String(q.category ?? "");
+      fPriority = taskPriority(q);
+      fDueDate = String(q.dueDate ?? "").slice(0, 10);
       addingCategory = false;
       fDescription = String(q.description ?? "");
       // Core splits the stored schedule back into the four form fields.
@@ -600,6 +607,11 @@
       category: fCategory.trim() || undefined,
       description: fDescription.trim() || undefined,
       ...timing,
+      // Work fields stay off the record unless set (or were already there).
+      ...(fPriority !== "none" || sel.quest.priority
+        ? { priority: fPriority }
+        : {}),
+      ...(fDueDate || sel.quest.dueDate ? { dueDate: fDueDate } : {}),
     };
     const writer = await getWriter($holonId, (m) => (message = m));
     const ok = await writer.put("quests", updated);
@@ -1173,9 +1185,17 @@
             />
           </button>
         {/if}
-        {#if quest.category || srcName}
+        {#if quest.category || srcName || quest.dueDate || (quest.priority && quest.priority !== "none")}
           <div class="chips">
             {#if quest.category}<span class="kind">{quest.category}</span>{/if}
+            {#if quest.priority && quest.priority !== "none"}<span class="kind"
+                >{$t(PRIORITY_KEYS[taskPriority(quest)])}</span
+              >{/if}
+            {#if quest.dueDate}<span class="kind"
+                >{$t("tasks.dueOn", {
+                  date: String(quest.dueDate).slice(0, 10),
+                })}</span
+              >{/if}
             {#if srcName}
               <span class="srcchip" style="--src: {srcGlow}">⇄ {srcName}</span>
             {/if}
@@ -1453,6 +1473,18 @@
               >
             </select>
           {/if}
+        </label>
+        <label
+          >{$t("detail.priority")}
+          <select bind:value={fPriority}>
+            {#each TASK_PRIORITIES as p}
+              <option value={p}>{$t(PRIORITY_KEYS[p])}</option>
+            {/each}
+          </select>
+        </label>
+        <label
+          >{$t("detail.dueDate")}
+          <input type="date" bind:value={fDueDate} />
         </label>
         <label
           >{$t("detail.location")}

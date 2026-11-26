@@ -5,6 +5,7 @@
 	import CategoryBadge from './badges/CategoryBadge.svelte';
 	import RecurringBadge from './badges/RecurringBadge.svelte';
 	import TaskCardShell from './TaskCardShell.svelte';
+	import { isOverdue as taskIsOverdue } from '@holons/core/tasks';
 
 	/**
 	 * Unified card body for a task / quest. Same content + same badges + same
@@ -35,6 +36,9 @@
 		type?: string;
 		status?: string;
 		dependencies?: string[];
+		priority?: string;
+		dueDate?: string;
+		assignees?: string[];
 		participants?: Participant[];
 		appreciation?: unknown[];
 		_hologram?: { isHologram?: boolean };
@@ -89,6 +93,7 @@
 	});
 
 	const isOverdue = $derived(overdueDays !== false);
+	const dueOverdue = $derived(taskIsOverdue(quest as any));
 
 	const displayedParticipants = $derived(quest.participants?.slice(0, 3) ?? []);
 	const extraParticipants = $derived(Math.max(0, (quest.participants?.length ?? 0) - 3));
@@ -198,6 +203,9 @@
 
 				<div class="row-meta">
 					{#if quest.category}<span class="row-tag">{quest.category}</span>{/if}
+					{#if quest.priority && quest.priority !== 'none'}<span class="row-tag" data-priority={quest.priority}>{quest.priority}</span>{/if}
+					{#if quest.dueDate}<span class="row-tag" class:is-overdue={dueOverdue}>due {quest.dueDate.slice(0, 10)}</span>{/if}
+					{#if quest.assignees?.length}<span class="row-tag">👤 {quest.assignees.length}</span>{/if}
 					{#if quest.when}
 						<span class="row-due" class:is-overdue={isOverdue}>
 							{formatDate(quest.when)}
@@ -311,6 +319,13 @@
 			{#if quest.category}
 				<div class="card-category">
 					<CategoryBadge category={quest.category} />
+				</div>
+			{/if}
+			{#if (quest.priority && quest.priority !== 'none') || quest.dueDate || quest.assignees?.length}
+				<div class="card-category">
+					{#if quest.priority && quest.priority !== 'none'}<span class="note-tag" data-priority={quest.priority}>{quest.priority}</span>{/if}
+					{#if quest.dueDate}<span class="note-tag" class:is-overdue={dueOverdue}>due {quest.dueDate.slice(0, 10)}</span>{/if}
+					{#if quest.assignees?.length}<span class="note-tag">👤 {quest.assignees.length}</span>{/if}
 				</div>
 			{/if}
 

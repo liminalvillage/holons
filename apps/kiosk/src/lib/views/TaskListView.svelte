@@ -11,7 +11,7 @@
   import { telegramUser } from "$lib/auth";
   import { sameId } from "$lib/personal";
   import type { BacklogTask } from "$lib/data";
-  import { holoSeed } from "$lib/data";
+  import { holoSeed, PRIORITY_KEYS } from "$lib/data";
   import { t } from "$lib/i18n";
 
   export let tasks: BacklogTask[];
@@ -76,6 +76,18 @@
             <h3>{task.title}</h3>
             <div class="meta">
               {#if task.category}<span class="tag">{task.category}</span>{/if}
+              {#if task.priority && task.priority !== "none"}<span
+                  class="tag prio-{task.priority}"
+                  >{$t(PRIORITY_KEYS[task.priority])}</span
+                >{/if}
+              {#if task.dueDate}<span class="due" class:late={task.overdue}
+                  >{$t("tasks.dueOn", {
+                    date: task.dueDate.slice(0, 10),
+                  })}</span
+                >{/if}
+              {#if task.assignees?.length}<span class="tag"
+                  >👤 {task.assignees.length}</span
+                >{/if}
               {#if task.source}<span class="src">⇄ {task.source}</span>{/if}
               {#if dueLabel(task)}<span class="due">{dueLabel(task)}</span>{/if}
               {#if task.unmetDeps > 0}<span

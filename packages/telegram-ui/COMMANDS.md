@@ -4,6 +4,10 @@
 - `/task [description]` - Creates a new task
   - Example: `/task do the dishes`
 - `/tasks` - Lists currently open tasks
+- `/mytasks` - Open tasks assigned to you (or that you joined), soonest due first
+- `/due` - Overdue tasks and tasks due in the next 24 hours
+- `/assign <taskId> @username` - Assign a member to a task (`-@username` unassigns)
+- `/find <text>` - Search tasks, events, library, checklists and notes
 - `/actions` - Lists the history of completed tasks
 
 ## Recognition & Value System

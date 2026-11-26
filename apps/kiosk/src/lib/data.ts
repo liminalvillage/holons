@@ -6,8 +6,11 @@
 // Core owns the meaning of these records; here we only shape them for display.
 
 import {
+  isOverdue,
   isQuestSettled,
   questSchedule,
+  taskAssignees,
+  taskPriority,
   unmetDependencies,
 } from "@holons/core/tasks";
 import type { Quest } from "@holons/core/tasks";
@@ -260,6 +263,14 @@ export interface BacklogTask {
    * now. Blocked tasks sort after the leaves and stay out of the swipe deck.
    */
   unmetDeps: number;
+  /** Work management (core/tasks work.ts); 'none' when unset. */
+  priority?: "none" | "low" | "medium" | "high" | "urgent";
+  /** Stored due date (bare date or ISO instant), if any. */
+  dueDate?: string;
+  /** Member ids the task is assigned to. */
+  assignees?: string[];
+  /** True when the due date has passed and the task is still open. */
+  overdue?: boolean;
   /**
    * The quest's stored `dependencies` list, verbatim (its predecessors' ids).
    * The graph view draws these as edges; ones that lead nowhere — a settled
@@ -431,6 +442,10 @@ export function toBacklog(
         return Number.isFinite(t) ? t : 0;
       })(),
       unmetDeps: unmet.get(id)?.length ?? 0,
+      priority: taskPriority(q),
+      dueDate: q.dueDate || undefined,
+      assignees: taskAssignees(q),
+      overdue: isOverdue(q),
       dependencies: ((q.dependencies as string[] | undefined) ?? []).map(
         String,
       ),
@@ -795,3 +810,12 @@ export function filterBySearch<T extends Searchable>(
     return terms.every((t) => hay.includes(t));
   });
 }
+
+/** i18n key per task priority (keys are typed, so no string concatenation). */
+export const PRIORITY_KEYS = {
+  none: "priority.none",
+  low: "priority.low",
+  medium: "priority.medium",
+  high: "priority.high",
+  urgent: "priority.urgent",
+} as const;

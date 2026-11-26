@@ -19,15 +19,58 @@ import {
   addAppreciation,
   removeAppreciation,
   toggleAppreciation,
+  applyTaskWorkPatch,
+  assignTask,
+  unassignTask,
+  assignmentEvents,
+  resolveTaskStatuses,
+  TASK_PRIORITIES,
   type Quest,
   type QuestParticipant,
   type MarketItemKind,
 } from '@holons/core/tasks';
+import { readHolonSettings } from '@holons/core/settings';
 import { REAEventStore } from '@holons/core/rea';
 import { DEFAULT_EQUATION, loadEquation } from '@holons/core/scoring';
 import type { ToolDeps } from './index.js';
 
 const TASK_TYPE = z.enum(['task', 'quest', 'bounty']);
+
+// Work-management fields shared by task_create / task_update (see
+// @holons/core/tasks work.ts for the meaning of each).
+const WORK_FIELDS = {
+  assignees: z.array(z.string()).optional().describe('Member ids responsible for the task.'),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  dueDate: z
+    .string()
+    .optional()
+    .describe('YYYY-MM-DD (due end of that day) or ISO instant. Empty string clears.'),
+  projectId: z.string().optional(),
+  workflowStatus: z
+    .string()
+    .optional()
+    .describe("Key from the holon's task statuses (default: todo/in_progress/blocked/done)."),
+};
+
+async function holonStatuses(deps: ToolDeps, holon: string) {
+  try {
+    const hs = await deps.getHoloSphere();
+    return resolveTaskStatuses(await readHolonSettings(hs as never, holon));
+  } catch {
+    return resolveTaskStatuses();
+  }
+}
+
+function workPatch(args: {
+  assignees?: string[];
+  priority?: string;
+  dueDate?: string;
+  projectId?: string;
+  workflowStatus?: string;
+}) {
+  const { assignees, priority, dueDate, projectId, workflowStatus } = args;
+  return { assignees, priority, dueDate, projectId, workflowStatus };
+}
 
 // --- helpers -------------------------------------------------------------
 
@@ -174,13 +217,14 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
           .array(z.string())
           .optional()
           .describe('Ids of tasks this one depends on (predecessors). Pass an explicit `id` per task so dependents can reference them.'),
+        ...WORK_FIELDS,
         persist: z.boolean().optional().describe('If true, write the new Quest to HoloSphere under (holon, "quests").'),
       },
     },
     async (args) => {
       try {
         const actor = deps.resolveActor();
-        const task = createTask({
+        let task = createTask({
           holonId: args.holon,
           initiator: actorAsInitiator(actor),
           title: args.title,
@@ -193,6 +237,10 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         if (args.orderIndex !== undefined) task.orderIndex = args.orderIndex;
         if (args.when !== undefined) task.when = args.when;
         if (args.until !== undefined) task.until = args.until;
+        const work = workPatch(args);
+        if (Object.values(work).some((v) => v !== undefined)) {
+          task = applyTaskWorkPatch(task, work, await holonStatuses(deps, args.holon));
+        }
 
         const hs = await deps.getHoloSphere();
 
@@ -411,11 +459,14 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
           .describe('New scheduled start, ISO 8601 (e.g. 2026-07-03T14:00:00).'),
         until: z.string().optional().describe('New scheduled end, ISO 8601.'),
         orderIndex: z.number().int().optional(),
+        ...WORK_FIELDS,
       },
     },
     async (args) => {
       try {
-        return await mutateAndSave(deps, args.holon, args.taskId, (t) => ({
+        const statuses = await holonStatuses(deps, args.holon);
+        const work = workPatch(args);
+        return await mutateAndSave(deps, args.holon, args.taskId, (t) => applyTaskWorkPatch({
           ...t,
           ...(args.title !== undefined ? { title: args.title } : {}),
           ...(args.description !== undefined ? { description: args.description } : {}),
@@ -423,7 +474,43 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
           ...(args.when !== undefined ? { when: args.when } : {}),
           ...(args.until !== undefined ? { until: args.until } : {}),
           ...(args.orderIndex !== undefined ? { orderIndex: args.orderIndex } : {}),
-        }));
+        }, work, statuses));
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  // task_assign — add or remove one assignee; reports the task.assigned
+  // events a notifications consumer would act on.
+  server.registerTool(
+    'task_assign',
+    {
+      description:
+        'Assign a member to a task (or remove them with unassign:true). Assignees are asked to do the work; unlike task_add_participant they are not credited for it. Returns the task.assigned events produced.',
+      inputSchema: {
+        holon: z.string(),
+        taskId: z.string(),
+        userId: z.string().describe('Member id to assign.'),
+        unassign: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const hs = await deps.getHoloSphere();
+        const before = (await hs.get(args.holon, 'quests', args.taskId)) as Quest | null;
+        if (!before) return fail('Task not found.', { holon: args.holon, taskId: args.taskId });
+        const after = args.unassign
+          ? unassignTask(before, args.userId)
+          : assignTask(before, args.userId);
+        const saved = await saveTaskToHolon(hs, args.holon, after);
+        if (!saved) return fail('Save failed.', { holon: args.holon, taskId: args.taskId });
+        const actor = deps.resolveActor();
+        return ok({
+          success: true,
+          task: after,
+          events: assignmentEvents(args.holon, before, after, { by: actor.id }),
+        });
       } catch (err) {
         return fail((err as Error).message);
       }

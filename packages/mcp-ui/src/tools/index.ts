@@ -25,6 +25,7 @@ const DOMAINS = [
   'announcements',
   'tags',
   'scheduler',
+  'search',
 ];
 
 export async function registerAllTools(server: McpServer, deps: ToolDeps): Promise<void> {

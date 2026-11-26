@@ -29,8 +29,18 @@ import {
     toggleStopper,
     reflectJoin,
     reflectLeave,
+    myTasks,
+    overdueTasks,
+    dueSoonTasks,
+    sortTasks,
+    assignTask,
+    unassignTask,
+    taskAssignees,
+    taskPriority,
+    dueAt,
     type Quest as CoreQuest,
 } from '@holons/core/tasks';
+import { searchHolon } from '@holons/core/search';
 import { DEFAULT_EQUATION } from '@holons/core/scoring';
 
 const DASHBOARD_ADDRESS = process.env.DASHBOARD_ADDRESS || 'https://dashboard.holons.io';
@@ -260,6 +270,11 @@ export default class Quests {
 
         // List commands
         this.bot.command('quests', this.safeHandler(ctx => this.listOpenQuests(ctx)));
+        // Work management: assignees, due dates, search (core owns the rules).
+        this.bot.command(['mytasks', 'mietask'], this.safeHandler(ctx => this.listMyTasks(ctx)));
+        this.bot.command('due', this.safeHandler(ctx => this.listDueTasks(ctx)));
+        this.bot.command('assign', this.safeHandler(ctx => this.assignQuest(ctx)));
+        this.bot.command(['find', 'search'], this.safeHandler(ctx => this.findInHolon(ctx)));
         this.bot.command('delete', this.safeHandler(ctx => this.delete(ctx)));
         this.bot.command('listtype', this.safeHandler(ctx => this.listtype(ctx)));
 
@@ -1359,6 +1374,69 @@ export default class Quests {
     }
 
     // Stub remaining complex methods - implement as needed
+    // One-line work summary: priority, due date, assignees.
+    workLine(quest) {
+        const prio = taskPriority(quest);
+        const due = dueAt(quest);
+        let line = `• ${quest.title}`;
+        if (prio !== 'none') line += ` [${prio}]`;
+        if (due) line += ` ⏰${due.toISOString().slice(0, 10)}`;
+        const n = taskAssignees(quest).length;
+        if (n > 0) line += ` 👤${n}`;
+        return line;
+    }
+
+    async listMyTasks(ctx) {
+        const holonId = getholonId(ctx);
+        const holonDB = await this.getHolonDB(holonId);
+        const all = (await holonDB.getAll(holonId, 'quests')) || [];
+        const mine = myTasks(all.filter(q => q && !q._deleted), String(ctx.from.id), { includeParticipating: true });
+        if (!mine.length) return ctx.reply('Nothing assigned to you.');
+        return ctx.reply(`*Your tasks*\n\n${mine.slice(0, 40).map(q => this.workLine(q)).join('\n')}`, { parse_mode: 'Markdown' });
+    }
+
+    async listDueTasks(ctx) {
+        const holonId = getholonId(ctx);
+        const holonDB = await this.getHolonDB(holonId);
+        const all = ((await holonDB.getAll(holonId, 'quests')) || []).filter(q => q && !q._deleted);
+        const late = sortTasks(overdueTasks(all), 'due');
+        const soon = sortTasks(dueSoonTasks(all), 'due');
+        if (!late.length && !soon.length) return ctx.reply('Nothing is overdue or due soon.');
+        let msg = '';
+        if (late.length) msg += `*Overdue*\n${late.slice(0, 20).map(q => this.workLine(q)).join('\n')}\n\n`;
+        if (soon.length) msg += `*Due in the next 24h*\n${soon.slice(0, 20).map(q => this.workLine(q)).join('\n')}`;
+        return ctx.reply(msg.trim(), { parse_mode: 'Markdown' });
+    }
+
+    // /assign <taskId> @username   (add `-` before the name to unassign: /assign <taskId> -@username)
+    async assignQuest(ctx) {
+        const holonId = getholonId(ctx);
+        const parts = (ctx.message?.text || '').split(/\s+/).slice(1);
+        const [taskId, rawWho] = parts;
+        if (!taskId || !rawWho) return ctx.reply('Usage: /assign <taskId> @username (prefix the name with - to unassign)');
+        const remove = rawWho.startsWith('-');
+        const handle = rawWho.replace(/^-/, '').replace(/^@/, '').toLowerCase();
+        const holonDB = await this.getHolonDB(holonId);
+        const task = await holonDB.get(holonId, 'quests', taskId);
+        if (!task) return ctx.reply(`Task ${taskId} not found.`);
+        const users = (await holonDB.getAll(holonId, 'users')) || [];
+        const user = users.find(u => String(u.username || '').toLowerCase() === handle || String(u.id) === handle);
+        if (!user) return ctx.reply(`No member "${handle}" in this holon.`);
+        const next = remove ? unassignTask(task, user.id) : assignTask(task, user.id);
+        await holonDB.put(holonId, 'quests', next);
+        return ctx.reply(`${remove ? 'Unassigned' : 'Assigned'} ${user.username || user.id} ${remove ? 'from' : 'to'} "${task.title}".`);
+    }
+
+    async findInHolon(ctx) {
+        const holonId = getholonId(ctx);
+        const query = (ctx.message?.text || '').split(/\s+/).slice(1).join(' ').trim();
+        if (!query) return ctx.reply('Usage: /find <text>');
+        const holonDB = await this.getHolonDB(holonId);
+        const hits = await searchHolon(holonDB, holonId, query, { limit: 15 });
+        if (!hits.length) return ctx.reply('No matches.');
+        return ctx.reply(hits.map(h => `• [${h.kind}] ${h.title}`).join('\n'));
+    }
+
     async listOpenQuests(ctx) {
         const holonId = getholonId(ctx);
         const language = await this.getLanguage(holonId);
