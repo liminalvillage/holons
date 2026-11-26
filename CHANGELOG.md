@@ -9,6 +9,14 @@ their `package.json`.
 
 ## [Unreleased]
 
+### Business edition
+
+- Delivery pipeline: committed `pnpm-lock.yaml`, blocking CI (typecheck, test,
+  lint, build) on PRs and pushes to `dev`, `main`, `business`.
+- Environment isolation: `HOLONS_ENV` (development|staging|production) and
+  `HOLONS_ALLOW_PROD_WRITES`; non-production envs refuse the `Holons`
+  namespace. See `docs/release.md`.
+
 ### Added
 
 - Dual-licensing: `LICENSE.md` (AGPL-3.0-or-later), `LICENSE-COMMERCIAL.md`,
