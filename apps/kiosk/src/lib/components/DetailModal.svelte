@@ -603,8 +603,6 @@
   let fPriority: TaskPriority = "none";
   let fDueDate = "";
   let fCategory = "";
-  let fPriority: TaskPriority = "none";
-  let fDueDate = "";
   let fDescription = "";
   let fType = "other";
   let fValue = 0;

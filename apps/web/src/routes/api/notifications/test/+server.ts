@@ -8,11 +8,11 @@
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
+import { authContext } from "$lib/server/auth/context";
 import {
-  authConfig,
   SESSION_COOKIE,
   verifySessionIdentity,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
 import { isValidEmail } from "@holons/core/notifications";
 import { createTransports } from "$lib/server/notifications";
 import { env } from "$env/dynamic/private";
@@ -24,11 +24,15 @@ const hits = new Map<string, number[]>();
 export const POST: RequestHandler = async ({ cookies, request }) => {
   const identity = await verifySessionIdentity(
     cookies.get(SESSION_COOKIE),
-    authConfig().jwtSecret,
+    authContext().session,
   );
   if (!identity) return json({ error: "not signed in" }, { status: 401 });
   const who =
-    identity.kind === "telegram" ? identity.profile.id : identity.pubkey;
+    identity.kind === "telegram"
+      ? String(identity.profile.id)
+      : identity.kind === "custodial"
+        ? identity.subject
+        : identity.pubkey;
 
   const body = (await request.json().catch(() => ({}))) as { email?: unknown };
   if (!isValidEmail(body.email)) {

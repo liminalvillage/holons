@@ -5,11 +5,11 @@
 
 import type { Handle, HandleServerError } from "@sveltejs/kit";
 import { apiGuard, reporter } from "$lib/server/ops";
+import { authContext } from "$lib/server/auth/context";
 import {
-  authConfig,
   SESSION_COOKIE,
   verifySessionIdentity,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
 
 export const handle: Handle = async ({ event, resolve }) => {
   const path = event.url.pathname;
@@ -29,7 +29,7 @@ export const handle: Handle = async ({ event, resolve }) => {
         !import.meta.env.PROD ||
         !!(await verifySessionIdentity(
           event.cookies.get(SESSION_COOKIE),
-          authConfig().jwtSecret,
+          authContext().session,
         )),
     });
     if (blocked) return blocked;
