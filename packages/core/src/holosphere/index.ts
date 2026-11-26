@@ -18,10 +18,18 @@ export {
   GUARDED_SETTINGS_FIELDS,
   HOLON_OWNED_GLOBAL_TABLES,
   ROLES,
+  WIRE_ROLES,
+  isRole,
   may,
+  maySeat,
   requiredRole,
+  roleAtLeast,
+  strongerRole,
   whyNot,
+  wireRole,
   type Capability,
+  type CapabilityOptions,
+  type RbacRole,
 } from './capabilities.js';
 export {
   createReadAuthority,

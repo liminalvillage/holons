@@ -661,9 +661,12 @@ declare class HoloSphere {
     getReadKeys(): string[];
     setGenesis(holon: string, pubkey: string): void;
     foundHolon(holon: string, opts?: { at?: number }): Promise<string>;
-    addMember(holon: string, pubkey: string, role?: 'member' | 'admin', opts?: { at?: number }): Promise<void>;
+    /** Seat a key. `role` may be any RBAC role (owner … viewer): the op carries the coarse wire role plus the rank. */
+    addMember(holon: string, pubkey: string, role?: 'owner' | 'admin' | 'manager' | 'member' | 'guest' | 'viewer', opts?: { at?: number }): Promise<void>;
     removeMember(holon: string, pubkey: string, opts?: { at?: number }): Promise<void>;
     getMembers(holon: string): Promise<Map<string, string>>;
+    /** Current seats → their RBAC rank (owner … viewer). */
+    getMemberRanks(holon: string): Promise<Map<string, string>>;
     getPending(holon: string, lens: string): Promise<any[]>;
 
     // Utility

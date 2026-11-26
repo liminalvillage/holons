@@ -17,6 +17,7 @@
 
 import { buildTimeline, type MembershipEnvelope } from 'holosphere/signing.js';
 import { eventToItem } from 'holosphere/nostr-events.js';
+import { maySeat, seatRank, type RbacRole } from 'holosphere/capabilities.js';
 import type { HoloSphere } from 'holosphere';
 import { MEMBERS_LENS } from './events.js';
 import type { AcceptedActors, Role } from './types.js';
@@ -37,6 +38,7 @@ export function actorsFromMembersLog(events: MembershipEnvelope[], genesis?: str
     genesis: tl.genesisPub,
     isAcceptedAt: (pub, at) => tl.isAuthorizedAt(pub, at),
     roleAt: (pub, at) => tl.roleAt(pub, at),
+    rankAt: (pub, at) => tl.rankAt(pub, at),
   };
 }
 
@@ -188,29 +190,33 @@ export async function syncMembersLog(hs: HoloSphere, holon: string, desired: Map
 
 /**
  * Who seated each currently seated key: the author of the add that holds,
- * folded the way the timeline folds (genesis first, ambassador-gated, by time
- * then id). Lowercase keys.
+ * folded the way the timeline folds (genesis first, gated by `maySeat`, by
+ * time then id). Lowercase keys.
  */
 export function seatAuthors(events: MembershipEnvelope[]): Map<string, string> {
-  type Op = { author: string; at: number; id: string; op: string; pubkey?: string; role?: string };
+  type Op = { author: string; at: number; id: string; op: string; pubkey?: string; role?: string; rank?: string };
   const parsed: Op[] = [];
   for (const e of events ?? []) {
-    const item = eventToItem(e as never) as { op?: string; pubkey?: string; role?: string } | null;
+    const item = eventToItem(e as never) as { op?: string; pubkey?: string; role?: string; rank?: string } | null;
     if (!item?.op) continue;
-    parsed.push({ author: String(e.pubkey).toLowerCase(), at: e.created_at, id: e.id, op: item.op, pubkey: item.pubkey ? String(item.pubkey).toLowerCase() : undefined, role: item.role });
+    parsed.push({ author: String(e.pubkey).toLowerCase(), at: e.created_at, id: e.id, op: item.op, pubkey: item.pubkey ? String(item.pubkey).toLowerCase() : undefined, role: item.role, rank: item.rank });
   }
   const byTime = (a: Op, b: Op) => a.at - b.at || (a.id < b.id ? -1 : 1);
   const genesis = parsed.filter((x) => x.op === 'genesis').sort(byTime)[0];
   const out = new Map<string, string>();
   if (!genesis) return out;
-  const roles = new Map<string, Role>([[genesis.author, 'admin']]);
+  const ranks = new Map<string, RbacRole>([[genesis.author, 'owner']]);
   for (const op of parsed.filter((x) => x.op === 'add' || x.op === 'remove').sort(byTime)) {
-    if (roles.get(op.author) !== 'admin' || !op.pubkey) continue;
-    if (op.op === 'add') {
-      roles.set(op.pubkey, op.role === 'admin' ? 'admin' : 'member');
+    if (!op.pubkey) continue;
+    const authorRank = ranks.get(op.author);
+    const rank = op.op === 'add' ? seatRank(op.rank, op.role === 'admin' ? 'admin' : 'member') : null;
+    const targetRank = op.pubkey === genesis.author ? null : ranks.get(op.pubkey);
+    if (!maySeat(authorRank, targetRank, rank)) continue;
+    if (op.op === 'add' && rank) {
+      ranks.set(op.pubkey, rank);
       out.set(op.pubkey, op.author);
     } else {
-      roles.delete(op.pubkey);
+      ranks.delete(op.pubkey);
       out.delete(op.pubkey);
     }
   }

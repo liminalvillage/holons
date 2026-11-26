@@ -22,13 +22,95 @@
 // count.
 
 /**
- * The roles a holon knows, strongest first. The stored value `admin` is the
- * ambassador role (kept on the wire for existing signed logs).
+ * The roles a holon knows, strongest first.
+ *
+ * A community holon only ever uses the two WIRE roles: `admin` (the
+ * ambassador; the stored value is kept for existing signed logs) and
+ * `member`. An organization (the Business edition, `@holons/core/org`) uses
+ * the full ladder:
+ *
+ *   owner    the organization's legal holder: billing, transferring or
+ *            closing it, seating or unseating other owners
+ *   admin    everything else an ambassador does
+ *   manager  runs a team: seats and unseats its members, edits its settings
+ *            (team-scoped: a manager of team X — see core/org)
+ *   member   content
+ *   guest    comments and their own records, in the teams they are invited to
+ *   viewer   reads only
+ *
+ * On the `_members` wire every seat carries the coarse `role` an older reader
+ * folds (`wireRole`: owner/admin → admin, the rest → member) and, when it is
+ * finer than that, a `rank`. Old readers therefore see an owner as an
+ * ambassador and a viewer as a member; new readers see the rank.
  */
-export const ROLES = Object.freeze(['admin', 'member']);
+export const ROLES = Object.freeze(['owner', 'admin', 'manager', 'member', 'guest', 'viewer']);
+
+/** The two roles the `_members` wire folds (and every community holon uses). */
+export const WIRE_ROLES = Object.freeze(['admin', 'member']);
+
+/** Strength of each role: lower is stronger. */
+const STRENGTH = Object.freeze(Object.fromEntries(ROLES.map((r, i) => [r, i])));
+
+/** Is `role` one of ROLES? */
+export function isRole(role) {
+  return typeof role === 'string' && Object.prototype.hasOwnProperty.call(STRENGTH, role);
+}
+
+/** The coarse wire role a rank folds to: owner/admin → admin, the rest → member; null for anything else. */
+export function wireRole(role) {
+  if (!isRole(role)) return null;
+  return STRENGTH[role] <= STRENGTH.admin ? 'admin' : 'member';
+}
+
+/** Is `role` at least as strong as `min`? Unknown roles never are. */
+export function roleAtLeast(role, min) {
+  return isRole(role) && isRole(min) && STRENGTH[role] <= STRENGTH[min];
+}
+
+/** The stronger of two roles (null-safe). */
+export function strongerRole(a, b) {
+  if (!isRole(a)) return isRole(b) ? b : null;
+  if (!isRole(b)) return a;
+  return STRENGTH[a] <= STRENGTH[b] ? a : b;
+}
+
+const MANAGED_RANKS = Object.freeze(['member', 'guest', 'viewer']);
+
+/**
+ * The rank a `_members` add op seats: its `rank` when that is a known role
+ * consistent with the coarse `role` (owner/admin ride on `admin`, the rest on
+ * `member`), else the coarse role itself — so every op an older client wrote
+ * reads as exactly what it always meant.
+ */
+export function seatRank(rank, coarse) {
+  return isRole(rank) && wireRole(rank) === coarse ? rank : coarse;
+}
+
+/**
+ * Who may change a seat in a `_members` log — the fold's ONE rule:
+ *   owner    anything
+ *   admin    anything but an owner seat (seating one, or touching one)
+ *   manager  only member / guest / viewer seats, onto those ranks
+ * `targetRank` is the seat's current rank (undefined when unseated, null for
+ * the genesis key, which no one but an owner may touch); `newRank` is null
+ * for a removal. A community log knows only admin and member, so this is the
+ * historical "only ambassadors mutate membership" rule there.
+ */
+export function maySeat(authorRank, targetRank, newRank) {
+  if (authorRank === 'owner') return true;
+  if (authorRank === 'admin') return targetRank !== 'owner' && newRank !== 'owner';
+  if (authorRank === 'manager') {
+    return (targetRank === undefined || MANAGED_RANKS.includes(targetRank)) && (newRank === null || MANAGED_RANKS.includes(newRank));
+  }
+  return false;
+}
 
 /** Action → the weakest role whose signature counts for it. */
 export const CAPABILITIES = Object.freeze({
+  /** Reading a holon's lenses (sealed scopes included, once granted). */
+  read: 'viewer',
+  /** Comments, reactions and a guest's own records. */
+  'content.comment': 'guest',
   /** Tasks, events, library, stock… and every settings field not guarded. */
   content: 'member',
   /** The settings fields in GUARDED_SETTINGS_FIELDS. */
@@ -49,6 +131,21 @@ export const CAPABILITIES = Object.freeze({
    * `content`.
    */
   'library.manage': 'admin',
+  // ── Organizations (Business edition, core/org) ──
+  /** Seating, re-roling and unseating keys in ONE team (team-scoped). */
+  'team.members': 'manager',
+  /** A team's name, lead and settings (team-scoped). */
+  'team.settings': 'manager',
+  /** Creating, moving and archiving teams. */
+  'org.teams': 'admin',
+  /** Sending and revoking invites (a manager invites into their own team). */
+  'org.invites': 'admin',
+  /** The organization record: name, slug, modules, defaults. */
+  'org.settings': 'admin',
+  /** Plan, billing and entitlements. */
+  'org.billing': 'owner',
+  /** Seating or unseating an owner; transferring or closing the organization. */
+  'org.ownership': 'owner',
 });
 
 /**
@@ -68,6 +165,9 @@ export const GUARDED_SETTINGS_FIELDS = Object.freeze([
   'valueEquation', 'equation',
   'allocation', 'pot', 'payout', 'bundle', 'treasury',
   'onboarding',
+  // An organization's record and team tree (core/org): only an ambassador
+  // (owner or admin) decides its name, plan, modules and structure.
+  'organization', 'orgTeams',
 ]);
 
 /**
@@ -76,16 +176,22 @@ export const GUARDED_SETTINGS_FIELDS = Object.freeze([
  */
 export const HOLON_OWNED_GLOBAL_TABLES = Object.freeze(['federation']);
 
-/** The weakest role an action needs; unknown actions need an ambassador. */
-export function requiredRole(action) {
-  return CAPABILITIES[action] || 'admin';
+/**
+ * The weakest role an action needs. An unknown action needs an ambassador in
+ * a community holon (the historical default, unchanged); under
+ * `{ edition: 'business' }` it is DENIED — null, which no role satisfies — so
+ * a capability nobody put in the table can never be exercised by accident.
+ */
+export function requiredRole(action, opts) {
+  const need = Object.prototype.hasOwnProperty.call(CAPABILITIES, action) ? CAPABILITIES[action] : undefined;
+  if (need) return need;
+  return opts && opts.edition === 'business' ? null : 'admin';
 }
 
-/** Does `role` (ambassador | member | null) satisfy `action`? */
-export function roleSatisfies(role, action) {
-  const need = requiredRole(action);
-  if (role === 'admin') return true;
-  return role === 'member' && need === 'member';
+/** Does `role` (any of ROLES, or null) satisfy `action`? */
+export function roleSatisfies(role, action, opts) {
+  const need = requiredRole(action, opts);
+  return need !== null && roleAtLeast(role, need);
 }
 
-export default { ROLES, CAPABILITIES, GUARDED_SETTINGS_FIELDS, HOLON_OWNED_GLOBAL_TABLES, requiredRole, roleSatisfies };
+export default { ROLES, WIRE_ROLES, CAPABILITIES, GUARDED_SETTINGS_FIELDS, HOLON_OWNED_GLOBAL_TABLES, requiredRole, roleSatisfies, isRole, wireRole, roleAtLeast, strongerRole, seatRank, maySeat };

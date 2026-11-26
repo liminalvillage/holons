@@ -22,7 +22,7 @@ import { isHologram } from './hologram.js';
 import { isLocked } from './store/sealed.js';
 import { GLOBAL_HOLON } from './store/address.js';
 import { hasClock, foldClaims, clockAddress } from './store/clock.js';
-import { GUARDED_SETTINGS_FIELDS } from './capabilities.js';
+import { GUARDED_SETTINGS_FIELDS, maySeat, seatRank } from './capabilities.js';
 
 const MEMBERSHIP_LENS = '_members'; // signed membership log lens
 
@@ -65,18 +65,31 @@ export function buildTimeline(events, pinnedGenesis) {
   const genesis = genesisCandidates[0] || null;
   const ops = parsed.filter((x) => x.op === 'add' || x.op === 'remove').sort(byTime);
 
-  function stateAt(t) {
+  // Two views of one fold: `roles` is the coarse wire role every reader has
+  // always folded (admin | member); `ranks` the finer RBAC role an op may
+  // carry (see capabilities.js — an owner, a team's manager, a guest…).
+  function foldAt(t) {
     const roles = new Map();
-    if (!genesis || genesis.at > t) return roles;
+    const ranks = new Map();
+    if (!genesis || genesis.at > t) return { roles, ranks };
     roles.set(genesis.author, 'admin');
+    ranks.set(genesis.author, 'owner');
     for (const op of ops) {
       if (op.at > t) break;
-      if (roles.get(op.author) !== 'admin') continue; // only ambassadors mutate membership
-      if (op.op === 'add') roles.set(op.pubkey, op.role === 'admin' ? 'admin' : 'member');
-      else if (op.op === 'remove') roles.delete(op.pubkey);
+      if (!op.pubkey) continue;
+      const authorRank = ranks.get(op.author);
+      const coarse = op.op === 'add' ? (op.role === 'admin' ? 'admin' : 'member') : null;
+      const rank = op.op === 'add' ? seatRank(op.rank, coarse) : null;
+      // The genesis key is the anchor at every instant; another key's
+      // explicit owner seat is protected like it.
+      const targetRank = op.pubkey === genesis.author ? null : ranks.get(op.pubkey);
+      if (!maySeat(authorRank, targetRank, rank)) continue;
+      if (op.op === 'add') { roles.set(op.pubkey, coarse); ranks.set(op.pubkey, rank); }
+      else if (op.op === 'remove') { roles.delete(op.pubkey); ranks.delete(op.pubkey); }
     }
-    return roles;
+    return { roles, ranks };
   }
+  const stateAt = (t) => foldAt(t).roles;
 
   const isAnchor = (pub) => !!genesis && pub === genesis.author;
 
@@ -84,9 +97,14 @@ export function buildTimeline(events, pinnedGenesis) {
     genesisPub: genesis ? genesis.author : null,
     isAuthorizedAt: (pub, t) => { if (isAnchor(pub)) return true; const r = stateAt(t).get(pub); return r === 'admin' || r === 'member'; },
     roleAt: (pub, t) => (isAnchor(pub) ? 'admin' : stateAt(t).get(pub) || null),
+    /** The fine RBAC role (owner … viewer) held at `t`; null when not seated. The genesis key is the owner. */
+    rankAt: (pub, t) => (isAnchor(pub) ? 'owner' : foldAt(t).ranks.get(pub) || null),
     currentMembers: () => stateAt(Number.MAX_SAFE_INTEGER),
+    /** Map(pubkey → rank) of everyone seated now. */
+    currentRanks: () => foldAt(Number.MAX_SAFE_INTEGER).ranks,
   };
 }
+
 
 /** The lens a holon's settings record lives in. */
 export const SETTINGS_LENS = 'settings';
@@ -191,6 +209,7 @@ export function createSigner({
       const tl = await resolveMembership(holo, holon);
       const p = (pub, at) => tl.isAuthorizedAt(pub, at);
       p.roleAt = (pub, at) => tl.roleAt(pub, at);
+      p.rankAt = (pub, at) => tl.rankAt(pub, at);
       return p;
     }
     const readKeys = new Set(holo._allowedAuthors || []);

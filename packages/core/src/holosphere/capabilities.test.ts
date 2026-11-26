@@ -22,8 +22,31 @@ describe('the capability table', () => {
     expect(requiredRole('settings.guarded')).toBe('admin');
     expect(GUARDED_SETTINGS_FIELDS).toContain('valueEquation');
     expect(Object.keys(CAPABILITIES).sort()).toEqual(
-      ['content', 'federation', 'library.manage', 'members', 'policy', 'privacy.lock', 'privacy.override', 'settings.guarded'],
+      [
+        'content', 'content.comment', 'federation', 'library.manage', 'members',
+        'org.billing', 'org.invites', 'org.ownership', 'org.settings', 'org.teams',
+        'policy', 'privacy.lock', 'privacy.override', 'read', 'settings.guarded',
+        'team.members', 'team.settings',
+      ],
     );
+  });
+
+  it('weighs a rank over the coarse role, and business denies the unknown', () => {
+    const accepted = (role: 'admin' | 'member', rank?: 'owner' | 'admin' | 'manager' | 'member' | 'guest' | 'viewer') =>
+      ({ status: 'accepted' as const, role, rank, anchor: 'x', source: 'log' as const });
+    expect(may(accepted('member', 'viewer'), 'content')).toBe(false);
+    expect(may(accepted('member', 'viewer'), 'read')).toBe(true);
+    expect(may(accepted('member', 'manager'), 'team.members')).toBe(true);
+    expect(may(accepted('member'), 'content')).toBe(true);
+    expect(may(accepted('admin', 'owner'), 'org.billing')).toBe(true);
+    expect(may(accepted('admin'), 'org.billing')).toBe(false);
+    expect(may('owner', 'org.ownership')).toBe(true);
+    expect(may('admin', 'something-unknown' as never)).toBe(true);
+    expect(may('owner', 'something-unknown' as never, { edition: 'business' })).toBe(false);
+    expect(whyNot(accepted('member', 'guest'), 'content')).toMatch(/member/);
+    expect(whyNot(accepted('member', 'viewer'), 'content.comment')).toMatch(/guest or above/);
+    expect(whyNot(accepted('admin'), 'org.billing')).toMatch(/owner/);
+    expect(whyNot(accepted('admin', 'owner'), 'something-unknown' as never, { edition: 'business' })).toMatch(/Nobody/);
   });
 
   it('may() weighs a standing or a bare role', () => {
@@ -60,6 +83,8 @@ describe('standing carries the role', () => {
     expect(roleOfSync(hs, '-810', stranger.pk)).toBeNull();
     expect(roleOfSync(hs, '-811', stranger.pk)).toBeUndefined();
     expect(roleOfSync(hs, member.pk, member.pk)).toBe('admin');
+    expect((await writeAcceptance(hs, '-810')).rank).toBe('owner');
+    expect((await writeAcceptance(hs, '-810', member.pk)).rank).toBe('member');
     expect(may(await writeAcceptance(hs, '-810', member.pk), 'federation')).toBe(false);
     expect(may(await writeAcceptance(hs, '-810'), 'federation')).toBe(true);
   });

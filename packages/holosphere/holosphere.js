@@ -23,6 +23,7 @@ import * as Utils from './utils.js';
 import { createStore, createAppendWire, CAPABILITIES_HOLON } from './store/index.js';
 import * as LogOps from './log.js';
 import { createSigner, MEMBERSHIP_LENS as MEMBERS_LENS } from './signing.js';
+import { isRole, wireRole } from './capabilities.js';
 import { createRelayTransport } from './relay-transport.js';
 import { createPrivacy, VAULT_LENS } from './privacy.js';
 import { generateSecretKey, normalizeSecretKey } from './nostr-events.js';
@@ -1210,7 +1211,13 @@ class HoloSphere {
         if (!this._signer) throw new Error('addMember: signing not enabled');
         await this._awaitBackend();
         const at = opts.at;
-        await this._signer.signAndStore(this, holon, '_members', { id: `add:${pubkey}:${at ?? Date.now()}`, op: 'add', pubkey, role }, { at });
+        // The op carries the coarse role every reader folds, plus the finer
+        // rank when there is one (capabilities.js): an older reader sees an
+        // owner as an ambassador and a guest as a member.
+        const coarse = wireRole(role) || 'member';
+        const op = { id: `add:${pubkey}:${at ?? Date.now()}`, op: 'add', pubkey, role: coarse };
+        if (isRole(role) && role !== coarse) op.rank = role;
+        await this._signer.signAndStore(this, holon, '_members', op, { at });
     }
 
     /** Remove a member (only effective if the local key is an ambassador). */
@@ -1228,6 +1235,15 @@ class HoloSphere {
         await this._relaySync(holon, '_members', { await: true });
         const tl = await this._signer.resolveMembership(this, holon);
         return tl.currentMembers();
+    }
+
+    /** Current authorized members → Map(pubkey -> rank: owner … viewer). */
+    async getMemberRanks(holon) {
+        if (!this._signer) throw new Error('getMemberRanks: signing not enabled');
+        await this._awaitBackend();
+        await this._relaySync(holon, '_members', { await: true });
+        const tl = await this._signer.resolveMembership(this, holon);
+        return tl.currentRanks();
     }
 
     /** Items present in the lens but NOT backed by an authorized signature. */

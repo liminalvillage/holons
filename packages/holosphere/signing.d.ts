@@ -6,7 +6,11 @@ export interface MembershipTimeline {
   genesisPub: string | null;
   isAuthorizedAt(pubkey: string, at: number): boolean;
   roleAt(pubkey: string, at: number): 'admin' | 'member' | null;
+  /** The fine RBAC role (owner … viewer; see capabilities.js) held at `at`. The genesis key is the owner. */
+  rankAt(pubkey: string, at: number): import('./capabilities.js').RbacRole | null;
   currentMembers(): Map<string, 'admin' | 'member'>;
+  /** Everyone seated now → their rank. */
+  currentRanks(): Map<string, import('./capabilities.js').RbacRole>;
 }
 
 /** A signed `_members` envelope (kind 30078; `content` is the JSON op). */
@@ -22,7 +26,8 @@ export interface MembershipEnvelope {
 
 /**
  * Fold `_members` envelopes into an as-of-time oracle. Genesis is pinned or
- * TOFU (earliest self-signed genesis); only ambassadors mutate membership; a key
+ * TOFU (earliest self-signed genesis); owners and ambassadors mutate membership
+ * (an ambassador never an owner's seat), a manager only member/guest/viewer seats; a key
  * removed later keeps the writes it signed before.
  */
 export function buildTimeline(events: MembershipEnvelope[], pinnedGenesis?: string | null): MembershipTimeline;
