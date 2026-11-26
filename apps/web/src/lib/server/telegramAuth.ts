@@ -10,30 +10,19 @@
 //   2. Telegram redirects back to /callback with an auth code,
 //   3. we exchange the code (server-side, client_secret_basic) for an id_token,
 //   4. verify the id_token signature against Telegram's JWKS,
-//   5. mint our own OIDC-style JWT session cookie and derive a per-user Nostr
-//      signing key from a server secret (so each user has a stable private
-//      HoloSphere identity without managing keys).
+//   5. mint our own session cookie (./auth/session.ts); the per-user Nostr
+//      signing key comes from the server's KeyCustody (./auth/custodial.ts).
 //
-// The same session cookie also serves key-based logins (passkey / Nostr key /
-// Ethereum wallet): those prove key ownership via NIP-98 (/api/auth/key) and
-// get a `nostr:<pubkey>` subject instead of a Telegram profile.
+// This file holds only Telegram's provider quirks (fixed endpoints, the
+// non-standard `id` claim, literal "+" in scope). Generic OIDC providers
+// (Google, Microsoft, …) go through ./auth/oidc.ts.
 //
 // Discovery: https://oauth.telegram.org/.well-known/openid-configuration
 // Lives under $lib/server, so SvelteKit guarantees it is never bundled into the
 // client — the client secret and other secrets stay server-side.
 
-import { env } from "$env/dynamic/private";
-import { deriveTelegramNostrKey } from "@holons/core/auth";
-import { createHash, randomBytes } from "node:crypto";
-import { SignJWT, jwtVerify, createRemoteJWKSet } from "jose";
-
-export interface TelegramProfile {
-  id: string;
-  first_name?: string;
-  last_name?: string;
-  username?: string;
-  photo_url?: string;
-}
+import { jwtVerify, createRemoteJWKSet } from "jose";
+import type { TelegramProfile } from "./auth/session";
 
 // --- Telegram OIDC provider (from the discovery document) ---
 const TG_ISSUER = "https://oauth.telegram.org";
@@ -43,49 +32,9 @@ const TG_JWKS_URI = "https://oauth.telegram.org/.well-known/jwks.json";
 const TG_JWKS = createRemoteJWKSet(new URL(TG_JWKS_URI));
 export const OIDC_SCOPE = "openid profile";
 
-// --- Our own session ---
-export const SESSION_COOKIE = "holons_session";
-// Sessions slide: /api/auth/session re-mints the cookie on every restore, so
-// this is the maximum *absence* before re-login, not a hard cap on session age.
-export const SESSION_TTL_S = 30 * 24 * 60 * 60; // 30 days
-const SESSION_ISSUER = "holons";
-const SESSION_AUDIENCE = "holons-web";
-const enc = new TextEncoder();
-
-export interface AuthConfig {
-  clientId: string;
-  clientSecret: string;
-  jwtSecret: string;
-  derivationSecret: string;
-}
-
-/** Read auth config from private env (server-only, sourced from root .env). */
-export function authConfig(): AuthConfig {
-  // .trim() guards against a trailing newline/space pasted into the env var —
-  // a non-empty-but-wrong secret would otherwise fail as invalid_client.
-  return {
-    clientId: (env.TELEGRAM_OIDC_CLIENT_ID || "").trim(),
-    clientSecret: (env.TELEGRAM_OIDC_CLIENT_SECRET || "").trim(),
-    jwtSecret: (env.AUTH_JWT_SECRET || "").trim(),
-    derivationSecret: (env.NOSTR_DERIVATION_SECRET || "").trim(),
-  };
-}
-
 // ---------------------------------------------------------------------------
-// PKCE + authorization request
+// Authorization request (PKCE helpers: ./auth/oidc.ts)
 // ---------------------------------------------------------------------------
-
-/** Generate a PKCE verifier and its S256 challenge. */
-export function generatePkce(): { verifier: string; challenge: string } {
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  return { verifier, challenge };
-}
-
-/** Opaque random value to bind the request to the callback (CSRF defense). */
-export function generateState(): string {
-  return randomBytes(16).toString("base64url");
-}
 
 /** Build the Telegram authorization URL the browser is redirected to. */
 export function buildAuthorizationUrl(opts: {
@@ -191,184 +140,4 @@ export async function verifyIdToken(
     username: (payload.preferred_username as string | undefined) ?? undefined,
     photo_url: (payload.picture as string | undefined) ?? undefined,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Per-user Nostr signing key (HoloSphere signing layer)
-// ---------------------------------------------------------------------------
-
-/**
- * Deterministically derive a Nostr keypair for a Telegram user.
- * key = HMAC-SHA256(derivationSecret, "telegram:<id>"), re-hashed with a counter
- * on the (astronomically unlikely) chance the scalar is out of range. Stable
- * across devices/sessions; the secret never leaves the server.
- */
-export function deriveNostrKey(
-  telegramId: string | number,
-  derivationSecret: string,
-): { privateKey: string; publicKey: string } {
-  // Shared with the Telegram bot via @holons/core/auth so both sign under
-  // the same per-user pubkey.
-  return deriveTelegramNostrKey(telegramId, derivationSecret);
-}
-
-// ---------------------------------------------------------------------------
-// Session cookie (our own OIDC-style JWT)
-// ---------------------------------------------------------------------------
-
-/** The JSON body returned to the client after a successful login/restore. */
-export interface AuthResult {
-  user: TelegramProfile;
-  nostrPublicKey: string;
-  /** The user's own derived signing key — delivered over HTTPS for HoloSphere. */
-  nostrPrivateKey: string;
-}
-
-/** Derive the signing key for a verified profile and shape the client response. */
-export function buildAuthResult(
-  profile: TelegramProfile,
-  derivationSecret: string,
-): AuthResult {
-  const { privateKey, publicKey } = deriveNostrKey(
-    profile.id,
-    derivationSecret,
-  );
-  return {
-    user: profile,
-    nostrPublicKey: publicKey,
-    nostrPrivateKey: privateKey,
-  };
-}
-
-/** Cookie options shared by the set/clear paths. `secure` is decided per-request. */
-export function sessionCookieOptions(secure: boolean) {
-  return {
-    path: "/",
-    httpOnly: true,
-    secure,
-    sameSite: "lax" as const,
-    maxAge: SESSION_TTL_S,
-  };
-}
-
-/** Short-lived cookie options for the transient PKCE/state during the redirect. */
-export function transientCookieOptions(secure: boolean) {
-  return {
-    path: "/",
-    httpOnly: true,
-    secure,
-    sameSite: "lax" as const,
-    maxAge: 600, // 10 minutes to complete the round-trip
-  };
-}
-
-/** Mint the OIDC-style session JWT (HS256). */
-export async function mintSession(
-  profile: TelegramProfile,
-  jwtSecret: string,
-): Promise<string> {
-  if (!jwtSecret) throw new Error("AUTH_JWT_SECRET is not configured");
-  const claims = {
-    id: profile.id,
-    first_name: profile.first_name,
-    last_name: profile.last_name,
-    username: profile.username,
-    photo_url: profile.photo_url,
-  };
-  return new SignJWT(claims)
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuer(SESSION_ISSUER)
-    .setAudience(SESSION_AUDIENCE)
-    .setSubject(`telegram:${profile.id}`)
-    .setIssuedAt()
-    .setExpirationTime(`${SESSION_TTL_S}s`)
-    .sign(enc.encode(jwtSecret));
-}
-
-/**
- * Mint a session for a key-based identity (passkey / Nostr key / Ethereum
- * wallet). The browser proved key ownership with a NIP-98 event; the session
- * carries only the pubkey and the provider — there is no server-derived
- * secret for these users.
- */
-export async function mintKeySession(
-  identity: { pubkey: string; provider: KeyProvider },
-  jwtSecret: string,
-): Promise<string> {
-  if (!jwtSecret) throw new Error("AUTH_JWT_SECRET is not configured");
-  if (!/^[0-9a-f]{64}$/.test(identity.pubkey))
-    throw new Error("mintKeySession: pubkey must be 64-char hex");
-  return new SignJWT({ provider: identity.provider })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuer(SESSION_ISSUER)
-    .setAudience(SESSION_AUDIENCE)
-    .setSubject(`nostr:${identity.pubkey}`)
-    .setIssuedAt()
-    .setExpirationTime(`${SESSION_TTL_S}s`)
-    .sign(enc.encode(jwtSecret));
-}
-
-export type KeyProvider = "passkey" | "nostr" | "ethereum";
-
-/** Who a session cookie belongs to: a Telegram profile or a bare Nostr key. */
-export type SessionIdentity =
-  | { kind: "telegram"; profile: TelegramProfile }
-  | { kind: "key"; pubkey: string; provider: KeyProvider };
-
-/** Verify our session JWT and return whoever it belongs to, or null. */
-export async function verifySessionIdentity(
-  token: string | undefined | null,
-  jwtSecret: string,
-): Promise<SessionIdentity | null> {
-  if (!token || !jwtSecret) return null;
-  try {
-    const { payload } = await jwtVerify(token, enc.encode(jwtSecret), {
-      issuer: SESSION_ISSUER,
-      audience: SESSION_AUDIENCE,
-    });
-    const sub = String(payload.sub ?? "");
-    if (sub.startsWith("nostr:")) {
-      const pubkey = sub.slice("nostr:".length);
-      if (!/^[0-9a-f]{64}$/.test(pubkey)) return null;
-      const provider = payload.provider as string | undefined;
-      return {
-        kind: "key",
-        pubkey,
-        provider:
-          provider === "passkey" || provider === "ethereum"
-            ? provider
-            : "nostr",
-      };
-    }
-    const id =
-      typeof payload.id === "string"
-        ? payload.id
-        : sub.replace(/^telegram:/, "");
-    if (!id) return null;
-    return {
-      kind: "telegram",
-      profile: {
-        id,
-        first_name: payload.first_name as string | undefined,
-        last_name: payload.last_name as string | undefined,
-        username: payload.username as string | undefined,
-        photo_url: payload.photo_url as string | undefined,
-      },
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Verify our session JWT and return the trusted Telegram profile, or null.
- * Key-based sessions yield null here — use {@link verifySessionIdentity} when
- * any signed-in identity will do.
- */
-export async function verifySession(
-  token: string | undefined | null,
-  jwtSecret: string,
-): Promise<TelegramProfile | null> {
-  const identity = await verifySessionIdentity(token, jwtSecret);
-  return identity?.kind === "telegram" ? identity.profile : null;
 }

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// GET    /api/auth/session — restore the logged-in user from the session cookie
-//        (a Telegram profile + derived key, or a bare key identity).
-// DELETE /api/auth/session — log out (clear the cookie).
+// GET    /api/auth/session — restore the signed-in identity from the session
+//        cookie: a custodial sign-in (Telegram / email / OIDC) also receives
+//        its derived signing key; a key-based one only its pubkey. Renews the
+//        cookie (sliding idle window, capped by the policy's absolute age).
+// DELETE /api/auth/session            — log out this session (denylisted).
+// DELETE /api/auth/session?scope=all  — log out everywhere: every session of
+//        this identity, on every device, stops working.
 //
 // In non-production builds, GET falls back to minting a session for the
 // configured VITE_DEV_TELEGRAM_USER_ID so local dev works without a real
@@ -12,15 +16,17 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import {
-  verifySessionIdentity,
-  buildAuthResult,
   mintSession,
-  mintKeySession,
+  readSession,
+  revokeAllSessions,
+  revokeSession,
   sessionCookieOptions,
-  authConfig,
   SESSION_COOKIE,
+  type SessionIdentity,
   type TelegramProfile,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
+import { authContext } from "$lib/server/auth/context";
+import { buildSessionResponse } from "$lib/server/auth/custodial";
 
 function devProfile(): TelegramProfile | null {
   if (import.meta.env.PROD) return null;
@@ -36,60 +42,57 @@ function devProfile(): TelegramProfile | null {
 }
 
 export const GET: RequestHandler = async ({ cookies, url }) => {
-  const cfg = authConfig();
+  const ctx = authContext();
+  const secure = url.protocol === "https:";
+  const session = await readSession(cookies.get(SESSION_COOKIE), ctx.session);
 
-  const identity = await verifySessionIdentity(
-    cookies.get(SESSION_COOKIE),
-    cfg.jwtSecret,
-  );
-  if (identity?.kind === "key") {
-    // Key-based identities (passkey / Nostr key / wallet) hold their own
-    // secret in the browser; the server only vouches for the pubkey. Kept
-    // out of `user` on purpose — the client treats `user` as a Telegram
-    // profile (numeric id).
-    const token = await mintKeySession(
-      { pubkey: identity.pubkey, provider: identity.provider },
-      cfg.jwtSecret,
-    );
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(url.protocol === "https:"),
-    );
-    return json({
-      user: null,
-      identity: { provider: identity.provider, pubkey: identity.pubkey },
+  let identity: SessionIdentity | null = session?.identity ?? null;
+  if (!identity) {
+    // Dev-only auto-login so the dashboard always has an identity locally.
+    const dev = devProfile();
+    if (dev) identity = { kind: "telegram", profile: dev };
+  }
+  if (!identity) {
+    if (cookies.get(SESSION_COOKIE))
+      cookies.delete(SESSION_COOKIE, { path: "/" });
+    return json({ user: null }, { status: 401 });
+  }
+
+  let body;
+  try {
+    body = await buildSessionResponse(identity, {
+      custody: ctx.custody,
+      policy: ctx.policy,
     });
-  }
-  const profile = identity?.kind === "telegram" ? identity.profile : null;
-  if (profile) {
-    // Sliding session: re-mint on every restore so active users never hit the
-    // fixed JWT expiry — only SESSION_TTL_S of complete absence logs you out.
-    const token = await mintSession(profile, cfg.jwtSecret);
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(url.protocol === "https:"),
-    );
-    return json(buildAuthResult(profile, cfg.derivationSecret));
+  } catch (err) {
+    const reason = ctx.custodyError ?? (err as Error)?.message;
+    console.error("Session restore failed:", reason);
+    return json({ error: reason }, { status: 500 });
   }
 
-  // Dev-only auto-login so the dashboard always has an identity locally.
-  const dev = devProfile();
-  if (dev) {
-    const token = await mintSession(dev, cfg.jwtSecret);
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(url.protocol === "https:"),
-    );
-    return json(buildAuthResult(dev, cfg.derivationSecret));
-  }
-
-  return json({ user: null }, { status: 401 });
+  // Sliding renewal: the idle window restarts, auth_time is carried forward.
+  // The superseded token is NOT denylisted (other tabs may have requests in
+  // flight with it); it simply ages out, and logout-everywhere covers theft.
+  const { token, expiresAt } = await mintSession(
+    identity,
+    ctx.session,
+    session?.claims,
+  );
+  cookies.set(SESSION_COOKIE, token, sessionCookieOptions(secure, expiresAt));
+  return json(body);
 };
 
-export const DELETE: RequestHandler = async ({ cookies }) => {
+export const DELETE: RequestHandler = async ({ cookies, url }) => {
+  const ctx = authContext();
+  const session = await readSession(cookies.get(SESSION_COOKIE), ctx.session);
+  const everywhere = url.searchParams.get("scope") === "all";
+  if (session) {
+    if (everywhere) await revokeAllSessions(session.identity, ctx.session);
+    else await revokeSession(session, ctx.session);
+  } else if (everywhere) {
+    cookies.delete(SESSION_COOKIE, { path: "/" });
+    return json({ error: "Not signed in" }, { status: 401 });
+  }
   cookies.delete(SESSION_COOKIE, { path: "/" });
-  return json({ ok: true });
+  return json({ ok: true, scope: everywhere ? "all" : "this" });
 };

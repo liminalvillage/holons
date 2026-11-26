@@ -7,16 +7,18 @@
 
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
-import {
-  authConfig,
-  generatePkce,
-  generateState,
-  buildAuthorizationUrl,
-  transientCookieOptions,
-} from "$lib/server/telegramAuth";
+import { isMethodAllowed, safeReturnTo } from "@holons/core/auth";
+import { buildAuthorizationUrl } from "$lib/server/telegramAuth";
+import { generatePkce, generateState } from "$lib/server/auth/oidc";
+import { transientCookieOptions } from "$lib/server/auth/session";
+import { authContext } from "$lib/server/auth/context";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-  const cfg = authConfig();
+  const ctx = authContext();
+  if (!isMethodAllowed(ctx.policy, "telegram")) {
+    error(403, "Telegram sign-in is disabled on this server");
+  }
+  const cfg = ctx.telegram;
   if (!cfg.clientId) {
     error(500, "Telegram OIDC is not configured (TELEGRAM_OIDC_CLIENT_ID)");
   }
@@ -30,8 +32,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   // Remember where login started so the callback can send the user back
   // (e.g. a deep link into a holon). Only same-origin relative paths — a
   // leading "/" but not "//" (protocol-relative) — to avoid open redirects.
-  const returnTo = url.searchParams.get("returnTo");
-  if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+  const returnTo = safeReturnTo(url.searchParams.get("returnTo"));
+  if (returnTo) {
     cookies.set("tg_oidc_return", returnTo, opts);
   }
 

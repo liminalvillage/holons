@@ -7,24 +7,25 @@
 // an Ethereum wallet signature). It proves ownership with a NIP-98 event
 // bound to this URL; we verify the signature + freshness and set the same
 // session cookie a Telegram login gets, with a `nostr:<pubkey>` subject.
-// Stateless: no challenge store, no user table.
+// Stateless: no challenge store, no user table. Refused when the deployment
+// policy is custodial-only (business edition) or disables that method.
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
-import { verifyAuthEvent } from "@holons/core/auth";
+import { isMethodAllowed, verifyAuthEvent } from "@holons/core/auth";
 import {
-  authConfig,
-  mintKeySession,
+  mintSession,
   sessionCookieOptions,
   SESSION_COOKIE,
   type KeyProvider,
-} from "$lib/server/telegramAuth";
+} from "$lib/server/auth/session";
+import { authContext } from "$lib/server/auth/context";
 
 const PROVIDERS: KeyProvider[] = ["passkey", "nostr", "ethereum"];
 
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
-  const cfg = authConfig();
-  if (!cfg.jwtSecret) {
+  const ctx = authContext();
+  if (!ctx.jwtSecret) {
     return json(
       { error: "AUTH_JWT_SECRET is not configured" },
       { status: 500 },
@@ -52,14 +53,20 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
   const provider = PROVIDERS.includes(body.provider as KeyProvider)
     ? (body.provider as KeyProvider)
     : "nostr";
-  const token = await mintKeySession(
-    { pubkey: verdict.pubkey, provider },
-    cfg.jwtSecret,
+  if (!isMethodAllowed(ctx.policy, provider)) {
+    return json(
+      { error: "Key sign-in is disabled on this server" },
+      { status: 403 },
+    );
+  }
+  const { token, expiresAt } = await mintSession(
+    { kind: "key", pubkey: verdict.pubkey, provider },
+    ctx.session,
   );
   cookies.set(
     SESSION_COOKIE,
     token,
-    sessionCookieOptions(url.protocol === "https:"),
+    sessionCookieOptions(url.protocol === "https:", expiresAt),
   );
   return json({ ok: true, pubkey: verdict.pubkey, provider });
 };
