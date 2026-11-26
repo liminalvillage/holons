@@ -50,6 +50,9 @@ import { buildEvent, getPublicKey, signEvent, HOLOSPHERE_KIND } from './nostr-ev
 import { createProjector } from './projections.js';
 import { createReverseSync } from './reverse-sync.js';
 import { GLOBAL_HOLON } from './store/address.js';
+import { assertEventFits, MAX_EVENT_BYTES } from './event-size.js';
+
+export { MAX_EVENT_BYTES };
 
 /** `h`-tag sentinel for holon-less (global) records. */
 export const GLOBAL_HOLON_TAG = GLOBAL_HOLON;
@@ -467,7 +470,10 @@ export function createRelayTransport(holo, {
       if (!event) {
         if (!addressed) return;
         event = buildFor(holon, lens, addressed, content);
+        assertEventFits(event, `${holon}/${lens}`);
         store.apply(event, { origin: 'local' });
+      } else {
+        assertEventFits(event, `${holon}/${lens}`);
       }
       publishEvent(event);
       // Standard-kind projections ride alongside; never ingested back here (the
@@ -477,6 +483,8 @@ export function createRelayTransport(holo, {
       if (skipProjections || !addressed) return;
       for (const p of projector.eventsForWrite(holon, lens, addressed)) publishEvent(p);
     } catch (e) {
+      // Oversized events fail the put; the relay would drop them silently.
+      if (e?.name === 'EventTooLargeError') throw e;
       vlog('publishWrite failed:', e?.message);
     }
   }

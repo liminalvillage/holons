@@ -12,6 +12,7 @@
  */
 
 import type { HoloSphere } from 'holosphere';
+import { assertRecordFitsEvent } from './eventGuard.js';
 import { canWriteToHolon, resolveActingAs, type ActingAsResolver } from './identity.js';
 
 /** Options for {@link writeWithIdentity}. */
@@ -63,6 +64,8 @@ export async function writeWithIdentity(
   data: unknown,
   options: WriteWithIdentityOptions = {}
 ): Promise<boolean> {
+  // Fail loudly BEFORE the write: the relay silently drops events > 64 KiB.
+  assertRecordFitsEvent(data, `${holonId}/${lensName}`);
   const actingAs = await resolveActingAs(options.actingAs ?? null);
 
   try {

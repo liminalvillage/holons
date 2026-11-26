@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Install: cp holons-backup.{service,timer} /etc/systemd/system/ && \
+#          systemctl daemon-reload && systemctl enable --now holons-backup.timer
+[Unit]
+Description=Holons encrypted off-site backup (strfry + Blossom)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=BACKUP_ENV_FILE=/etc/holons/backup.env
+# Adjust to where deploy/backup is installed on the host.
+ExecStart=/opt/holons/deploy/backup/backup.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=4h

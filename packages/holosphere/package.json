@@ -62,6 +62,7 @@
     "nostr-events.js",
     "signing.js",
     "relay-transport.js",
+    "event-size.js",
     "store/",
     "STORE.md",
     "private-ops.js",

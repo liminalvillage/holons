@@ -70,6 +70,14 @@ export {
   resolveEnforce,
   type ResolveRelaysOptions,
 } from './relays.js';
+export {
+  MAX_EVENT_BYTES,
+  EVENT_ENVELOPE_OVERHEAD,
+  EventTooLargeError,
+  assertEventSize,
+  assertRecordFitsEvent,
+  jsonByteSize,
+} from './eventGuard.js';
 export { canWriteToHolon, resolveActingAs, type ActingAsResolver } from './identity.js';
 export {
   createIdentityContext,

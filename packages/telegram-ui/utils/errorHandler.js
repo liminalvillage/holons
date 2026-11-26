@@ -3,6 +3,7 @@
  * @module utils/errorHandler
  */
 import { log } from './logger.js';
+import { reportError } from './ops.js';
 
 /**
  * Base application error class for operational errors.
@@ -327,6 +328,7 @@ export class ErrorHandler {
  */
 export function setupGlobalErrorHandlers() {
   process.on('uncaughtException', error => {
+    reportError(error, { tags: { kind: 'uncaughtException' } });
     log.error('Uncaught Exception - Bot will continue running', {
       error: error.message,
       stack: error.stack,
@@ -341,6 +343,9 @@ export function setupGlobalErrorHandlers() {
   });
 
   process.on('unhandledRejection', (reason, promise) => {
+    reportError(reason instanceof Error ? reason : new Error(String(reason)), {
+      tags: { kind: 'unhandledRejection' },
+    });
     log.error('Unhandled Promise Rejection - Bot will continue running', {
       reason: reason?.message || reason,
       stack: reason?.stack,

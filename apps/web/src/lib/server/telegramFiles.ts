@@ -21,6 +21,14 @@
 // VITE_-prefixed, so it cannot reach a client bundle or the repo.
 
 import { env } from "$env/dynamic/private";
+import { safeFetch } from "@holons/core/ops";
+
+/** Hard cap on any image body we buffer (Bot API files cap at 20 MB). */
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 10_000;
+
+/** Operator-configured upstreams may legitimately be internal hosts. */
+const allowPrivateUpstreams = () => env.ALLOW_PRIVATE_UPSTREAMS === "1";
 
 export interface ResolvedFile {
   token: string;
@@ -170,10 +178,13 @@ export async function streamFile(
 ): Promise<Response | null> {
   const file = await fetch(
     `https://api.telegram.org/file/bot${resolved.token}/${resolved.path}`,
-  );
-  if (!file.ok) return null;
+    { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
+  ).catch(() => null);
+  if (!file?.ok) return null;
+  if (Number(file.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES)
+    return null;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes.length === 0) return null;
+  if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) return null;
   const ext = resolved.path.split(".").pop()?.toLowerCase() ?? "";
   const name = resolved.path.split("/").pop() ?? "image";
   return imageResponse(bytes, name, cacheControl, MIME_BY_EXT[ext]);
@@ -235,11 +246,17 @@ async function proxyFetch(
   if (!base) return null;
   try {
     if (new URL(base).origin === requestOrigin) return null; // self → loop
-    const resp = await fetch(`${base}${pathAndQuery}`, {
+    // SSRF-guarded: the peer must resolve to a public address (and so must
+    // every redirect hop) unless the operator opts into internal upstreams.
+    const resp = await safeFetch(`${base}${pathAndQuery}`, {
       headers: { [PROXY_HOP_HEADER]: "1" },
+      maxBytes: MAX_IMAGE_BYTES,
+      timeoutMs: FETCH_TIMEOUT_MS,
+      allowPrivate: allowPrivateUpstreams(),
+      ports: ["", "80", "443", "3000", "8080", "8443"],
     });
     if (!resp.ok) return null;
-    const bytes = new Uint8Array(await resp.arrayBuffer());
+    const bytes = new Uint8Array(resp.body);
     // Accept only something that really is an image — error bodies must not
     // be cached as pictures.
     return bytes.length > 0 && sniffImageMime(bytes) ? bytes : null;
@@ -334,11 +351,17 @@ export async function avatarFromBotCache(
   const base = botServerBase();
   if (!base) return null;
   try {
-    const resp = await fetch(
+    const resp = await safeFetch(
       `${base}/getavatar?user_id=${encodeURIComponent(userId)}`,
+      {
+        maxBytes: MAX_IMAGE_BYTES,
+        timeoutMs: FETCH_TIMEOUT_MS,
+        allowPrivate: allowPrivateUpstreams(),
+        ports: ["", "80", "443", "3000", "8080", "8443"],
+      },
     );
     if (!resp.ok) return null;
-    const bytes = new Uint8Array(await resp.arrayBuffer());
+    const bytes = new Uint8Array(resp.body);
     if (bytes.length === 0) return null;
     if (sniffImageMime(bytes)) {
       return imageResponse(bytes, "avatar", cacheControl);

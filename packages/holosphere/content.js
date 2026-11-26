@@ -10,6 +10,7 @@ import { warnHologramUnresolvedOnce, clearHologramUnresolvedWarning } from './ho
 import { isTombstone, isLocked } from './store/store.js';
 import { stampClock, clockAddress } from './store/clock.js';
 import * as PrivateOps from './private-ops.js';
+import { assertEventFits } from './event-size.js';
 
 const isGlobalHolon = (holon) => holon === null || holon === undefined || holon === '';
 
@@ -149,6 +150,8 @@ function commit(holoInstance, holon, lens, key, item, options = {}) {
             console.warn('[signing] signEnvelope failed:', e?.message);
         }
     }
+    // Fail BEFORE the store takes it: the relay would silently drop it.
+    assertEventFits(event, `${holon}/${lens}`);
     if (event) {
         const r = store.apply(event, { origin: 'local' });
         if (!r.applied && r.reason !== 'seen') {
@@ -166,6 +169,7 @@ function commit(holoInstance, holon, lens, key, item, options = {}) {
                 content: options._content,
             });
         } catch (e) {
+            if (e?.name === 'EventTooLargeError') throw e;
             console.warn('[nostr] publish failed:', e?.message);
         }
     }
