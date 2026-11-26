@@ -10,6 +10,18 @@ import { parseSoulPath } from './hologram.js';
 export const MAX_HOPS = 15;
 
 /**
+ * Does the deployment's publication policy allow this kind of cross-holon
+ * fan-out? `config.publication = { federation, h3 }`; anything not set to
+ * `false` is allowed, so a community deployment is unchanged. An
+ * organisation edition turns both off unless an admin enables them:
+ *   federation — links between holons and the fan-out to partners
+ *   h3         — scalespace: parent-hexagon climbs and home-hex mirrors
+ */
+export function publicationAllows(holosphere, what) {
+    return holosphere?.config?.publication?.[what] !== false;
+}
+
+/**
  * Coerce a stored/passed `hops` into `0..MAX_HOPS`. Anything unparseable reads
  * as 0 — "flat write at the partner", the behaviour every non-cell partner has.
  */
@@ -155,6 +167,9 @@ export async function federate(holosphere, spaceId1, spaceId2, password1 = null,
     }
     if (spaceId1 === spaceId2) {
         throw new Error('Cannot federate a space with itself');
+    }
+    if (!publicationAllows(holosphere, 'federation')) {
+        throw new Error('federate: federation is off in this deployment (publication policy) — an admin enables it');
     }
 
     const { inbound = [], outbound = [] } = lensConfig;
@@ -1495,6 +1510,7 @@ export async function maybeMirrorToHexPartners(holosphere, holon, lens, data) {
     // A cell is a holon like any other, but it has no home hex of its own —
     // its climb is the parent walk, driven from the write that landed on it.
     if (isHexHolon(holon)) return null;
+    if (!publicationAllows(holosphere, 'h3')) return null;
     const fedInfo = await getFederationCached(holosphere, holon);
     const targets = hexPartnersFor(fedInfo, lens, holon);
     if (targets.length === 0) return null;
@@ -1591,6 +1607,13 @@ export async function propagate(holosphere, holon, lens, data, options = {}) {
     if (!holosphere || !holon || !lens || !data) {
         throw new Error('propagate: Missing required parameters');
     }
+    // The deployment's publication policy: with both fan-outs off nothing
+    // leaves the holon; with one off, that half is skipped below.
+    const allowFederation = publicationAllows(holosphere, 'federation');
+    const allowH3 = publicationAllows(holosphere, 'h3');
+    if (!allowFederation && !allowH3) {
+        return { skipped: 'publication policy', lens, holon };
+    }
 
     // Cascade / re-entrancy guard. Under mutual federation a propagated item can
     // echo back and re-propagate, and the echoes compound until the heap blows
@@ -1620,15 +1643,17 @@ export async function propagate(holosphere, holon, lens, data, options = {}) {
         useHolograms = true, 
         targetSpaces = null, 
         password = null,
-        propagateToParents = true,
+        propagateToParents: wantParents = true,
         maxParentLevels = 15,
         // Set false to run ONLY the parent-hexagon climb and skip the partner
         // fan-out. Used by the hex-partner upcast below: the cell's own record
         // is mirrored with `inbound: [source]`, so leaving the federation
         // section on would bounce the item straight back to the holon it came
         // from. The parent climb is the only thing a cell hop should do.
-        federateToPartners = true
+        federateToPartners: wantPartners = true
     } = options;
+    const propagateToParents = wantParents && allowH3;
+    const federateToPartners = wantPartners && allowFederation;
 
     // A private scope never leaves as a plaintext copy: a hologram (pointer)
     // is fine — it resolves only for readers holding a key — but a detached
@@ -1664,6 +1689,8 @@ export async function propagate(holosphere, holon, lens, data, options = {}) {
             // it as a "broken hologram" (resolveHologram returns null because
             // the soul resolves to itself), silently destroying the entry.
             let spaces = fedInfo.outbound.filter(s => String(s) !== String(holon));
+            // H3 cells are scalespace, not partners: off with the h3 policy.
+            if (!allowH3) spaces = spaces.filter(s => !isHexHolon(s));
 
             if (targetSpaces && Array.isArray(targetSpaces) && targetSpaces.length > 0) {
                 spaces = spaces.filter(space => targetSpaces.includes(space));

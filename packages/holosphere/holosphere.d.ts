@@ -136,6 +136,12 @@ interface Privacy {
   lockedScopes(holon: string | null): LockedScopes;
   privatizable(holon: string | null, lens: string): boolean;
   assertPrivatizable(holon: string | null, lens: string): void;
+  /** The holon-wide scope's lens name (`'*'`): `{ holon, lens: '*' }` seals every privatizable lens. */
+  readonly HOLON_SCOPE: '*';
+  /** Must a write at (holon, lens) go out sealed (the `sealByDefault` policy)? */
+  requiresSeal(holon: string | null, lens: string): boolean;
+  /** Ask `config.privacy.autoSeal` to seal a holon a write found unsealed; resolves whether it is sealed now. */
+  autoSeal(holon: string | null): Promise<boolean>;
   /** Load every key the active identity can have for a lens (and its items), then re-decode it. */
   ensureKeys(holon: string | null, lens: string): Promise<void>;
   /** Does this identity own the scope's vault (it can lock/unlock, share, revoke)? Synchronous after `ensureKeys`. */
@@ -333,6 +339,31 @@ export interface PrivacyOptions {
    * Default: the holon's own signed `_members` log (see authority.js).
    */
   roleOf?: (holo: HoloSphere, holon: string, pubkey: string) => 'admin' | 'member' | null | undefined;
+  /**
+   * Seal every privatizable lens by default (an organisation edition): a
+   * write that finds no private scope to seal it under is REFUSED instead of
+   * going out in the clear. `true`, or a per-(holon, lens) predicate. Globals
+   * and the never-private machinery (settings, _members, _vault…) are exempt.
+   * The holon-wide scope (`{ holon, lens: '*' }`) is what usually seals them.
+   */
+  sealByDefault?: boolean | ((holon: string, lens: string) => boolean);
+  /**
+   * Called when a seal-by-default write finds its holon unsealed: seal it
+   * (e.g. core's `ensureHolonSealed`) and resolve `true`, or `false` to
+   * refuse the write. One call in flight per holon.
+   */
+  autoSeal?: (holon: string) => boolean | Promise<boolean>;
+}
+
+/**
+ * Cross-holon fan-out the deployment allows (default: everything). An
+ * organisation edition sets both to `false` unless an admin enables them.
+ */
+export interface PublicationPolicy {
+  /** Links between holons (`federate`) and the fan-out to partners. */
+  federation?: boolean;
+  /** Scalespace: parent-hexagon climbs and home-hex mirrors. */
+  h3?: boolean;
 }
 
 /** What the `vouch` hook is asked about: one claim at one address. */
@@ -424,6 +455,8 @@ interface HoloSphereConfig {
   signing?: SigningOptions;
   /** Privacy policy hooks (see PRIVACY.md). */
   privacy?: PrivacyOptions;
+  /** Cross-holon fan-out the deployment allows (see {@link PublicationPolicy}). */
+  publication?: PublicationPolicy;
   nostr?: {
     /** Alias of top-level `relays`. */
     relays?: string[];
@@ -451,6 +484,13 @@ interface HoloSphereConfig {
     trustedAuthors?: (holon: string) => string[] | Promise<string[]>;
     /** Cold-start catch-up window for reverse sync, seconds (default 7 days). */
     reverseLookbackSec?: number;
+    /**
+     * NIP-42: relays to authenticate to when they challenge — `true` (every
+     * relay of the set), a list of relay URLs, or a predicate. Default none.
+     */
+    auth?: boolean | string[] | ((relayUrl: string) => boolean);
+    /** Signs the kind-22242 AUTH event (default: the instance key). */
+    authSigner?: (template: { kind: number; created_at: number; tags: string[][]; content: string }) => Promise<NostrEvent> | NostrEvent;
   };
   /** @deprecated ignored — the relay is the wire. */
   backend?: string;

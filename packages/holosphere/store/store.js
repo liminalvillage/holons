@@ -549,8 +549,11 @@ export class Store {
         let changed = 0;
         this._decoded = new WeakMap();                        // keys moved: decode afresh
         const wantLk = lens !== undefined ? lensKey(holon, lens) : null;
+        // `{ holon }` alone re-decodes that holon's lenses (a holon-wide key).
+        const wantHolon = wantLk === null && holon !== undefined ? `${lensKey(holon, '_')}`.slice(0, -1) : null;
         for (const rec of Array.from(this.records.values())) {
             if (wantLk !== null && lensKeyOfAddr(rec.addr) !== wantLk) continue;
+            if (wantHolon !== null && !rec.addr.startsWith(wantHolon)) continue;
             if (!rec.eventId) continue;                       // raw local writes have no envelope
             const atAddr = this._claimsAt(rec.addr);
             if (atAddr.some((c) => c.decoded.sealed) && atAddr.some((c) => hasClock(c.item))) {
