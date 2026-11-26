@@ -222,6 +222,30 @@ describe("toBacklog — provenance", () => {
   });
 });
 
+describe("toBacklog — work fields", () => {
+  it("carries priority, due date, assignees and overdue state", () => {
+    const [late, plain] = toBacklog([
+      quest("late", {
+        priority: "high",
+        dueDate: "2000-01-01",
+        assignees: ["7", "8"],
+      }),
+      quest("plain"),
+    ]);
+    expect(late).toMatchObject({
+      priority: "high",
+      dueDate: "2000-01-01",
+      assignees: ["7", "8"],
+      overdue: true,
+    });
+    expect(plain).toMatchObject({
+      priority: "none",
+      assignees: [],
+      overdue: false,
+    });
+  });
+});
+
 describe("toBacklog — dependency-aware ordering", () => {
   it("marks self-standing tasks and current leaves as unblocked", () => {
     const out = toBacklog([

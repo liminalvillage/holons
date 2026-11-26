@@ -31,8 +31,12 @@
 		planTaskCompletion,
 		executeCompletionPlan,
 		isEventQuest,
-		taskWallPlacement
+		taskWallPlacement,
+		taskAssignees,
+		TASK_PRIORITIES,
+		type TaskPriority
 	} from "@holons/core/tasks";
+	import { searchHolon, type SearchHit } from "@holons/core/search";
 	import { getEventStore } from "../lib/rea/eventStore";
 	import { getColorFromCategory } from "@holons/core/categories";
 	import { privacyOfHolon } from "@holons/core/privacy";
@@ -68,6 +72,10 @@
 		id: string;
 		title: string;
 		description?: string;
+		// Work management (see @holons/core/tasks work.ts)
+		assignees?: string[];
+		priority?: TaskPriority;
+		dueDate?: string;
 		date?: string;
 		when?: string;
 		status: 'ongoing' | 'completed' | 'recurring' | 'repeating';
@@ -290,6 +298,25 @@
 	let selectedUserId = $state("all");
 	let searchQuery = $state(loadFilters('tasks', { searchQuery: '' }).searchQuery);
 	$effect(() => { saveFilters('tasks', { searchQuery }); });
+
+	// Cross-lens search (@holons/core/search): the box also finds events,
+	// library items, checklists and notes, listed under the task list.
+	let otherHits: SearchHit[] = $state([]);
+	$effect(() => {
+		const q = searchQuery.trim();
+		const hs = holosphere;
+		const id = holonID;
+		if (!q || !hs || !id) { otherHits = []; return; }
+		let stale = false;
+		const timer = setTimeout(async () => {
+			try {
+				const hits = await searchHolon(hs as any, id, q, { limit: 40 });
+				// Tasks are already filtered in the list above.
+				if (!stale) otherHits = hits.filter((h) => h.kind !== 'task');
+			} catch { if (!stale) otherHits = []; }
+		}, 250);
+		return () => { stale = true; clearTimeout(timer); };
+	});
 	
 	// Compute unique categories from quests
 	let categories = $derived([
@@ -375,11 +402,14 @@
 			// Add user filtering logic
 			if (selectedUserId !== "all") {
 				if (selectedUserId === "unassigned") {
-					if (quest.participants && quest.participants.length > 0) {
+					if ((quest.participants && quest.participants.length > 0) || taskAssignees(quest).length > 0) {
 						return false;
 					}
 				} else {
-					if (!quest.participants || !quest.participants.some(p => String(p.id) === String(selectedUserId))) {
+					// "Mine" = assigned to them OR joined as a participant.
+					const assigned = taskAssignees(quest).includes(String(selectedUserId));
+					const joined = !!quest.participants?.some(p => String(p.id) === String(selectedUserId));
+					if (!assigned && !joined) {
 						return false;
 					}
 				}
@@ -537,6 +567,11 @@
 		// could otherwise capture blank values.
 		isAddingTask = true;
 		const draft: Quest = { ...newTask, title: newTask.title.trim() };
+		// Work fields are opt-in: leave them off the record unless chosen, so
+		// plain tasks keep their existing shape.
+		if (!draft.priority || draft.priority === 'none') delete draft.priority;
+		if (!draft.dueDate) delete draft.dueDate;
+		if (!draft.assignees?.length) delete draft.assignees;
 
 		try {
 			let initiatorInfo;
@@ -1340,6 +1375,20 @@
 					</svelte:fragment>
 				</FeatureToolbar>
 
+				{#if searchQuery.trim() && otherHits.length}
+					<div class="mb-4 p-3 rounded-lg bg-gray-800/60 border border-gray-700" aria-label="Other matches">
+						<p class="text-xs uppercase tracking-wide text-gray-400 mb-2">Also found in this holon</p>
+						<ul class="space-y-1">
+							{#each otherHits as hit (hit.lens + hit.id)}
+								<li class="text-sm text-gray-200">
+									<span class="text-gray-400">[{hit.kind}]</span> {hit.title}
+									{#if hit.snippet && hit.snippet !== hit.title}<span class="text-gray-500"> — {hit.snippet}</span>{/if}
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+
 				<!-- Federated Status Indicator -->
 				{#if $showFederated}
 					<div class="mb-4 p-3 bg-blue-500/20 border border-blue-500/30 rounded-lg">
@@ -1590,6 +1639,44 @@
 							<option value="">Select category...</option>
 							{#each categories.filter(cat => cat !== 'all') as category}
 								<option value={category}>{category}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label for="task-priority" class="block text-sm font-medium text-gray-300 mb-2">Priority</label>
+							<select
+								id="task-priority"
+								bind:value={newTask.priority}
+								class="w-full px-4 py-3 rounded-xl bg-gray-700 text-white border border-gray-600 focus:border-blue-500 focus:outline-none"
+							>
+								<option value="">None</option>
+								{#each TASK_PRIORITIES.filter(p => p !== 'none') as p}
+									<option value={p}>{p}</option>
+								{/each}
+							</select>
+						</div>
+						<div>
+							<label for="task-due" class="block text-sm font-medium text-gray-300 mb-2">Due date</label>
+							<input
+								id="task-due"
+								type="date"
+								bind:value={newTask.dueDate}
+								class="w-full px-4 py-3 rounded-xl bg-gray-700 text-white border border-gray-600 focus:border-blue-500 focus:outline-none"
+							/>
+						</div>
+					</div>
+					<div>
+						<label for="task-assignee" class="block text-sm font-medium text-gray-300 mb-2">Assign to</label>
+						<select
+							id="task-assignee"
+							value={newTask.assignees?.[0] ?? ''}
+							onchange={(e) => { const v = e.currentTarget.value; newTask.assignees = v ? [v] : []; }}
+							class="w-full px-4 py-3 rounded-xl bg-gray-700 text-white border border-gray-600 focus:border-blue-500 focus:outline-none"
+						>
+							<option value="">Unassigned</option>
+							{#each allUsers.filter(u => u.id !== 'all' && u.id !== 'unassigned') as user}
+								<option value={user.id}>{user.name}</option>
 							{/each}
 						</select>
 					</div>

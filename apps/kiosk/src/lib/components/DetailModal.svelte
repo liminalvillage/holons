@@ -64,6 +64,7 @@
     sourceHolonId,
     sourceLabel,
     holoSeed,
+    PRIORITY_KEYS,
   } from "$lib/data";
   import { linkify } from "$lib/linkify";
   import { openBoard } from "$lib/taskchat";
@@ -128,6 +129,8 @@
   import { t, locale, type MessageKey } from "$lib/i18n";
   import { createAutosave } from "$lib/autosave";
   import SaveState from "./SaveState.svelte";
+  import { TASK_PRIORITIES, taskPriority } from "@holons/core/tasks";
+  import type { TaskPriority } from "@holons/core/tasks";
 
   // Read the quest fresh from Holosphere before a membership mutation, so the
   // participate-XOR-appreciate toggle is applied to current data (the modal's
@@ -597,7 +600,11 @@
   let fEndDate = "";
   let fEndTime = "";
   let fLocation = "";
+  let fPriority: TaskPriority = "none";
+  let fDueDate = "";
   let fCategory = "";
+  let fPriority: TaskPriority = "none";
+  let fDueDate = "";
   let fDescription = "";
   let fType = "other";
   let fValue = 0;
@@ -826,6 +833,8 @@
     fTitle = q.title ?? "";
     fLocation = String(q.location ?? "");
     fCategory = String(q.category ?? "");
+    fPriority = taskPriority(q);
+    fDueDate = String(q.dueDate ?? "").slice(0, 10);
     addingCategory = false;
     fDescription = String(q.description ?? "");
     // Core splits the stored schedule back into the four form fields.
@@ -971,6 +980,11 @@
         // that somehow reached this form keeps its own lifecycle.
         ...setQuestKind(base, timing.when ? fKind : "task"),
         ...(timing.when && fKind === "event" ? { hosts: fHosts } : {}),
+        // Work fields stay off the record unless set (or were already there).
+        ...(fPriority !== "none" || base.priority
+          ? { priority: fPriority }
+          : {}),
+        ...(fDueDate || base.dueDate ? { dueDate: fDueDate } : {}),
       },
       fParticipants,
     );
@@ -1110,6 +1124,8 @@
             fCategory,
             fLocation,
             fDescription,
+            fPriority,
+            fDueDate,
           ]),
   );
   onDestroy(() => void autosave.flush());
@@ -2009,10 +2025,18 @@
           />
         </button>
       {/if}
-      {#if quest.category || srcName || isNew}
+      {#if quest.category || srcName || isNew || quest.dueDate || (quest.priority && quest.priority !== "none")}
         <div class="chips">
           {#if isNew}<span class="kind">{$t("detail.newCard")}</span
             >{:else if quest.category}<span class="kind">{quest.category}</span
+            >{/if}
+          {#if quest.priority && quest.priority !== "none"}<span class="kind"
+              >{$t(PRIORITY_KEYS[taskPriority(quest)])}</span
+            >{/if}
+          {#if quest.dueDate}<span class="kind"
+              >{$t("tasks.dueOn", {
+                date: String(quest.dueDate).slice(0, 10),
+              })}</span
             >{/if}
           {#if srcName}
             <button
@@ -2236,6 +2260,18 @@
                 bind:value={fLocation}
                 placeholder={$t("detail.locationPlaceholder")}
               />
+            </label>
+            <label
+              >{$t("detail.priority")}
+              <select bind:value={fPriority}>
+                {#each TASK_PRIORITIES as p}
+                  <option value={p}>{$t(PRIORITY_KEYS[p])}</option>
+                {/each}
+              </select>
+            </label>
+            <label
+              >{$t("detail.dueDate")}
+              <input type="date" bind:value={fDueDate} />
             </label>
           </div>
         </section>

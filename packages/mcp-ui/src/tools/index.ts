@@ -35,6 +35,7 @@ const DOMAINS = [
   'protocol',
   'privacy',
   'holons',
+  'search',
 ];
 
 export async function registerAllTools(server: McpServer, deps: ToolDeps): Promise<void> {
