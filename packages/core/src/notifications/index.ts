@@ -8,3 +8,4 @@ export * from './preferences.js';
 export * from './templates.js';
 export * from './plan.js';
 export * from './persistence.js';
+export * from './email.js';

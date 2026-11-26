@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Email magic-link sign-in: token format, address normalization, the email
-// body, and the minimal EmailTransport a server sends it through.
+// body. Mail goes out through the notifications domain's EmailTransport.
 //
 // Token = base64url(JSON payload) "." base64url(HMAC-SHA256(k, domain "." payload))
 // with k = HMAC-SHA256(server secret, "holons-magic-link-v1"), so the token
@@ -17,6 +17,11 @@
 
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
+// Email is the notifications domain's seam: one EmailTransport for magic
+// links, invites and notifications alike.
+import type { EmailMessage, EmailTransport } from '../notifications/email.js';
+
+export type { EmailMessage, EmailTransport };
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -24,19 +29,6 @@ const DOMAIN = 'holons-magic-link-v1';
 
 /** Default link lifetime: 15 minutes. */
 export const MAGIC_LINK_TTL_S = 15 * 60;
-
-/** One outgoing email. Structural on purpose: any notifications transport fits. */
-export interface EmailMessage {
-  to: string;
-  subject: string;
-  text: string;
-  html?: string;
-}
-
-/** The only thing auth needs from an email system. */
-export interface EmailTransport {
-  send(message: EmailMessage): Promise<void>;
-}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

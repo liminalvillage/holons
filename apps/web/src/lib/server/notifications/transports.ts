@@ -4,52 +4,29 @@
 // Server-side notification transports. Core (@holons/core/notifications)
 // decides WHO gets WHAT; these adapters only move bytes.
 //
-//   email     SMTP via nodemailer when SMTP_HOST is set, otherwise a console
-//             adapter that logs the message (dev / unconfigured deployments).
+//   email     the deployment's one EmailTransport (./email.ts: SMTP, webhook,
+//             dev console), else a subject-only console log.
 //   telegram  Bot API sendMessage when BOT_TOKEN is set; omitted otherwise.
 //
-// Env: SMTP_HOST, SMTP_PORT (587), SMTP_SECURE (true for 465), SMTP_USER,
-//      SMTP_PASS, SMTP_FROM ("Holons <noreply@example.org>"), BOT_TOKEN.
+// Env: see ./email.ts for email; BOT_TOKEN for telegram.
 
-import nodemailer from "nodemailer";
-import type { RenderedMessage, Transport } from "@holons/core/notifications";
+import {
+  emailChannel,
+  type Transport,
+} from "@holons/core/notifications";
+import { emailTransportFromEnv } from "./email";
 
 type Env = Record<string, string | undefined>;
 
+/** Dev / unconfigured fallback: log who would have been mailed what. */
 export function consoleEmailTransport(
   log: (line: string) => void = console.info,
 ): Transport {
-  return {
-    channel: "email",
-    async send(address, message) {
-      log(`[notify:console] email to ${address}: ${message.subject}`);
+  return emailChannel({
+    async send(m) {
+      log(`[notify:console] email to ${m.to}: ${m.subject}`);
     },
-  };
-}
-
-export function smtpEmailTransport(env: Env): Transport {
-  const port = Number(env.SMTP_PORT || 587);
-  const transporter = nodemailer.createTransport({
-    host: env.SMTP_HOST,
-    port,
-    secure: env.SMTP_SECURE ? env.SMTP_SECURE === "true" : port === 465,
-    auth: env.SMTP_USER
-      ? { user: env.SMTP_USER, pass: env.SMTP_PASS }
-      : undefined,
   });
-  const from = env.SMTP_FROM || env.SMTP_USER || "holons@localhost";
-  return {
-    channel: "email",
-    async send(address, message: RenderedMessage) {
-      await transporter.sendMail({
-        from,
-        to: address,
-        subject: message.subject,
-        text: message.text,
-        html: message.html,
-      });
-    },
-  };
 }
 
 export function telegramTransport(
@@ -78,8 +55,13 @@ export function telegramTransport(
 
 /** Build the transports this deployment is configured for. */
 export function createTransports(env: Env): Transport[] {
+  // The same transport auth and invites use; notifications fall back to a
+  // subject-only console log so nothing is dropped silently in dev.
+  const mail = emailTransportFromEnv(env, {
+    production: env.NODE_ENV === "production",
+  }).transport;
   const out: Transport[] = [
-    env.SMTP_HOST ? smtpEmailTransport(env) : consoleEmailTransport(),
+    mail ? emailChannel(mail) : consoleEmailTransport(),
   ];
   if (env.BOT_TOKEN) out.push(telegramTransport(env.BOT_TOKEN));
   return out;

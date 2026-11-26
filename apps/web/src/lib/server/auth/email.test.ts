@@ -72,3 +72,22 @@ describe("email transports", () => {
     ).toMatch(/unknown/);
   });
 });
+
+describe("one email transport", () => {
+  it("SMTP_HOST alone selects SMTP for sign-in too", () => {
+    const r = emailTransportFromEnv(
+      { SMTP_HOST: "smtp.x.test" },
+      { production: true },
+    );
+    expect(r.error).toBeUndefined();
+    expect(r.transport).not.toBeNull();
+  });
+  it("EMAIL_TRANSPORT=smtp without SMTP_HOST is an error", () => {
+    const r = emailTransportFromEnv(
+      { EMAIL_TRANSPORT: "smtp" },
+      { production: false },
+    );
+    expect(r.transport).toBeNull();
+    expect(r.error).toMatch(/SMTP_HOST/);
+  });
+});

@@ -6,6 +6,7 @@ import {
   clearDigestItems,
   digestDue,
   dispatch,
+  emailChannel,
   listDigestItems,
   loadPreferences,
   normalizePreferences,
@@ -16,6 +17,7 @@ import {
   renderEvent,
   savePreferences,
   type Contact,
+  type EmailMessage,
   type NotificationDB,
   type NotificationEvent,
   type NotificationPreferences,
@@ -260,5 +262,15 @@ describe('persistence', () => {
     expect(await listDigestItems(db, 'u')).toHaveLength(1);
     await clearDigestItems(db, items);
     expect(await listDigestItems(db, 'u')).toHaveLength(0);
+  });
+});
+
+describe('emailChannel', () => {
+  it('adapts the one EmailTransport to the notifications email channel', async () => {
+    const sent: EmailMessage[] = [];
+    const ch = emailChannel({ async send(m) { sent.push(m); } });
+    expect(ch.channel).toBe('email');
+    await ch.send('a@example.org', { kind: 'mention', subject: 'S', text: 'T', html: '<p>T</p>' });
+    expect(sent).toEqual([{ to: 'a@example.org', subject: 'S', text: 'T', html: '<p>T</p>' }]);
   });
 });
