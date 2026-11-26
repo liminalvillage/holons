@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// Which provider the current session came from, and the ONE logout.
+// Which provider the current session came from, and the ONE logout
+// (this device, or everywhere).
 //
 // The secret itself lives in nostrStore (as it always has); this store only
 // remembers provider + label so a reload can restore a key-based session
@@ -11,11 +12,19 @@
 import { writable, derived, get } from "svelte/store";
 import { browser } from "$app/environment";
 import type { AuthIdentity, AuthProvider } from "@holons/core/auth";
+
 import { signAuthEvent } from "@holons/core/auth";
 import { nostrStore } from "./nostr";
 import type { ProviderLogin } from "$lib/auth/types";
 
 const STORAGE_KEY = "holons_auth";
+
+/** Providers whose key the server holds: restored via the session cookie. */
+const CUSTODIAL: ReadonlySet<AuthProvider> = new Set([
+  "telegram",
+  "email",
+  "oidc",
+]);
 
 export interface AuthState {
   provider: AuthProvider | null;
@@ -91,13 +100,24 @@ function createAuthStore() {
     },
 
     /**
+     * Adopt an email / OIDC session the server restored: its custodial key
+     * goes to nostrStore, exactly like Telegram's.
+     */
+    adoptCustodial(identity: AuthIdentity, privateKey: string) {
+      nostrStore.setSessionKey(privateKey);
+      const state = { provider: identity.provider, identity };
+      store.set(state);
+      persist(state);
+    },
+
+    /**
      * Restore a key-based session from local state alone. Returns the identity
      * when the persisted provider is key-based AND nostrStore holds the
      * matching key; otherwise null (Telegram restores via the cookie).
      */
     restore(): AuthIdentity | null {
       const saved = readPersisted();
-      if (!saved.identity || saved.provider === "telegram" || !saved.provider)
+      if (!saved.identity || !saved.provider || CUSTODIAL.has(saved.provider))
         return null;
       const key = nostrStore.getState();
       if (!key.privateKey || key.publicKey !== saved.identity.pubkey)
@@ -106,11 +126,18 @@ function createAuthStore() {
       return saved.identity;
     },
 
-    /** The single logout path: cookie, key, provider, then reload to the splash. */
-    async logout(): Promise<void> {
+    /**
+     * The single logout path: cookie, key, provider, then reload to the
+     * splash. `everywhere` also ends this identity's sessions on every other
+     * device (server-side revocation).
+     */
+    async logout(opts: { everywhere?: boolean } = {}): Promise<void> {
       if (!browser) return;
       try {
-        await fetch("/api/auth/session", { method: "DELETE" });
+        await fetch(
+          opts.everywhere ? "/api/auth/session?scope=all" : "/api/auth/session",
+          { method: "DELETE" },
+        );
       } catch {
         /* best effort */
       }

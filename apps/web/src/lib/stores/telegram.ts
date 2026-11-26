@@ -1,6 +1,7 @@
 import { writable, derived, get } from "svelte/store";
 import { browser } from "$app/environment";
 import { nostrStore } from "./nostr";
+import type { AuthIdentity } from "@holons/core/auth";
 
 // The authenticated user, as returned by the server after verifying the
 // Telegram signature. `id` is the Telegram user id.
@@ -38,9 +39,10 @@ export interface TelegramWebApp {
   close: () => void;
 }
 
-// Shape returned by /api/auth/* — the verified profile plus the per-user
-// HoloSphere signing key derived server-side.
-interface AuthResult {
+// Shape returned by /api/auth/session — the verified profile (Telegram only)
+// plus, for every server-custodied sign-in (Telegram, email, OIDC), the
+// per-user HoloSphere signing key derived by the server's key custody.
+export interface AuthResult {
   user: {
     id: number | string;
     first_name: string;
@@ -50,6 +52,7 @@ interface AuthResult {
   } | null;
   nostrPublicKey?: string;
   nostrPrivateKey?: string;
+  identity?: AuthIdentity;
 }
 
 interface TelegramAuthState {
@@ -116,7 +119,9 @@ function createTelegramStore() {
     subscribe,
 
     // Restore an existing session via the cookie. In dev the server mints a
-    // session for VITE_DEV_TELEGRAM_USER_ID. Returns the AuthResult or null.
+    // session for VITE_DEV_TELEGRAM_USER_ID. Returns the AuthResult or null:
+    // a Telegram session (with `user`), or an email/OIDC one (`user: null`,
+    // `identity` + key) for the caller to adopt through authStore.
     init: async (): Promise<AuthResult | null> => {
       if (!browser) return null;
       update((state) => ({ ...state, isLoading: true }));
@@ -139,7 +144,15 @@ function createTelegramStore() {
 
       try {
         const res = await fetch("/api/auth/session", { method: "GET" });
-        if (res.ok) return applyAuthResult(await res.json());
+        if (res.ok) {
+          const body = (await res.json()) as AuthResult;
+          const applied = applyAuthResult(body);
+          if (applied) return applied;
+          if (body.identity && body.nostrPrivateKey) {
+            update((state) => ({ ...state, isLoading: false }));
+            return body;
+          }
+        }
       } catch (err) {
         console.warn("Session restore failed:", err);
       }

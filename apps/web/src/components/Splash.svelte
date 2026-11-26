@@ -16,16 +16,64 @@
 
 	const dispatch = createEventDispatcher();
 
-	// View states — loading (restoring a session) or the sign-in card.
-	type View = 'loading' | 'welcome';
+	// View states — loading (restoring a session), the sign-in card, or the
+	// one-click confirmation that redeems an emailed sign-in link.
+	type View = 'loading' | 'welcome' | 'magic';
 	let view: View = skipLoading ? 'welcome' : 'loading';
 
 	let error = '';
+
+	// A magic link lands on `/#magic=<token>`: the token rides in the fragment
+	// (never sent to servers or Referers) and is redeemed only on a click, so
+	// mail scanners that prefetch links cannot burn it.
+	let magicToken = '';
+	let magicBusy = false;
+	function takeMagicToken(): string {
+		const m = /^#magic=([\w.-]+)$/.exec(window.location.hash);
+		if (!m) return '';
+		history.replaceState(history.state, '', window.location.pathname + window.location.search);
+		return m[1];
+	}
+
+	async function redeemMagicLink() {
+		if (magicBusy) return;
+		magicBusy = true;
+		error = '';
+		try {
+			const res = await fetch('/api/auth/email/verify', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ token: magicToken })
+			});
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body?.error || 'This sign-in link is not valid.');
+			magicToken = '';
+			const rt = typeof body.returnTo === 'string' ? body.returnTo : '/';
+			if (rt !== window.location.pathname + window.location.search) {
+				window.location.replace(rt);
+				return;
+			}
+			view = 'loading';
+			await restoreFromServer();
+		} catch (e) {
+			error = (e as Error)?.message || 'Sign-in failed.';
+			magicToken = '';
+			view = 'welcome';
+		} finally {
+			magicBusy = false;
+		}
+	}
 
 	onMount(async () => {
 		// In modal mode (skipLoading), skip auto-login logic and just show welcome.
 		if (skipLoading) {
 			view = 'welcome';
+			return;
+		}
+
+		magicToken = takeMagicToken();
+		if (magicToken) {
+			view = 'magic';
 			return;
 		}
 
@@ -48,15 +96,25 @@
 			handleKeyIdentity(local);
 			return;
 		}
+		await restoreFromServer();
+	});
+
+	// Cookie-backed sessions: Telegram, or an email / OIDC sign-in whose key
+	// the server's custody derives (adopted like a key identity: the holon id
+	// is the pubkey).
+	async function restoreFromServer() {
 		const restored = await telegramStore.init();
 		const state = telegramStore.getState();
 
 		if (restored?.user || state.user) {
 			handleTelegramUser((restored?.user as TelegramUser) ?? state.user!);
+		} else if (restored?.identity && restored.nostrPrivateKey) {
+			authStore.adoptCustodial(restored.identity, restored.nostrPrivateKey);
+			handleKeyIdentity(restored.identity);
 		} else {
 			view = 'welcome';
 		}
-	});
+	}
 
 	// Hand a verified Telegram user to the layout, which owns HoloSphere init,
 	// the telegram_mappings write, and routing. The signing key is already in
@@ -86,7 +144,15 @@
 		// a wallet address is a stand-in, and "npub1…'s Holon" would be written
 		// as the holon's name. Unnamed, the person's key is named by their
 		// profile wherever it shows.
-		const who = identity.label && identity.provider !== 'passkey' && !isPlaceholderName(identity.label, identity.pubkey) ? identity.label : '';
+		// An email address is not a name either.
+		const who =
+			identity.label &&
+			identity.provider !== 'passkey' &&
+			identity.provider !== 'email' &&
+			!identity.label.includes('@') &&
+			!isPlaceholderName(identity.label, identity.pubkey)
+				? identity.label
+				: '';
 		dispatch('authenticated', {
 			publicKey: identity.pubkey,
 			...(who ? { holonName: `${who}'s Holon` } : {}),
@@ -134,6 +200,19 @@
 		</div>
 	</div>
 
+{:else if view === 'magic'}
+	<div class="splash-container" transition:fade={{ duration: 300 }}>
+		<div class="card-slot">
+			<div class="magic-card" in:fly={{ y: 24, duration: 400 }}>
+				<div class="logo-icon magic-logo" aria-hidden="true"><MyHolonsIcon /></div>
+				<h1>Finish signing in</h1>
+				<p>Continue to sign in with the link from your email.</p>
+				<button type="button" class="magic-btn" disabled={magicBusy} on:click={redeemMagicLink}>
+					{magicBusy ? 'Signing in…' : 'Sign in'}
+				</button>
+			</div>
+		</div>
+	</div>
 {:else if view === 'welcome'}
 	<!-- Welcome View -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -218,6 +297,48 @@
 		align-items: center;
 	}
 
+	.magic-card {
+		width: 100%;
+		max-width: 420px;
+		padding: 2rem 1.75rem 1.5rem;
+		border-radius: 1.25rem;
+		background: var(--color-bg-secondary);
+		border: 1px solid var(--color-border);
+		text-align: center;
+		color: var(--color-text-primary);
+	}
+	.magic-card h1 {
+		margin: 0 0 0.375rem;
+		font-size: 1.5rem;
+	}
+	.magic-card p {
+		margin: 0 0 1.25rem;
+		color: var(--color-text-secondary);
+	}
+	.magic-logo {
+		width: 72px;
+		height: 72px;
+		margin: 0 auto 1rem;
+	}
+	.magic-btn {
+		width: 100%;
+		padding: 0.875rem 1rem;
+		border: none;
+		border-radius: 0.75rem;
+		background: var(--accent, #0e6b66);
+		color: #fff;
+		font-size: 1rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.magic-btn:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	.magic-btn:focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 2px;
+	}
 	.error-message {
 		color: #f87171;
 		font-size: 0.85rem;
