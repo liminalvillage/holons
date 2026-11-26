@@ -711,7 +711,12 @@ export async function put(holoInstance, holon, lens, data, password = null, opti
                             isGlobal ? null : targetHolon, targetLens, dataToStore,
                             { key: targetKey, signedEvent }
                         );
-                    } catch (e) { console.warn('[nostr] publish failed:', e?.message); }
+                    } catch (e) {
+                        // Oversized events must fail the write (before the local
+                        // store is touched) — the relay would silently drop them.
+                        if (e?.name === 'EventTooLargeError') throw e;
+                        console.warn('[nostr] publish failed:', e?.message);
+                    }
                 }
                 dataPath.put(payload, putCallback);
             } catch (error) {

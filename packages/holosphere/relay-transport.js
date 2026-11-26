@@ -38,6 +38,8 @@ import {
 export const GLOBAL_HOLON_TAG = '_g';
 
 const EVENTS_NS = '_events';
+// strfry's maximum event size; larger events are silently dropped by the relay.
+export const MAX_EVENT_BYTES = 64 * 1024;
 
 /** How long a cold read waits for the relay's EOSE before proceeding with
  *  whatever is local. The live subscription keeps catching up afterwards. */
@@ -115,6 +117,20 @@ export function createRelayTransport(holo, {
       const addressed = withId(item, key);
       const event = signedEvent || (addressed && buildFor(holon, lens, addressed));
       if (!event) return;
+      // Hard backstop for the 64 KiB relay limit: reject BEFORE anything is
+      // remembered or published, so the caller (put) fails loudly instead of
+      // the relay silently dropping the event. The friendly pre-check lives
+      // in @holons/core/holosphere (assertRecordFitsEvent).
+      const size = new TextEncoder().encode(JSON.stringify(event)).byteLength;
+      if (size > MAX_EVENT_BYTES) {
+        const err = new Error(
+          `Record too large to publish (${holon}/${lens}): ${size} bytes, relay limit is ${MAX_EVENT_BYTES}. ` +
+          'Shorten the text, or move images/attachments to Blossom and store only the URL.'
+        );
+        err.name = 'EventTooLargeError';
+        err.size = size;
+        throw err;
+      }
       // Our own writes are already local — remember them so the live REQ echo
       // is dropped without re-applying.
       seen.add(event.id);
@@ -127,6 +143,7 @@ export function createRelayTransport(holo, {
       }
       publishEvent(event);
     } catch (e) {
+      if (e?.name === 'EventTooLargeError') throw e;
       vlog('publishWrite failed:', e?.message);
     }
   }

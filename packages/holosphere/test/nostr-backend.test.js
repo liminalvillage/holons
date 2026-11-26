@@ -79,6 +79,17 @@ describe('nostr backend (relay is the wire)', () => {
     expect(a.signingEnabled).toBe(true);
   }, 15000);
 
+  test('oversized (>64 KiB) writes are rejected before the relay and the local store', async () => {
+    const a = nostrSphere();
+    await expect(
+      a.put(HOLON, 'bigtasks', { id: 'big1', description: 'x'.repeat(70 * 1024) })
+    ).rejects.toMatchObject({ name: 'EventTooLargeError' });
+    await expect(a.put(HOLON, 'bigtasks', { id: 'big1' })).resolves.toBeTruthy();
+    const items = await a.getAll(HOLON, 'bigtasks');
+    expect(items.map((i) => i.id)).toEqual(['big1']);
+    expect(items[0].description).toBeUndefined();
+  }, 20000);
+
   test('put on A → cold getAll on B (separate store, same relay)', async () => {
     const a = nostrSphere();
     const b = nostrSphere();
