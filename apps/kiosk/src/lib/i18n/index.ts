@@ -20,6 +20,9 @@ import type { Msg } from "./types";
 import { en, type MessageKey } from "./en";
 import { it } from "./it";
 import { es } from "./es";
+import { businessEn, businessIt, businessEs, type Overlay } from "./business";
+import { edition } from "../edition";
+import type { Edition } from "@holons/core/edition";
 
 export type Lang = "en" | "it" | "es";
 export type Params = Record<string, string | number>;
@@ -87,14 +90,27 @@ export function formatMsg(msg: Msg, params?: Params): string {
   );
 }
 
-/** Pure translator factory — exported for tests; falls back to English per key. */
-export function makeTranslator(l: Lang): Translator {
+const BUSINESS: Record<Lang, Overlay> = {
+  en: businessEn,
+  it: businessIt,
+  es: businessEs,
+};
+
+/**
+ * Pure translator factory — exported for tests. Per key: the org edition's
+ * business overlay (same language) → the community catalog → English. The
+ * community edition is unchanged.
+ */
+export function makeTranslator(l: Lang, ed: Edition = "community"): Translator {
   const cat = CATALOGS[l];
-  return (key, params) => formatMsg(cat[key] ?? en[key], params);
+  const over = ed === "org" ? BUSINESS[l] : undefined;
+  return (key, params) => formatMsg(over?.[key] ?? cat[key] ?? en[key], params);
 }
 
 /** Reactive translator: `{$t("tabs.tasks")}` in markup re-renders on switch. */
-export const t: Readable<Translator> = derived(lang, makeTranslator);
+export const t: Readable<Translator> = derived([lang, edition], ([$l, $e]) =>
+  makeTranslator($l, $e),
+);
 
 /**
  * Imperative snapshot for .ts call sites (toasts, errors) — call at event

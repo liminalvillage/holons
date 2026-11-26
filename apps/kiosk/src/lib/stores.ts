@@ -9,6 +9,8 @@ import type { Quest } from "@holons/core/tasks";
 import type { LibraryItem } from "@holons/core/library";
 import type { Role } from "@holons/core/roles";
 import type { Checklist } from "@holons/core/checklists";
+import { surfaceEnabled } from "@holons/core/edition";
+import { edition, featureOverrides } from "./edition";
 import {
   toEvents,
   toBacklog,
@@ -372,10 +374,15 @@ export const visibleTabs = derived(
     rolesEnabled,
     statusEnabled,
     flowsEnabled,
+    edition,
+    featureOverrides,
   ],
-  ([$library, $checklists, $roles, $status, $flows]) =>
+  ([$library, $checklists, $roles, $status, $flows, $edition, $overrides]) =>
     TABS.filter(
+      // The edition's feature registry gates first; per-device preferences
+      // then narrow what it allows (community passes every tab through).
       (t) =>
+        surfaceEnabled($edition, t.id, $overrides) &&
         (t.id !== "library" || $library) &&
         (t.id !== "checklists" || $checklists) &&
         (t.id !== "roles" || $roles) &&

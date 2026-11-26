@@ -32,6 +32,7 @@
     resolveLibraryCalendarView,
   } from "$lib/config";
   import { themeMode, startTheme } from "$lib/theme";
+  import { applyHolonEdition } from "$lib/edition";
   import { langMode, holonLang, startI18n, tr, type Lang } from "$lib/i18n";
   import { loadSettings } from "@holons/core/settings";
   import { get } from "svelte/store";
@@ -175,6 +176,7 @@
       rawChecklists.set([]);
       holonName.set("");
       holonLang.set(null);
+      applyHolonEdition(null);
       partnerNames.set({});
       awaitingReady = false;
       if (readyTimer) clearTimeout(readyTimer);
@@ -243,6 +245,7 @@
       loadSettings(hs, id)
         .then((raw) => {
           if (boundHolon !== id) return;
+          applyHolonEdition(raw);
           const l =
             typeof raw?.language === "string"
               ? raw.language.slice(0, 2).toLowerCase()

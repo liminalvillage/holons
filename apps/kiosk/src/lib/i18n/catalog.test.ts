@@ -10,6 +10,7 @@ import type { Msg } from "./types";
 import { en } from "./en";
 import { it } from "./it";
 import { es } from "./es";
+import { businessEn } from "./business";
 import {
   affirmativeLang,
   formatMsg,
@@ -115,5 +116,31 @@ describe("affirmativeLang (Whisper hint)", () => {
   });
   spec("a device-locale fallback is NOT — Whisper must auto-detect", () => {
     expect(affirmativeLang("auto", null)).toBeNull();
+  });
+});
+
+describe("business edition overlay", () => {
+  spec("community is unchanged", () => {
+    expect(makeTranslator("en")("tabs.flows")).toBe("Flows");
+    expect(makeTranslator("en", "community")("tasks.appreciate")).toBe(
+      "Appreciate",
+    );
+  });
+  spec(
+    "org layers business wording per language, falling through otherwise",
+    () => {
+      expect(makeTranslator("en", "org")("tabs.flows")).toBe("Budgets");
+      expect(makeTranslator("it", "org")("tabs.flows")).toBe("Budget");
+      expect(makeTranslator("es", "org")("tabs.flows")).toBe("Presupuestos");
+      expect(makeTranslator("en", "org")("common.close")).toBe("Close");
+    },
+  );
+  spec("overlay keeps {slot} parity with the community string", () => {
+    const enCat = en as Record<string, Msg>;
+    for (const [key, msg] of Object.entries(businessEn)) {
+      expect(slots(branches(msg as Msg)[0]), key).toEqual(
+        slots(branches(enCat[key])[0]),
+      );
+    }
   });
 });
