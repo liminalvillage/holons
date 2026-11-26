@@ -5,9 +5,10 @@
  * place; UI wrappers add only environment-specific concerns (svelte stores,
  * Node key files, etc.).
  *
- * The factory deliberately does NOT touch `process.env`, `localStorage`, or
- * the filesystem — callers resolve their own private key, relays and store
- * location (see `resolveRelays` in `./relays.js`). That keeps the core
+ * The factory does NOT touch `localStorage` or the filesystem — callers
+ * resolve their own private key, relays and store location (see
+ * `resolveRelays` in `./relays.js`). It reads only HOLONS_ENV /
+ * HOLONS_ALLOW_PROD_WRITES (via `./env.ts`) for the namespace guard. That keeps the core
  * importable from any runtime (browser, Node, edge).
  *
  * Every write is signed by `privateKey` and published to the relays. Reads
@@ -30,6 +31,7 @@ import { FLOW_RIGHTS_LENS } from '../flows/rights-log.js';
 import { GOVERNANCE_VOTES_LENS } from '../governance/votes.js';
 import type { ProjectionHook } from '../nostr/types.js';
 import { createReadAuthority, roleOfSync, type VouchContext } from './authority.js';
+import { assertNamespaceAllowed, defaultEnv, type EnvLike } from './env.js';
 
 /**
  * Every append-only lens core writes (kind 1808): the protocol's own logs
@@ -123,6 +125,11 @@ export interface CreateHoloSphereOptions {
   awaitReady?: boolean;
   /** Lenses carried on their own standard Nostr kinds (see {@link StandardWireOptions}). */
   standardWires?: StandardWireOptions;
+  /**
+   * Variables for the HOLONS_ENV namespace guard. Defaults to `process.env`
+   * when available; browser callers may pass their own.
+   */
+  env?: EnvLike;
   /** Forward arbitrary extra keys to `HoloSphereConfig`. */
   extra?: Record<string, unknown>;
   /**
@@ -177,6 +184,7 @@ export function createHoloSphere(
   options: CreateHoloSphereOptions
 ): HoloSphere | Promise<HoloSphere> {
   const { appName, privateKey, relays, store, nostr, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce } = options;
+  assertNamespaceAllowed(appName, options.env ?? defaultEnv());
 
   // A lens that owns a standard kind needs the store to consume that kind.
   // Built here so no UI has to know the registry exists.

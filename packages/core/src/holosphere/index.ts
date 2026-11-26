@@ -39,6 +39,15 @@ export {
   type VouchContext,
 } from './authority.js';
 export {
+  resolveEnvironment,
+  defaultNamespace,
+  assertNamespaceAllowed,
+  PRODUCTION_NAMESPACE,
+  DEFAULT_NAMESPACE,
+  type HolonsEnvironment,
+  type EnvLike,
+} from './env.js';
+export {
   writeWithIdentity,
   createHolonWriter,
   type WriteWithIdentityOptions,
