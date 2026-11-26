@@ -5,28 +5,37 @@
  * `@holons/core/auth` — provider-agnostic identity rules.
  *
  * Holons has one signing identity model (a Nostr keypair) and several ways to
- * obtain one: Telegram (server-derived), a passkey, the user's own Nostr key,
- * or an Ethereum wallet. This domain owns the parts that must agree across
- * every UI — how entropy becomes a key, and how a key proves itself to a
- * server. Browser/OS specifics (WebAuthn calls, `window.ethereum`) stay in
- * the UIs.
+ * obtain one: server-custodied (Telegram, email magic link, OIDC — derived by
+ * a `KeyCustody`), a passkey, the user's own Nostr key, or an Ethereum
+ * wallet. This domain owns the parts that must agree across every UI — how
+ * entropy or a verified subject becomes a key, how a key proves itself to a
+ * server, session lifetime/revocation, and the deployment auth policy
+ * (community vs business edition). Browser/OS specifics (WebAuthn calls,
+ * `window.ethereum`) and network flows (OIDC discovery, SMTP) stay in the
+ * UIs/servers.
  *
  * Note: `@holons/core/identity` is *name* resolution and unrelated to auth.
  */
 
-export type AuthProvider = 'telegram' | 'passkey' | 'nostr' | 'ethereum';
+export type AuthProvider = 'telegram' | 'email' | 'oidc' | 'passkey' | 'nostr' | 'ethereum';
 
 export interface AuthIdentity {
   provider: AuthProvider;
   /** 64-char hex Nostr pubkey — the signing identity. */
   pubkey: string;
-  /** Provider-side subject: Telegram id, `0x…` address, passkey credential id. */
+  /**
+   * Provider-side subject: Telegram id, normalized email, `oidcSubject(iss, sub)`,
+   * `0x…` address, passkey credential id.
+   */
   subject?: string;
   /** Short human label for menus (e.g. `@handle`, `0x12…abcd`, `npub1…`). */
   label?: string;
 }
 
-/** Holon id for a key-based (non-Telegram) identity is its pubkey hex. */
+/**
+ * Holon id: a Telegram user keeps their numeric id (pre-existing data);
+ * every other identity — email, OIDC and key-based — is its pubkey hex.
+ */
 export function holonIdForIdentity(identity: AuthIdentity): string {
   return identity.provider === 'telegram' && identity.subject ? identity.subject : identity.pubkey;
 }
@@ -49,3 +58,81 @@ export {
   type AuthEventTarget,
   type AuthEventVerdict,
 } from './nip98.js';
+
+export {
+  CUSTODIAL_PROVIDERS,
+  custodialDerivationMessage,
+  deriveCustodialKey,
+  createMacCustody,
+  createSecretCustody,
+  createAwsKmsCustody,
+  createGcpKmsCustody,
+  withRotation,
+  planKeyRotation,
+  custodyFromEnv,
+  type CustodialProvider,
+  type CustodialSubject,
+  type MacFn,
+  type KeyCustody,
+  type RotatingCustody,
+  type KeyRotationPlan,
+  type AwsKmsMacClient,
+  type GcpKmsMacClient,
+  type CustodyClients,
+  type EnvLike,
+} from './custody.js';
+
+export {
+  COMMUNITY_SESSION_POLICY,
+  BUSINESS_SESSION_POLICY,
+  createMemoryRevocationStore,
+  checkSession,
+  sessionAuthTime,
+  sessionExpiry,
+  newSessionId,
+  type SessionPolicy,
+  type SessionClaims,
+  type SessionRevocationStore,
+  type MemoryRevocationStore,
+  type RevocationSnapshot,
+  type SessionVerdict,
+} from './session.js';
+
+export {
+  MAGIC_LINK_TTL_S,
+  normalizeEmail,
+  emailDomain,
+  safeReturnTo,
+  createMagicLinkToken,
+  verifyMagicLinkToken,
+  magicLinkEmail,
+  type EmailMessage,
+  type EmailTransport,
+  type MagicLinkPayload,
+  type MagicLinkVerdict,
+} from './magic-link.js';
+
+export {
+  oidcProvidersFromEnv,
+  oidcSubject,
+  acceptIdTokenClaims,
+  type OidcProviderConfig,
+  type OidcIdentity,
+  type OidcClaimsVerdict,
+} from './oidc.js';
+
+export {
+  LOGIN_METHODS,
+  SELF_CUSTODY_METHODS,
+  DEFAULT_PUBLIC_AUTH_CONFIG,
+  resolveAuthPolicy,
+  authPolicyFromEnv,
+  isMethodAllowed,
+  isEmailAllowed,
+  publicAuthConfig,
+  type Edition,
+  type LoginMethod,
+  type AuthPolicy,
+  type AuthPolicyInput,
+  type PublicAuthConfig,
+} from './policy.js';
