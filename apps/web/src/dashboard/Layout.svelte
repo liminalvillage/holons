@@ -4,6 +4,7 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { data } from './sidebar/data';
+	import { navItems, routeEnabled, startEditionSync } from '../lib/stores/edition';
 	import { onDestroy } from 'svelte';
 	import { autoTransitionEnabled, sidebarExpanded } from './store';
 
@@ -58,7 +59,15 @@
 	$: isQrRoute = $page.url.pathname.includes('/qr');
 
 	// Define the allowed routes for auto-switching
-	const allowedRoutes = data.filter(item => 
+	const nav = navItems(data);
+	const stopEditionSync = startEditionSync();
+	onDestroy(stopEditionSync);
+	// Direct URL to a module the edition hides (e.g. /<holon>/flow in org) -> holon root.
+	$: if (browser) {
+		const [holon, segment] = $page.url.pathname.split('/').filter(Boolean);
+		if (holon && segment && !$routeEnabled(segment)) goto('/' + holon, { replaceState: true });
+	}
+	$: allowedRoutes = $nav.filter(item => 
 		['/tasks', '/schedule', '/roles', '/offers', '/status'].includes(item.link)
 	);
 

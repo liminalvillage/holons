@@ -53,6 +53,13 @@ describe('surfaceEnabled', () => {
     expect(surfaceEnabled('org', 'library', { library: true })).toBe(true);
     expect(surfaceEnabled('community', 'status')).toBe(true);
   });
+  it('gates web routes: on-chain editor and map hidden in org, budget view kept', () => {
+    expect(surfaceEnabled('org', 'flow')).toBe(false);
+    expect(surfaceEnabled('org', 'contracts')).toBe(false);
+    expect(surfaceEnabled('org', 'map')).toBe(false);
+    expect(surfaceEnabled('org', 'flows')).toBe(true);
+    expect(surfaceEnabled('community', 'flow')).toBe(true);
+  });
   it('unlisted surfaces are visible', () => {
     expect(surfaceEnabled('org', 'whatever')).toBe(true);
   });

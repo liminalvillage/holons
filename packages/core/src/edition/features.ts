@@ -148,6 +148,12 @@ export const SURFACE_FEATURES: Readonly<Record<string, FeatureId>> = {
   dna: 'dna',
   navigator: 'hexScales',
   global: 'hexScales',
+  map: 'hexScales',
+  orbits: 'hexScales',
+  // The on-chain editor; its read-only sibling `flows` is the budget view.
+  flow: 'onchain',
+  contracts: 'onchain',
+  federation: 'federation',
 };
 
 /** Is this UI surface (tab/route id) visible? Unlisted ids are visible. */
