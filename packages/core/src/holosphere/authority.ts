@@ -29,6 +29,7 @@ import { isValidCell } from 'h3-js';
 import { bootstrapFromLenses } from '../protocol/bootstrap.js';
 import { actorsFromMembersLog, bootstrapActors } from '../protocol/membership.js';
 import type { AcceptedActors, Role } from '../protocol/types.js';
+import type { RbacRole } from 'holosphere/capabilities.js';
 import { attestationsFrom, SHIFT_IDENTITY_LENS } from '../shifts/wire.js';
 import type { IdentityAttestation } from '../shifts/attestation.js';
 import { linkedKeysOf } from '../users/keys.js';
@@ -36,6 +37,8 @@ import { linkedKeysOf } from '../users/keys.js';
 export type AuthorityPredicate = ((pubkey: string, createdAt: number) => boolean) & {
   /** The role the key held at that time, when the authority knows roles: the signer guards settings with it. */
   roleAt?: (pubkey: string, createdAt: number) => Role | null;
+  /** The finer RBAC rank (owner … viewer), when the authority knows ranks. */
+  rankAt?: (pubkey: string, createdAt: number) => RbacRole | null;
 };
 
 export interface HolonAuthority {
@@ -140,6 +143,12 @@ export interface WriteStanding {
   status: WriteAcceptance;
   /** The role the key holds now (`accepted` only): what `may()` weighs an action against. */
   role: Role | null;
+  /**
+   * The finer RBAC rank (owner … viewer) the key holds now, when the holon's
+   * log carries ranks; `may()` prefers it over `role`. Absent for a bootstrap
+   * authority, where `role` is all there is.
+   */
+  rank?: RbacRole | null;
   /** The key that speaks for the holon, when known. */
   anchor: string | null;
   /** How the authority was found: its signed log, its anchored records, or nothing. */
@@ -182,7 +191,8 @@ export async function writeAcceptance(hs: HoloSphere, holon: string, pubkey?: st
   const now = Math.floor(Date.now() / 1000);
   const accepted = !!key && predicate(key, now);
   const role = accepted ? (predicate.roleAt?.(key, now) ?? summary.actors?.roleAt(key, now) ?? 'member') : null;
-  return { status: accepted ? 'accepted' : 'held', role, anchor: summary.anchor, source };
+  const rank = accepted ? (predicate.rankAt?.(key, now) ?? summary.actors?.rankAt?.(key, now) ?? role) : null;
+  return { status: accepted ? 'accepted' : 'held', role, rank, anchor: summary.anchor, source };
 }
 
 /**
@@ -293,6 +303,7 @@ export function createReadAuthority({ ttlMs = 10_000 }: ReadAuthorityOptions = {
       if (!actors) return null;
       const p: AuthorityPredicate = (pubkey, createdAt) => actors.isAcceptedAt(String(pubkey).toLowerCase(), createdAt);
       p.roleAt = (pubkey, createdAt) => actors.roleAt(String(pubkey).toLowerCase(), createdAt);
+      if (actors.rankAt) p.rankAt = (pubkey, createdAt) => actors.rankAt!(String(pubkey).toLowerCase(), createdAt);
       return p;
     },
     async vouchFor(hs, ctx) {

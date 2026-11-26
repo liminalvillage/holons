@@ -61,6 +61,12 @@ export interface AcceptedActors {
   genesis: string | null;
   isAcceptedAt(pubkey: string, at: number): boolean;
   roleAt(pubkey: string, at: number): Role | null;
+  /**
+   * The finer RBAC role (owner … viewer, holosphere/capabilities.js) held at
+   * that time, when the source knows ranks (a signed log does; a bootstrap
+   * list only knows `roleAt`).
+   */
+  rankAt?(pubkey: string, at: number): import('holosphere/capabilities.js').RbacRole | null;
 }
 
 /** A holon's rule for one log lens. */
