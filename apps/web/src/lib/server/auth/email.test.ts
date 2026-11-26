@@ -67,8 +67,10 @@ describe("email transports", () => {
       ).transport,
     ).not.toBeNull();
     expect(
-      emailTransportFromEnv({ EMAIL_TRANSPORT: "smtp" }, { production: true })
-        .error,
+      emailTransportFromEnv(
+        { EMAIL_TRANSPORT: "carrier-pigeon" },
+        { production: true },
+      ).error,
     ).toMatch(/unknown/);
   });
 });

@@ -51,7 +51,7 @@ describe('org (business) edition', () => {
     });
   });
 
-  it('reads the web edition variable too; 'business' spells org, unknown names stay community', () => {
+  it('reads the web edition variable too; business spells org, unknown names stay community', () => {
     expect(authPolicyFromEnv({ VITE_HOLONS_EDITION: 'org' }).edition).toBe('org');
     expect(authPolicyFromEnv({ HOLONS_EDITION: 'business' }).edition).toBe('org');
     expect(authPolicyFromEnv({ HOLONS_EDITION: 'enterprise' }).edition).toBe('community');
