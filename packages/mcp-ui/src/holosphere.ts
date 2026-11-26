@@ -5,7 +5,8 @@
 // 'HolonsDebug'. Resolving on demand makes the root .env the single source of
 // truth (HOLONS_APP / HOLOSPHERE_RELAYS, with the legacy APPNAME as a
 // fallback), matching how the bot and web read it.
-import { createHoloSphere, resolveEnforce, resolveRelays } from '@holons/core/holosphere';
+import { createHoloSphere, resolveEnforce } from '@holons/core/holosphere';
+import { tenantFactoryOptions } from '@holons/core/tenant';
 import { generateNsec, nsecToHex, projectionOptionsFor } from '@holons/core/nostr';
 import { membersTrustedAuthors } from '@holons/core/holons';
 
@@ -48,7 +49,8 @@ export async function getHoloSphere(): Promise<any> {
   hs = await createHoloSphere({
     appName: resolvedApp,
     privateKey,
-    relays: resolveRelays(process.env.HOLOSPHERE_RELAYS),
+    // The relays and, for an organisation tenant, its profile (HOLONS_EDITION…).
+    ...tenantFactoryOptions({ env: process.env }),
     store: dir ? { adapter: 'file', dir } : { adapter: 'memory' },
     // Shifts are carried on their own standard kinds, not the kind-30078
     // envelope. Registered here for the same reason the kiosk and the bot do

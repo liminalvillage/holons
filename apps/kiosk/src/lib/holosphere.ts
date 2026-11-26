@@ -23,7 +23,7 @@ import type { ChecklistStore } from "@holons/core/checklists";
 import {
   resolveAppName,
   resolveEnforceReads,
-  resolveRelays,
+  resolveTenantOptions,
   resolveShiftCoordinator,
 } from "./config";
 import { actingAs } from "./auth";
@@ -70,7 +70,7 @@ export function getHolosphere(): Promise<HoloSphere> {
     instance = createHoloSphere({
       appName,
       privateKey,
-      relays: resolveRelays(),
+      ...resolveTenantOptions(),
       store: { adapter: "indexeddb" },
       // Shifts are NOT carried on the kind-30078 envelope: occurrences,
       // signups and the identity directory are the standard NIP-52 / kind-31926
