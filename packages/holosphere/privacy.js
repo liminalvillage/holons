@@ -49,9 +49,14 @@ export const GRANT_SUBJECT = 'holons/grant';
 export const GRANT_TYPE = 'holons/grant';
 export const GRANT_VERSION = 2;
 
-/** Lenses that can never be private: the machinery itself, or public by design. */
+/**
+ * Lenses that can never be private: the machinery itself, or public by
+ * design. `inviteredemptions` (core/org) is written by an invitee who is not
+ * seated yet and so holds no holon key.
+ */
 export const NEVER_PRIVATE = Object.freeze([
     'settings', VAULT_LENS, '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims',
+    'inviteredemptions',
 ]);
 
 /** How far back the grant subscription looks (NIP-59 back-dates wraps by up to two days; grants may wait months). */

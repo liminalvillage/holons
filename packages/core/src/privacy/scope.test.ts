@@ -43,4 +43,8 @@ describe('scope helpers', () => {
     expect(() => assertPrivatizable('events', { isStandardPrimary: () => true })).toThrow(/standard Nostr kind/);
     expect(() => assertPrivatizable('quests')).not.toThrow();
   });
+
+  it('invite redemptions stay unsealed: an invitee writes them before it holds the holon key', () => {
+    expect(() => assertPrivatizable('inviteredemptions')).toThrow(/cannot be private/);
+  });
 });

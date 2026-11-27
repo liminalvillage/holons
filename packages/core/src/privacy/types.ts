@@ -91,7 +91,13 @@ export const GRANT_VERSION = 2;
  */
 export const HOLON_SCOPE = '*';
 
-/** Lenses that can never be private (the machinery itself, or public by design). */
+/**
+ * Lenses that can never be private (the machinery itself, or public by
+ * design). `inviteredemptions` is written by an invitee who is not seated
+ * yet and so holds no holon key; on an organisation tenant it still only
+ * reaches the members-only relay.
+ */
 export const NEVER_PRIVATE_LENSES: readonly string[] = Object.freeze([
   'settings', '_vault', '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims',
+  'inviteredemptions',
 ]);
