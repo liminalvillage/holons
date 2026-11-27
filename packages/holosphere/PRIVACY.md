@@ -96,7 +96,8 @@ hash to the kid it claims (self-certifying), the sender must speak for the
 holon — the holon itself (a personal holon is its key), its *anchor* (the
 genesis of its signed `_members` log, else the earliest `settings` envelope
 that declares a `holonPubkey` and is signed by that key; see
-`authority.js`), or a current member of its log; an app can replace that
+`authority.js` — both only from a key the genesis rule lets found the
+holon, GENESIS.md), or a current member of its log; an app can replace that
 rule (`config.privacy.acceptGrantFrom`, core wires the same authority its
 reads use). A grant with no sender, or from a stranger, is dropped; an
 out-of-band grant the user chose to take is accepted with
