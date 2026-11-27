@@ -175,6 +175,8 @@ class HoloSphere {
             // NIP-42: relays that guard reads/writes get our signed AUTH.
             auth: cfg.nostr?.auth,
             authSigner: cfg.nostr?.authSigner,
+            // NIP-43: join those relays with this ticket on first connect.
+            claim: cfg.nostr?.claim,
         });
         // Subscriptions taken before the wire was up hold their watch now.
         for (const w of this._relayWatches.values()) {
@@ -1020,6 +1022,31 @@ class HoloSphere {
             if (this._relayTransport) close = this._relayTransport.subscribeRaw(filter, onevent);
         }).catch(() => {});
         return () => { stopped = true; try { close?.(); } catch { /* ignore */ } };
+    }
+
+    /**
+     * NIP-43: join the relays this instance authenticates to (that advertise
+     * NIP-43) with a ticket `{ claim, proof? }` — see relay-access.js. One
+     * `{ relay, ok, message }` per such relay; `[]` when local-only.
+     */
+    async joinRelays(ticket) {
+        await this._awaitBackend();
+        if (this._closed || !this._relayTransport) return [];
+        return this._relayTransport.joinRelays(ticket);
+    }
+
+    /** NIP-43: ask those relays to revoke this key's access. */
+    async leaveRelays() {
+        await this._awaitBackend();
+        if (this._closed || !this._relayTransport) return [];
+        return this._relayTransport.leaveRelays();
+    }
+
+    /** NIP-43: a fresh claim (kind 28935) from a relay that mints one for this key; null when none does. */
+    async requestRelayClaim(opts = {}) {
+        await this._awaitBackend();
+        if (this._closed || !this._relayTransport) return null;
+        return this._relayTransport.requestClaim(opts);
     }
 
     /** Relay URLs of the wire ([] when local-only). */
