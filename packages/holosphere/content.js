@@ -138,9 +138,7 @@ function sanitizeForStorage(value, path = '', seen = new WeakSet(), warnings = [
  * signed event (or null for a raw local write).
  */
 function commit(holoInstance, holon, lens, key, item, options = {}) {
-    const store = holoInstance.store;
     const signer = holoInstance._signer;
-    const transport = holoInstance._relayTransport;
     const local = !!options.local;
     let event = null;
     if (!options._skipSign && !local && signer) {
@@ -150,6 +148,18 @@ function commit(holoInstance, holon, lens, key, item, options = {}) {
             console.warn('[signing] signEnvelope failed:', e?.message);
         }
     }
+    // A remote signer (NIP-46) answers asynchronously. A refused signature
+    // fails the put: an unsigned local copy would never reach a relay.
+    if (event && typeof event.then === 'function') {
+        return event.then((signed) => finishCommit(holoInstance, holon, lens, key, item, options, signed));
+    }
+    return finishCommit(holoInstance, holon, lens, key, item, options, event);
+}
+
+function finishCommit(holoInstance, holon, lens, key, item, options, event) {
+    const store = holoInstance.store;
+    const transport = holoInstance._relayTransport;
+    const local = !!options.local;
     // Fail BEFORE the store takes it: the relay would silently drop it.
     assertEventFits(event, `${holon}/${lens}`);
     if (event) {
@@ -403,7 +413,8 @@ export async function put(holoInstance, holon, lens, data, password = null, opti
             throw new Error(`put: ${wireHolon}/${targetLens} is not sealed and this deployment seals every lens by default — seal the holon first (@holons/core/privacy sealHolon)`);
         }
         if (sealedContent) commitOptions = { ...options, _content: sealedContent, _skipProjections: true };
-        commit(holoInstance, wireHolon, targetLens, targetKey, dataToStore, commitOptions);
+        const committed = commit(holoInstance, wireHolon, targetLens, targetKey, dataToStore, commitOptions);
+        if (committed && typeof committed.then === 'function') await committed;
 
         // --- Start: Active Hologram Update Logic ---
         //
@@ -860,12 +871,13 @@ export async function deleteFunc(holoInstance, holon, lens, key, password = null
         const dataToDelete = existing ? existing.item : null;
 
         const tombstone = { id: String(key), _deleted: true };
-        const event = (() => {
+        let event = (() => {
             const signer = holoInstance._signer;
             if (options._skipSign || options.local || !signer) return null;
             try { return signer.signEnvelope(holoInstance, wireHolon, lens, tombstone); }
             catch (e) { console.warn('[signing] tombstone failed:', e?.message); return null; }
         })();
+        if (event && typeof event.then === 'function') event = await event;
         if (event) store.apply(event, { origin: 'local' });
         else store.putRaw(wireHolon, lens, String(key), tombstone, { origin: options._skipSign ? 'remote' : 'raw' });
 

@@ -29,6 +29,7 @@
 
 import {
     isSealed, kidOf, generateKey, sealItem, unsealItem, sealSelf, unsealSelf, isLocked, SELF_KID,
+    SEALED_ENC, SEALED_V, MAX_CT_BYTES,
 } from './store/sealed.js';
 import { eventToItem } from './nostr-events.js';
 import { sendDirectMessage, subscribeDirectMessages } from './nostr-dm.js';
@@ -119,7 +120,68 @@ export function createPrivacy(holo) {
     let grantsWanted = false;
 
     const sk = () => holo._privateKey || null;
+    // A remote signer (NIP-46): no secret here, so self-sealed vault records
+    // open through `nip44_decrypt(self)` and grants travel through it too.
+    const remote = () => (holo._privateKey ? null : holo._remoteSigner || null);
+    const canSign = () => !!(sk() || remote());
+    // The identity DMs are sent and opened with: the key, or the signer.
+    const dmIdentity = () => sk() || remote();
     const pub = () => holo.client?.publicKey || '';
+    const selfOpened = new Map();   // remote mode: self-sealed ct → plaintext JSON
+    const selfFailed = new Set();   // remote mode: ct the signer would not open (until reload)
+
+    /** Seal an object to this identity alone (vault records). */
+    async function sealOwn(obj) {
+        const s = sk();
+        if (s) return sealSelf(obj, s);
+        const r = remote();
+        if (!r) throw new Error('privacy: no signing key — log in first');
+        const plain = JSON.stringify(obj);
+        const ct = await r.nip44Encrypt(r.pubkey, plain);
+        if (ct.length > MAX_CT_BYTES) {
+            throw new Error(`sealed content is ${ct.length} bytes; the limit is ${MAX_CT_BYTES} (relays reject larger events)`);
+        }
+        selfOpened.set(ct, plain);
+        return { enc: SEALED_ENC, v: SEALED_V, kid: SELF_KID, ct };
+    }
+
+    /** Open a self-sealed object now: the key, or what the signer already opened. Throws otherwise. */
+    function openOwnSync(payload) {
+        const s = sk();
+        if (s) return unsealSelf(payload, s);
+        const plain = selfOpened.get(payload?.ct);
+        if (typeof plain !== 'string') throw new Error('privacy: not opened yet');
+        const obj = JSON.parse(plain);
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('unsealSelf: payload is not an object');
+        return obj;
+    }
+
+    /** Remote mode: have the signer open these self-sealed payloads (cached by ciphertext). */
+    async function primeOwn(payloads) {
+        const r = remote();
+        if (!r) return 0;
+        let opened = 0;
+        for (const p of payloads) {
+            if (!isSealed(p) || p.kid !== SELF_KID || selfOpened.has(p.ct) || selfFailed.has(p.ct)) continue;
+            try {
+                const plain = await r.nip44Decrypt(r.pubkey, p.ct);
+                JSON.parse(plain);
+                selfOpened.set(p.ct, plain);
+                opened++;
+            } catch {
+                selfFailed.add(p.ct);   // another author's record at our address, or a refusal
+            }
+        }
+        return opened;
+    }
+
+    /** Remote mode: open this identity's own envelopes at a vault address. */
+    async function primeOwnRecord(holon, id) {
+        if (!remote()) return;
+        const me = pub();
+        const events = store().getEvents(holon, VAULT_LENS, id).filter((e) => e.pubkey === me);
+        await primeOwn(events.map((e) => eventToItem(e)));
+    }
     const store = () => holo.store;
     const isGlobal = (holon) => holon === null || holon === undefined || holon === '';
     const kk = (scope, kid) => `${scope.holon}|${scope.lens}|${scope.item ?? ''}|${kid}`;
@@ -336,9 +398,16 @@ export function createPrivacy(holo) {
     function unseal({ holon, lens, id, sealed }) {
         if (!isSealed(sealed)) return null;
         if (sealed.kid === SELF_KID) {
-            const s = sk();
-            if (!s) return null;
-            try { return unsealSelf(sealed, s); } catch { return null; }
+            if (sk()) {
+                try { return unsealSelf(sealed, sk()); } catch { return null; }
+            }
+            if (!remote()) return null;
+            try { return openOwnSync(sealed); } catch { /* not opened yet */ }
+            // Ask the signer, then re-decode the vault lens (the store's hook is synchronous).
+            if (!selfFailed.has(sealed.ct)) {
+                primeOwn([sealed]).then((n) => { if (n) store().rescan({ holon, lens }); }).catch(() => {});
+            }
+            return null;
         }
         const key = keys.get(kk({ holon, lens, item: id }, sealed.kid)) || keys.get(kk({ holon, lens }, sealed.kid))
             || keys.get(kk({ holon, lens: HOLON_SCOPE }, sealed.kid));
@@ -364,15 +433,14 @@ export function createPrivacy(holo) {
 
     /** Open one of this instance's own vault records straight from its envelope. */
     function readOwnRecord(holon, id) {
-        const s = sk();
         const me = pub();
-        if (!s || !me) return null;
+        if (!canSign() || !me) return null;
         const events = store().getEvents(holon, VAULT_LENS, id).filter((e) => e.pubkey === me);
         for (const e of events) {   // newest first
             const payload = eventToItem(e);
             if (!isSealed(payload) || payload.kid !== SELF_KID) continue;
             try {
-                const obj = unsealSelf(payload, s);
+                const obj = openOwnSync(payload);
                 if (obj && obj._deleted !== true) return obj;
                 return null;
             } catch { /* another key's record at our address */ }
@@ -382,10 +450,9 @@ export function createPrivacy(holo) {
 
     /** Write one of this instance's own vault records (self-sealed). */
     async function writeOwnRecord(holon, id, obj) {
-        const s = sk();
-        if (!s) throw new Error('privacy: no signing key — log in first');
+        if (!canSign()) throw new Error('privacy: no signing key — log in first');
         const body = { ...obj, id };
-        const content = JSON.stringify(sealSelf(body, s));
+        const content = JSON.stringify(await sealOwn(body));
         await holo.put(holon, VAULT_LENS, { id }, {
             _sealedContent: content, _skipProjections: true, autoPropagate: false, disableHologramRedirection: true,
         });
@@ -416,6 +483,17 @@ export function createPrivacy(holo) {
                 }
                 return;
             }
+            if (meta.locked && remote() && typeof id === 'string') {
+                // Remote mode: our own record opens through the signer.
+                primeOwnRecord(holon, id).then(() => {
+                    const own = readOwnRecord(holon, id);
+                    const scope = own && own.keys ? scopeOfRecord(holon, id, own) : null;
+                    if (!scope) return;
+                    if (id.startsWith(COPY_PREFIX)) installCopy(scope, own); else installVault(scope, own);
+                    rescanScope(scope);
+                }).catch(() => {});
+                return;
+            }
             if (!item || meta.locked) return;
             // Only our own records open (self-sealed); anything else stays a stub.
             if (typeof id !== 'string' || !item.keys) return;
@@ -437,7 +515,7 @@ export function createPrivacy(holo) {
     function ensureKeys(holon, lens) {
         if (isGlobal(holon) || !lens || lens === VAULT_LENS) return Promise.resolve();
         const me = pub();
-        if (!sk() || !me) return Promise.resolve();
+        if (!canSign() || !me) return Promise.resolve();
         const key = `${me}|${holon}|${lens}`;
         let p = loaded.get(key);
         if (p) return p;
@@ -447,6 +525,7 @@ export function createPrivacy(holo) {
             for (const id of store().listKeys(holon, VAULT_LENS, { includeLocked: true })) {
                 const scope = scopeOfVaultId(holon, id);
                 if (!scope || (scope.lens !== lens && scope.lens !== HOLON_SCOPE)) continue;
+                await primeOwnRecord(holon, id);
                 const own = readOwnRecord(holon, id);
                 if (own && own.keys) installVault(scope, own);
             }
@@ -457,6 +536,7 @@ export function createPrivacy(holo) {
                 const whole = `${COPY_PREFIX}${holon}:${HOLON_SCOPE}`;
                 for (const id of store().listKeys(me, VAULT_LENS, { includeLocked: true })) {
                     if (id !== prefix && !id.startsWith(`${prefix}:`) && id !== whole) continue;
+                    await primeOwnRecord(me, id);
                     const copy = readOwnRecord(me, id);
                     const scope = copy ? scopeOfRecord(me, id, copy) : null;
                     if (copy && copy.keys && scope) installCopy(scope, copy);
@@ -476,7 +556,7 @@ export function createPrivacy(holo) {
 
     /** Does a read of this lens need keys before it can show anything? */
     function wantsKeys(holon, lens) {
-        if (isGlobal(holon) || !lens || lens === VAULT_LENS || !sk()) return false;
+        if (isGlobal(holon) || !lens || lens === VAULT_LENS || !canSign()) return false;
         const locked = lockedScopes(holon);
         if (locked[lens]) return true;
         if (locked[HOLON_SCOPE] && privatizable(holon, lens)) return true;
@@ -702,7 +782,7 @@ export function createPrivacy(holo) {
     // ---------------------------------------------------------------- grants
 
     async function sendGrant(recipient, payload) {
-        const s = sk();
+        const s = dmIdentity();
         if (!s) throw new Error('privacy: no signing key — log in first');
         if (!HEX64.test(recipient)) throw new Error(`privacy: a reader must be a 64-hex pubkey, got '${recipient}'`);
         if (recipient.toLowerCase() === pub().toLowerCase()) {
@@ -764,7 +844,7 @@ export function createPrivacy(holo) {
     async function acceptGrant(raw, sender = null, { trusted = false } = {}) {
         const g = parseGrant(raw);
         if (!g) return { accepted: false, reason: 'malformed' };
-        const s = sk();
+        const s = canSign();
         const me = pub();
         if (!s || !me) return { accepted: false, reason: 'no identity' };
         const scope = normScope(g);
@@ -774,6 +854,7 @@ export function createPrivacy(holo) {
         if (!trusted && !(await senderAccepted(scope.holon, scope.lens, sender))) {
             return { accepted: false, reason: sender ? 'sender does not speak for the holon' : 'no sender' };
         }
+        if (!copies.get(sk2(scope))) await primeOwnRecord(me, copyId(scope));
         const existing = copies.get(sk2(scope)) || readOwnRecord(me, copyId(scope)) || { scope, keys: [] };
         const list = (existing.keys || []).filter((k) => k && k.kid !== g.kid);
         list.push({ kid: g.kid, key: g.key, at: g.at, from: sender || null });
@@ -787,8 +868,8 @@ export function createPrivacy(holo) {
 
     function startGrants() {
         grantsWanted = true;
-        if (stopGrants || !sk() || !holo.nostrRelays?.().length) return;
-        stopGrants = subscribeDirectMessages(holo, sk(), (m) => {
+        if (stopGrants || !canSign() || !holo.nostrRelays?.().length) return;
+        stopGrants = subscribeDirectMessages(holo, dmIdentity(), (m) => {
             if (m.subject !== GRANT_SUBJECT) return;
             acceptGrant(m.content, m.sender).catch(() => {});
         }, { sinceSec: GRANT_LOOKBACK_SEC });
@@ -803,6 +884,7 @@ export function createPrivacy(holo) {
 
     function forget() {
         keys.clear(); vaults.clear(); copies.clear(); loaded.clear();
+        selfOpened.clear(); selfFailed.clear();
         for (const off of vaultWatchers.values()) { try { off(); } catch { /* ignore */ } }
         vaultWatchers.clear();
     }

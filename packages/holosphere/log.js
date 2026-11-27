@@ -11,7 +11,8 @@
 // is not decided here: the reader reduces the log (`@holons/core/protocol`).
 // This layer only stores, verifies and orders.
 
-import { buildLogEvent, logRefs, HOLOSPHERE_LOG_KIND } from './nostr-events.js';
+import { buildLogEvent, logEventTemplate, logRefs, HOLOSPHERE_LOG_KIND } from './nostr-events.js';
+import { signRemote } from './remote-signer.js';
 import { GLOBAL_HOLON } from './store/address.js';
 import { isTombstone } from './store/store.js';
 
@@ -63,16 +64,18 @@ function nextLogCreatedAt(holo, holon, lens, pubkey) {
  */
 export async function append(holo, holon, lens, item, { refs, created_at } = {}) {
     assertAppendLens(holo, lens, 'append');
-    if (!holo._privateKey) throw new Error('append: a private key is required to sign a log entry');
-    const event = buildLogEvent({
+    if (!holo._privateKey && !holo._remoteSigner) throw new Error('append: a private key is required to sign a log entry');
+    const params = {
         holon: wireHolon(holon),
         lens,
         item,
-        sk: holo._privateKey,
         created_at: created_at ?? nextLogCreatedAt(holo, holon, lens, holo.currentPubkey),
         refs,
         extraTags: [['n', holo.appname]],
-    });
+    };
+    const event = holo._remoteSigner
+        ? await signRemote(holo._remoteSigner, logEventTemplate(params))
+        : buildLogEvent({ ...params, sk: holo._privateKey });
     const r = holo.store.apply(event, { origin: 'local' });
     if (!r.applied && r.reason !== 'seen') throw new Error(`append: log entry was not applied (${r.reason})`);
     holo._relayTransport?.publishEvents([event]);

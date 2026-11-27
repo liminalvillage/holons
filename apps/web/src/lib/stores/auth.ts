@@ -15,6 +15,12 @@ import type { AuthIdentity, AuthProvider } from "@holons/core/auth";
 
 import { signAuthEvent } from "@holons/core/auth";
 import { nostrStore } from "./nostr";
+import { remoteSignerStore } from "./remoteSigner";
+import {
+  connectSessionSigner,
+  forgetSessionClient,
+  sessionClientPubkey,
+} from "$lib/auth/remoteSigner";
 import type { ProviderLogin } from "$lib/auth/types";
 
 const STORAGE_KEY = "holons_auth";
@@ -111,6 +117,19 @@ function createAuthStore() {
     },
 
     /**
+     * Adopt a session whose key the tenant NIP-46 signer holds (org
+     * edition): connect this tab's client key; no secret reaches the browser.
+     */
+    async adoptRemote(identity: AuthIdentity): Promise<void> {
+      const signer = await connectSessionSigner(identity.pubkey);
+      remoteSignerStore.set(signer);
+      nostrStore.setSessionPubkey(identity.pubkey);
+      const state = { provider: identity.provider, identity };
+      store.set(state);
+      persist(state);
+    },
+
+    /**
      * Restore a key-based session from local state alone. Returns the identity
      * when the persisted provider is key-based AND nostrStore holds the
      * matching key; otherwise null (Telegram restores via the cookie).
@@ -133,14 +152,26 @@ function createAuthStore() {
      */
     async logout(opts: { everywhere?: boolean } = {}): Promise<void> {
       if (!browser) return;
+      // Signer custody: name this tab's client key so the signer revokes it.
+      const client = sessionClientPubkey();
+      const q = new URLSearchParams();
+      if (opts.everywhere) q.set("scope", "all");
+      if (client) q.set("client", client);
       try {
         await fetch(
-          opts.everywhere ? "/api/auth/session?scope=all" : "/api/auth/session",
+          `/api/auth/session${q.toString() ? `?${q.toString()}` : ""}`,
           { method: "DELETE" },
         );
       } catch {
         /* best effort */
       }
+      try {
+        await get(remoteSignerStore)?.close?.();
+      } catch {
+        /* already closed */
+      }
+      remoteSignerStore.set(null);
+      forgetSessionClient();
       nostrStore.clearKey();
       persist({ provider: null, identity: null });
       store.set({ provider: null, identity: null });

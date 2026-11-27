@@ -8,6 +8,9 @@
 // DELETE /api/auth/session            — log out this session (denylisted).
 // DELETE /api/auth/session?scope=all  — log out everywhere: every session of
 //        this identity, on every device, stops working.
+// Signer custody (org): GET returns the pubkey and the bunker pubkey, never a
+// key; DELETE also revokes the session's NIP-46 client key in the signer
+// (`?client=<hex>`), or every client of the subject with scope=all.
 //
 // In non-production builds, GET falls back to minting a session for the
 // configured VITE_DEV_TELEGRAM_USER_ID so local dev works without a real
@@ -27,6 +30,7 @@ import {
 } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";
 import { buildSessionResponse } from "$lib/server/auth/custodial";
+import { revokeSessionClients } from "$lib/server/auth/signer";
 
 function devProfile(): TelegramProfile | null {
   if (import.meta.env.PROD) return null;
@@ -63,6 +67,8 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
     body = await buildSessionResponse(identity, {
       custody: ctx.custody,
       policy: ctx.policy,
+      signer: ctx.signer,
+      signerPubkey: ctx.signerPubkey,
     });
   } catch (err) {
     const reason = ctx.custodyError ?? (err as Error)?.message;
@@ -87,6 +93,10 @@ export const DELETE: RequestHandler = async ({ cookies, url }) => {
   const session = await readSession(cookies.get(SESSION_COOKIE), ctx.session);
   const everywhere = url.searchParams.get("scope") === "all";
   if (session) {
+    await revokeSessionClients(ctx.signer, session.identity, {
+      everywhere,
+      clientPubkey: url.searchParams.get("client"),
+    });
     if (everywhere) await revokeAllSessions(session.identity, ctx.session);
     else await revokeSession(session, ctx.session);
   } else if (everywhere) {

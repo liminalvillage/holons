@@ -27,6 +27,7 @@ import { isRole, wireRole } from './capabilities.js';
 import { createRelayTransport } from './relay-transport.js';
 import { createPrivacy, VAULT_LENS } from './privacy.js';
 import { generateSecretKey, normalizeSecretKey } from './nostr-events.js';
+import { assertRemoteSigner, isRemoteSigner } from './remote-signer.js';
 
 // Named exports (v2-compatible)
 import { nostrUtils } from './nostr-utils-shim.js';
@@ -58,6 +59,10 @@ class HoloSphere {
             this.appname = config.appName || config.appname || 'holosphere';
             this.strict = config.strict || false;
             this._privateKey = config.privateKey ? normalizeSecretKey(config.privateKey) : null;
+            // A remote signer (NIP-46 bunker, see remote-signer.js) in place
+            // of a key: the secret never enters this process.
+            this._remoteSigner = config.signer ? assertRemoteSigner(config.signer) : null;
+            if (this._remoteSigner) this._privateKey = null;
             if (config.backend && config.backend !== 'nostr') {
                 console.warn(`[holosphere] backend '${config.backend}' is no longer supported — the relay is the wire (or the instance is local-only without relays)`);
             }
@@ -69,6 +74,7 @@ class HoloSphere {
             this.config = { appName: appnameOrConfig };
             this.strict = strict;
             this._privateKey = null;
+            this._remoteSigner = null;
             if (legacyOptions && typeof legacyOptions === 'object' && Object.keys(legacyOptions).length) {
                 console.warn('[holosphere] the 4th constructor argument (gun options) is ignored: Gun has been removed');
             }
@@ -77,11 +83,11 @@ class HoloSphere {
         this._relays = [...(cfg.relays || cfg.nostr?.relays || cfg.nostr?.peers || [])]
             .map((r) => String(r).trim()).filter(Boolean);
 
-        if (!this._privateKey && this._relays.length) {
+        if (!this._privateKey && !this._remoteSigner && this._relays.length) {
             this._privateKey = generateSecretKey();
             console.warn('[holosphere] no privateKey configured — generated an ephemeral device key (identity will not survive a restart)');
         }
-        this.client = { publicKey: this._privateKey ? this._derivePubKey(this._privateKey) : '' };
+        this.client = { publicKey: this._remoteSigner ? this._remoteSigner.pubkey : this._privateKey ? this._derivePubKey(this._privateKey) : '' };
 
         console.log('HoloSphere v' + HOLOSPHERE_VERSION);
 
@@ -129,10 +135,11 @@ class HoloSphere {
         this._signer = null;
         this._readSpace = null;
         const signing = cfg.signing || {};
-        if (this._privateKey) {
+        if (this._privateKey || this._remoteSigner) {
             this._readSpace = this.client.publicKey || this.appname;
             this._signer = createSigner({
                 privateKey: this._privateKey,
+                remote: this._remoteSigner,
                 shadow: signing.shadow,
                 enforce: signing.enforce,
                 authority: signing.authority,
@@ -160,6 +167,7 @@ class HoloSphere {
         this._relayTransport = createRelayTransport(this, {
             relays,
             privateKey: this._privateKey,
+            remoteSigner: this._remoteSigner,
             syncTimeoutMs: cfg.nostr?.syncTimeoutMs,
             pageSize: cfg.nostr?.pageSize,
             freshnessMs: cfg.nostr?.freshnessMs,
@@ -943,10 +951,19 @@ class HoloSphere {
      */
     async enableSigning(opts = {}) {
         await this._awaitBackend();
-        const privateKey = opts.privateKey ? normalizeSecretKey(opts.privateKey) : this._privateKey;
-        if (!privateKey) throw new Error('enableSigning: a privateKey is required');
+        // `opts.signer`: a remote signer; otherwise a key, else what we hold.
+        const remote = opts.signer ? assertRemoteSigner(opts.signer)
+            : opts.privateKey ? null : this._remoteSigner;
+        const privateKey = remote ? null : (opts.privateKey ? normalizeSecretKey(opts.privateKey) : this._privateKey);
+        if (!privateKey && !remote) throw new Error('enableSigning: a privateKey is required');
+        if (remote && remote !== this._remoteSigner) {
+            this._remoteSigner = remote;
+            this._privateKey = null;
+            this.client = { publicKey: remote.pubkey };
+        }
         if (opts.privateKey && privateKey !== this._privateKey) {
             this._privateKey = privateKey;
+            this._remoteSigner = null;
             this.client = { publicKey: this._derivePubKey(privateKey) };
         }
         // Your read-list lives under your "read space" (default: your own key).
@@ -961,6 +978,7 @@ class HoloSphere {
         const base = (this.config && this.config.signing) || {};
         this._signer = createSigner({
             privateKey,
+            remote,
             verbose: opts.verbose ?? base.verbose,
             shadow: opts.shadow ?? base.shadow,
             enforce: opts.enforce ?? base.enforce,
@@ -1041,9 +1059,21 @@ class HoloSphere {
      */
     async login(privateKey, opts = {}) {
         if (!privateKey) throw new Error('login: a privateKey is required');
+        if (isRemoteSigner(privateKey)) {
+            // A remote signer (NIP-46): sign as it; no key enters this process.
+            const remote = assertRemoteSigner(privateKey);
+            if (this._signer) this.disableSigning();
+            this._privateKey = null;
+            this._remoteSigner = remote;
+            this.client = { publicKey: remote.pubkey };
+            const signer = await this.enableSigning({ ...opts, signer: remote });
+            await this._privacy.reload();
+            return { pubkey: this.client.publicKey, signer };
+        }
         privateKey = normalizeSecretKey(privateKey);
         if (this._signer) this.disableSigning();
         this._privateKey = privateKey;
+        this._remoteSigner = null;
         this.client = { publicKey: this._derivePubKey(privateKey) };
         const signer = await this.enableSigning({ ...opts, privateKey });
         await this._privacy.reload();
@@ -1058,6 +1088,7 @@ class HoloSphere {
     logout() {
         this.disableSigning();
         this._privateKey = null;
+        this._remoteSigner = null;
         this.client = { publicKey: '' };
         return this._privacy.clear();
     }

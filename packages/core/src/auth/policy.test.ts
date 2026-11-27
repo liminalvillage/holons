@@ -25,6 +25,7 @@ describe('community edition (default)', () => {
     expect(p.custodialOnly).toBe(false);
     expect(p.allowKeyExport).toBe(true);
     expect(p.session).toEqual(COMMUNITY_SESSION_POLICY);
+    expect(p.keyCustody).toBe('derived');
     for (const m of ['telegram', 'passkey', 'nostr', 'ethereum'] as const) expect(isMethodAllowed(p, m)).toBe(true);
   });
 
@@ -40,6 +41,7 @@ describe('org (business) edition', () => {
     expect(p.custodialOnly).toBe(true);
     expect(p.allowKeyExport).toBe(false);
     expect(p.session).toEqual(BUSINESS_SESSION_POLICY);
+    expect(p.keyCustody).toBe('signer');
     expect(isMethodAllowed(p, 'nostr')).toBe(false);
     expect(isMethodAllowed(p, 'telegram')).toBe(false);
     expect(publicAuthConfig(p, allConfigured)).toEqual({
@@ -72,6 +74,14 @@ describe('org (business) edition', () => {
     expect(isMethodAllowed(p, 'passkey')).toBe(true);
     expect(isMethodAllowed(p, 'ethereum')).toBe(false);
     expect(p.allowKeyExport).toBe(true);
+  });
+});
+
+describe('key custody mode', () => {
+  it('org keys live in the NIP-46 signer unless a deployment opts back into derivation', () => {
+    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_KEY_CUSTODY: 'derived' }).keyCustody).toBe('derived');
+    expect(authPolicyFromEnv({ AUTH_KEY_CUSTODY: 'nip46' }).keyCustody).toBe('signer');
+    expect(authPolicyFromEnv({ AUTH_KEY_CUSTODY: 'nonsense' }).keyCustody).toBe('derived');
   });
 });
 

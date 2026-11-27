@@ -11,6 +11,8 @@
 //   EMAIL_TRANSPORT, EMAIL_WEBHOOK_*                      → ./email.ts
 //   AUTH_SESSION_STORE=memory|file, AUTH_SESSION_STORE_PATH
 //   TELEGRAM_OIDC_CLIENT_ID / _SECRET
+//   AUTH_KEY_CUSTODY=derived|signer (org default: signer)
+//   SIGNER_URL, SIGNER_API_SECRET, SIGNER_PUBKEY        → the tenant NIP-46 signer
 //
 // Lives under $lib/server, so it is never bundled into the client.
 
@@ -18,6 +20,7 @@ import { env } from "$env/dynamic/private";
 import {
   authPolicyFromEnv,
   createMemoryRevocationStore,
+  createSignerControlClient,
   custodyFromEnv,
   oidcProvidersFromEnv,
   publicAuthConfig,
@@ -29,6 +32,7 @@ import {
   type PublicAuthConfig,
   type RotatingCustody,
   type SessionRevocationStore,
+  type SignerControlClient,
 } from "@holons/core/auth";
 import { emailTransportFromEnv } from "./email";
 import { createFileRevocationStore } from "./revocationFile";
@@ -41,6 +45,15 @@ export interface AuthContext {
   /** Null when no custody is configured; `custodyError` says why if it failed. */
   custody: RotatingCustody | null;
   custodyError?: string;
+  /**
+   * The tenant NIP-46 signer (policy.keyCustody === "signer"): custodial
+   * keys live there and the browser never receives one. Null when the
+   * policy derives keys here, or when the signer is not configured (then
+   * custodial sign-in is hidden — it never falls back to derivation).
+   */
+  signer: SignerControlClient | null;
+  /** SIGNER_PUBKEY: the bunker the browser must find in its bunker URL. */
+  signerPubkey: string | null;
   oidcProviders: OidcProviderConfig[];
   email: EmailTransport | null;
   telegram: { clientId: string; clientSecret: string };
@@ -83,11 +96,35 @@ export function buildAuthContext(
   const policy = authPolicyFromEnv(e);
   let custody: RotatingCustody | null = null;
   let custodyError: string | undefined;
-  try {
-    custody = custodyFromEnv(e, opts.clients ?? {});
-  } catch (err) {
-    custodyError = err instanceof Error ? err.message : String(err);
-    warnings.push(custodyError);
+  let signer: SignerControlClient | null = null;
+  const signerPubkey = (e.SIGNER_PUBKEY || "").trim().toLowerCase() || null;
+  if (policy.keyCustody === "signer") {
+    // Keys live in the signer: the derivation secret is not read here.
+    try {
+      if (!e.SIGNER_URL)
+        throw new Error(
+          "AUTH_KEY_CUSTODY=signer needs SIGNER_URL, SIGNER_API_SECRET and SIGNER_PUBKEY",
+        );
+      if (!signerPubkey || !/^[0-9a-f]{64}$/.test(signerPubkey))
+        throw new Error(
+          "SIGNER_PUBKEY must be the signer's 64-hex bunker pubkey",
+        );
+      signer = createSignerControlClient({
+        url: e.SIGNER_URL,
+        secret: (e.SIGNER_API_SECRET || "").trim(),
+        signerPubkey,
+      });
+    } catch (err) {
+      custodyError = err instanceof Error ? err.message : String(err);
+      warnings.push(custodyError);
+    }
+  } else {
+    try {
+      custody = custodyFromEnv(e, opts.clients ?? {});
+    } catch (err) {
+      custodyError = err instanceof Error ? err.message : String(err);
+      warnings.push(custodyError);
+    }
   }
   const oidc = oidcProvidersFromEnv(e);
   warnings.push(...oidc.errors);
@@ -100,6 +137,8 @@ export function buildAuthContext(
     session: { jwtSecret, policy: policy.session, store: opts.store },
     custody,
     custodyError,
+    signer,
+    signerPubkey,
     oidcProviders: oidc.providers,
     email: mail.transport,
     telegram: {
@@ -129,9 +168,17 @@ export function authContext(): AuthContext {
   return ctx;
 }
 
+/**
+ * Can this server finish a custodial sign-in? Derived custody needs its
+ * KeyCustody; signer custody needs the signer. Never one for the other.
+ */
+export function custodyReady(ctx: AuthContext): boolean {
+  return ctx.policy.keyCustody === "signer" ? !!ctx.signer : !!ctx.custody;
+}
+
 /** What the sign-in screen may know. */
 export function publicConfigOf(ctx: AuthContext): PublicAuthConfig {
-  const custodial = !!ctx.custody && !!ctx.jwtSecret;
+  const custodial = custodyReady(ctx) && !!ctx.jwtSecret;
   return publicAuthConfig(ctx.policy, {
     telegram: custodial && !!ctx.telegram.clientId,
     email: custodial && !!ctx.email,

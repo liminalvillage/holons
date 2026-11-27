@@ -84,7 +84,7 @@ notes, inventory, roles …), its membership, and its activity patterns.
 | Relay operator (us, if we host) | everything | ciphertext of sealed lenses, plus the metadata listed below |
 | A removed member | everything | what they already read; new writes use a rotated key (revocation is forward-only), and the relay refuses them once their key leaves the allow-list |
 | A current member | everything in their holons | everything in their holons. The tenant relay does not partition between teams; holon keys do |
-| A compromised member device | everything that key can read | the same. Custody and session revocation are the identity workstream's |
+| A compromised member device | everything that key can read | a revocable, expiring NIP-46 client key: the user key stays in the tenant signer (`docs/identity-custody.md`), and the signer enforces kinds, rate limits and an audit log |
 
 ### What is still exposed, and why
 

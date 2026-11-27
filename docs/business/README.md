@@ -6,8 +6,9 @@ change together:
 
 - **Vocabulary:** the UI says task, organization, invite and kudos.
 - **Modules:** on-chain features, lunations, hex scales and DNA are hidden.
-- **Sign-in:** custodial only (email magic links or a work account), with no
-  raw keys in the UI.
+- **Sign-in:** custodial only (email magic links or a work account). Keys
+  live in the tenant's NIP-46 signer (`packages/signer`), and the browser
+  never receives one.
 - **Access:** members hold a role from owner down to viewer, can be grouped in
   teams, and join through invites.
 - **Data:** the deployment uses its own relay, which requires NIP-42 login
@@ -43,7 +44,12 @@ refuse to start (this fails closed on purpose):
 - Sign-in:
   - Email: `EMAIL_TRANSPORT` (`smtp`/`webhook`) and `SMTP_*`.
   - Work accounts: `AUTH_OIDC_PROVIDERS` and `AUTH_OIDC_<ID>_*`.
-  - Key custody: `KEY_CUSTODY` (`env`/`aws-kms`/`gcp-kms`).
+  - Key custody: the tenant NIP-46 signer, configured with `SIGNER_URL`,
+    `SIGNER_API_SECRET` and `SIGNER_PUBKEY` on the web server. The signer
+    service has its own `SIGNER_*` keys, including the KEK custody
+    `SIGNER_KEY_CUSTODY` (`env`/`aws-kms`/`gcp-kms`). `AUTH_KEY_CUSTODY=derived`
+    is an explicit opt-out back to the derived keys (`KEY_CUSTODY`,
+    `NOSTR_DERIVATION_SECRET`).
   - Sessions: `AUTH_*`.
 - Environment: `HOLONS_ENV=production|staging|development`. Outside
   production, the guard refuses the live `Holons` namespace.
@@ -131,8 +137,23 @@ refuse to start (this fails closed on purpose):
 - [ ] Move kiosk, telegram-ui and the kiosk shifts and flows routes off direct
       `NOSTR_DERIVATION_SECRET` reads onto the core custody layer. Add email
       and OIDC to the kiosk login.
-- [ ] Known limit: in org mode the browser still holds the derived key.
-      Keeping it off the client entirely needs server-side signing.
+- [x] In org mode the browser no longer holds the user key: the tenant NIP-46
+      signer (`packages/signer`) holds it. See `docs/identity-custody.md`.
+- [ ] Signer: generate `SIGNER_NSEC`, `SIGNER_API_SECRET` and the KEK (or a
+      KMS HMAC key), and run it on a private network next to the tenant
+      relay. The DigitalOcean notes are in `packages/signer/README.md`.
+      Nothing is deployed.
+- [ ] Signer migration: build the subject list, run `holons-signer import`,
+      switch the web server, then destroy `NOSTR_DERIVATION_SECRET` (runbook
+      in `docs/identity-custody.md`).
+- [ ] Gateway: carry NIP-46 (kind 24133 to/from `SIGNER_PUBKEY`) for client
+      keys that are not members (the relay contract).
+- [ ] Wire offboarding into `/admin`: removing a member should also call the
+      signer's suspend (`suspendPubkey`). Wire per-user rotation: call
+      `/v1/subjects/rotate`, then `reseatRotatedKeyEverywhere` with an
+      owner/admin key.
+- [ ] Multi-instance signer: a DB `SignerStore` (schema in the signer README)
+      and a shared rate limiter.
 
 ### Product and policy decisions
 

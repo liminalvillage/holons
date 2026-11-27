@@ -13,7 +13,7 @@ import {
   isMethodAllowed,
   verifyMagicLinkToken,
 } from "@holons/core/auth";
-import { authContext } from "$lib/server/auth/context";
+import { authContext, custodyReady } from "$lib/server/auth/context";
 import {
   mintSession,
   sessionCookieOptions,
@@ -27,7 +27,11 @@ const MESSAGES: Record<string, string> = {
 
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
   const ctx = authContext();
-  if (!isMethodAllowed(ctx.policy, "email") || !ctx.custody || !ctx.jwtSecret) {
+  if (
+    !isMethodAllowed(ctx.policy, "email") ||
+    !custodyReady(ctx) ||
+    !ctx.jwtSecret
+  ) {
     return json(
       { error: "Email sign-in is not available on this server." },
       { status: 404 },

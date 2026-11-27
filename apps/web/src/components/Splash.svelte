@@ -106,6 +106,21 @@
 		const restored = await telegramStore.init();
 		const state = telegramStore.getState();
 
+		// Signer custody (org edition): the key stays in the tenant NIP-46
+		// signer; connect this tab's client key before anything signs.
+		if (restored?.signer && restored.identity) {
+			try {
+				await authStore.adoptRemote(restored.identity);
+			} catch (err) {
+				console.error('Remote signer connection failed:', err);
+				view = 'welcome';
+				return;
+			}
+			if (restored.user) handleTelegramUser(restored.user as TelegramUser);
+			else handleKeyIdentity(restored.identity);
+			return;
+		}
+
 		if (restored?.user || state.user) {
 			handleTelegramUser((restored?.user as TelegramUser) ?? state.user!);
 		} else if (restored?.identity && restored.nostrPrivateKey) {

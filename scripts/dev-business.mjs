@@ -7,12 +7,18 @@
 //
 // - Relay: in-memory NIP-42 relay (AUTH required for REQ and EVENT, no
 //   allow-list, so any signed-in key may connect). Data is lost on exit.
+// - Signer: the tenant NIP-46 signer (@holons/signer), embedded, in-memory,
+//   with throwaway bunker/KEK/API secrets. Users' keys live here; the
+//   browser only ever holds a session client key.
 // - Web: HOLONS_EDITION=org, its own namespace (never prod "Holons"),
 //   email sign-in via the console transport — magic links are printed here.
 //
-// Ports: BUSINESS_WEB_PORT (default 5175), BUSINESS_RELAY_PORT (default 7779).
+// Ports: BUSINESS_WEB_PORT (default 5175), BUSINESS_RELAY_PORT (default 7779),
+// BUSINESS_SIGNER_PORT (default 7790).
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { startRelay } from '../packages/holosphere/spike/mini-relay.js';
@@ -32,6 +38,23 @@ if (namespace === 'Holons') {
 await startRelay({ port: relayPort, auth: { read: true, write: true } });
 console.log(`[business] tenant relay  ${relay}  (in-memory, NIP-42 AUTH)`);
 
+// The signer runs from its build; build it (and core) once if missing.
+const signerDist = path.join(root, 'packages/signer/dist/index.js');
+if (!existsSync(signerDist)) {
+  spawnSync('pnpm', ['--filter', '@holons/core', '--filter', '@holons/signer', 'build'], { cwd: root, stdio: 'inherit' });
+}
+const { signerConfigFromEnv, startSigner } = await import(signerDist);
+const signerPort = Number(process.env.BUSINESS_SIGNER_PORT || 7790);
+const signerEnv = {
+  SIGNER_NSEC: randomBytes(32).toString('hex'),
+  SIGNER_API_SECRET: randomBytes(32).toString('hex'),
+  SIGNER_KEK_SECRET: randomBytes(32).toString('hex'),
+  SIGNER_RELAYS: relay,
+  SIGNER_STORE: 'memory',
+  SIGNER_HTTP_PORT: String(signerPort),
+};
+const signer = await startSigner(signerConfigFromEnv(signerEnv), { log: (m) => console.log(`[business] signer: ${m}`) });
+
 // Process env wins over the root .env (which points at prod), so every
 // namespace/relay key is set explicitly here.
 const env = {
@@ -47,7 +70,13 @@ const env = {
   VITE_HOLOSPHERE_RELAYS: relay,
   EMAIL_TRANSPORT: process.env.EMAIL_TRANSPORT || 'console',
   AUTH_SESSION_STORE: 'memory',
+  AUTH_KEY_CUSTODY: 'signer',
+  SIGNER_URL: signer.url,
+  SIGNER_API_SECRET: signerEnv.SIGNER_API_SECRET,
+  SIGNER_PUBKEY: signer.service.bunkerPubkey,
 };
+// Org custody never derives keys on the web server.
+delete env.NOSTR_DERIVATION_SECRET;
 delete env.HOLONS_ALLOW_PROD_WRITES;
 
 console.log(`[business] web app       http://localhost:${webPort}  (sign-in links print below)`);

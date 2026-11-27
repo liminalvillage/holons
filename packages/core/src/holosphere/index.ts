@@ -82,9 +82,14 @@ export { canWriteToHolon, resolveActingAs, type ActingAsResolver } from './ident
 export {
   createIdentityContext,
   signerFromSecretKey,
+  remoteSignerFromSecretKey,
+  remoteSignerFromBunker,
   type IdentityContext,
   type NostrSigner,
   type SignableTemplate,
+  type RemoteSigner,
+  type BunkerClientLike,
+  type BunkerConnectOptions,
 } from './signers.js';
 export {
   sourceHolonId,

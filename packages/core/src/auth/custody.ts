@@ -99,7 +99,22 @@ export interface KeyCustody {
    */
   readonly keyId: string;
   deriveKey(subject: CustodialSubject): Promise<DerivedNostrKey>;
+  /**
+   * A 32-byte key-encryption key for `context`, computed by the same MAC
+   * oracle under a separate domain (`KEK_DERIVATION_PREFIX`), so it can
+   * never collide with a user key. The NIP-46 signer wraps each row's data
+   * key with it (envelope encryption); the custody secret itself never
+   * leaves its adapter (env, AWS KMS, Cloud KMS).
+   */
+  wrappingKey(context: string): Promise<Uint8Array>;
 }
+
+/**
+ * Domain prefix for key-encryption keys (`wrappingKey`). Distinct from every
+ * FROZEN derivation message (`telegram:`, `holons-identity-v1:`), so a KEK
+ * is never a user key. Frozen too: changing it orphans every wrapped row.
+ */
+export const KEK_DERIVATION_PREFIX = 'holons-signer-kek-v1';
 
 /** Wrap any MAC oracle as a custody. */
 export function createMacCustody(opts: { kind: string; keyId: string; mac: MacFn }): KeyCustody {
@@ -108,6 +123,14 @@ export function createMacCustody(opts: { kind: string; keyId: string; mac: MacFn
     kind: opts.kind,
     keyId: opts.keyId,
     deriveKey: (s) => deriveCustodialKey(opts.mac, s),
+    wrappingKey: async (context) => {
+      if (!context) throw new Error('wrappingKey: a context is required');
+      const k = await opts.mac(enc.encode(`${KEK_DERIVATION_PREFIX}:${context}`));
+      if (!(k instanceof Uint8Array) || k.length !== 32) {
+        throw new Error('key custody: MAC oracle must return 32 bytes (HMAC-SHA256)');
+      }
+      return k;
+    },
   };
 }
 
@@ -187,6 +210,7 @@ export function withRotation(current: KeyCustody, previous: readonly KeyCustody[
     kind: current.kind,
     keyId: current.keyId,
     deriveKey: (s) => current.deriveKey(s),
+    wrappingKey: (c) => current.wrappingKey(c),
     previous: previous.filter((p) => p.keyId !== current.keyId),
   };
 }
@@ -247,22 +271,49 @@ export interface CustodyClients {
  */
 export function custodyFromEnv(env: EnvLike, clients: CustodyClients = {}): RotatingCustody | null {
   const kind = (env.KEY_CUSTODY || 'env').trim().toLowerCase();
+  return buildCustody(env, clients, kind);
+}
+
+/**
+ * The NIP-46 signer's key-encryption custody, read from its OWN keys so the
+ * signer never needs `NOSTR_DERIVATION_SECRET` at runtime:
+ *
+ *   SIGNER_KEY_CUSTODY       env (default) | aws-kms | gcp-kms
+ *   SIGNER_KEK_SECRET        env adapter secret (≥ 32 random bytes, hex/base64)
+ *   SIGNER_KEK_KEY_ID        label for the env generation (default signer-env:v1)
+ *   SIGNER_KMS_KEY_ID        AWS HMAC key id/ARN or GCP HMAC key-version name
+ *   SIGNER_KEK_SECRET_PREVIOUS  older env KEK secrets, newest first (re-wrap on read)
+ *
+ * Same adapters and fail-loud rules as `custodyFromEnv`.
+ */
+export function signerCustodyFromEnv(env: EnvLike, clients: CustodyClients = {}): RotatingCustody | null {
+  const kind = (env.SIGNER_KEY_CUSTODY || 'env').trim().toLowerCase();
+  const mapped: EnvLike = {
+    NOSTR_DERIVATION_SECRET: env.SIGNER_KEK_SECRET,
+    NOSTR_DERIVATION_KEY_ID: env.SIGNER_KEK_KEY_ID || 'signer-env:v1',
+    KEY_CUSTODY_KMS_KEY_ID: env.SIGNER_KMS_KEY_ID,
+    NOSTR_DERIVATION_SECRET_PREVIOUS: env.SIGNER_KEK_SECRET_PREVIOUS,
+  };
+  return buildCustody(mapped, clients, kind, 'SIGNER_');
+}
+
+function buildCustody(env: EnvLike, clients: CustodyClients, kind: string, label = ''): RotatingCustody | null {
   let current: KeyCustody | null = null;
   if (kind === 'env' || kind === 'env-secret') {
     const secret = (env.NOSTR_DERIVATION_SECRET || '').trim();
     if (secret) current = createSecretCustody({ secret, keyId: (env.NOSTR_DERIVATION_KEY_ID || '').trim() || undefined });
   } else if (kind === 'aws-kms' || kind === 'gcp-kms') {
     const keyId = (env.KEY_CUSTODY_KMS_KEY_ID || '').trim();
-    if (!keyId) throw new Error(`KEY_CUSTODY=${kind} needs KEY_CUSTODY_KMS_KEY_ID`);
+    if (!keyId) throw new Error(`${label}KEY_CUSTODY=${kind} needs ${label ? 'SIGNER_KMS_KEY_ID' : 'KEY_CUSTODY_KMS_KEY_ID'}`);
     if (kind === 'aws-kms') {
-      if (!clients.aws) throw new Error('KEY_CUSTODY=aws-kms: no AWS KMS client is wired into this server');
+      if (!clients.aws) throw new Error(`${label}KEY_CUSTODY=aws-kms: no AWS KMS client is wired into this server`);
       current = createAwsKmsCustody({ keyId, client: clients.aws });
     } else {
-      if (!clients.gcp) throw new Error('KEY_CUSTODY=gcp-kms: no Cloud KMS client is wired into this server');
+      if (!clients.gcp) throw new Error(`${label}KEY_CUSTODY=gcp-kms: no Cloud KMS client is wired into this server`);
       current = createGcpKmsCustody({ keyVersionName: keyId, client: clients.gcp });
     }
   } else {
-    throw new Error(`KEY_CUSTODY: unknown adapter "${kind}"`);
+    throw new Error(`${label}KEY_CUSTODY: unknown adapter "${kind}"`);
   }
   if (!current) return null;
 
@@ -270,6 +321,6 @@ export function custodyFromEnv(env: EnvLike, clients: CustodyClients = {}): Rota
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-    .map((secret, i) => createSecretCustody({ secret, keyId: `env:previous-${i + 1}` }));
+    .map((secret, i) => createSecretCustody({ secret, keyId: `${label ? 'signer-env' : 'env'}:previous-${i + 1}` }));
   return withRotation(current, previous);
 }
