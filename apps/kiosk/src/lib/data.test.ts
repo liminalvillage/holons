@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { shortId } from "@holons/core/identity";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { makeTranslator } from "./i18n";
 import {
   dueLabelFor,
@@ -23,6 +23,13 @@ import type { Quest } from "@holons/core/tasks";
 import type { LibraryItem } from "@holons/core/library";
 import type { Role } from "@holons/core/roles";
 import type { Checklist } from "@holons/core/checklists";
+
+// `$lib/names` loads the holosphere module graph lazily (an import nobody
+// awaits) the first time a name is asked for. Load it up front, or a slow
+// run tears the environment down while that import is still in flight.
+beforeAll(async () => {
+  await Promise.all([import("$lib/holosphere"), import("$lib/hns")]);
+});
 
 function quest(id: string, extra: Partial<Quest> = {}): Quest {
   return { id, title: id, status: "ongoing", participants: [], ...extra };
