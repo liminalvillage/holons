@@ -30,6 +30,12 @@ import { createRateLimiter, DEFAULT_POLICY, kindAllowed, type SignerPolicy } fro
 import type { AuditEntry, ClientGrant, SignerStore, SubjectRecord, SubjectStatus } from './store.js';
 
 const HEX64 = /^[0-9a-f]{64}$/;
+/** NIP-46 method names are short snake_case words; anything else is not a request. */
+const METHOD = /^[a-z0-9_]{1,32}$/;
+/** Audit entries a minute from keys the signer does not know (they reach it through the relay unauthenticated). */
+const STRANGER_AUDITS_PER_MINUTE = 60;
+/** Denials a minute one known client may add to the audit log. */
+const DENIAL_AUDITS_PER_MINUTE = 60;
 
 /** A NIP-46 request (decrypted content of a kind-24133 event). */
 export interface Nip46Request {
@@ -105,6 +111,10 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
   const keyCache = new Map<string, { sk: Uint8Array; until: number }>();
   const perClient = createRateLimiter(policy.perClientPerMinute, now);
   const perSubject = createRateLimiter(policy.perSubjectPerMinute, now);
+  // Denials are audited too, but nobody may grow the log at will: a stranger
+  // (any key can send kind 24133 to the signer) or a client spamming refusals.
+  const strangerAudits = createRateLimiter(STRANGER_AUDITS_PER_MINUTE, now);
+  const denialAudits = createRateLimiter(DENIAL_AUDITS_PER_MINUTE, now);
   const creating = new Map<string, Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }>>();
 
   const audit = (e: Omit<Parameters<SignerStore['appendAudit']>[0], 'at'>) => store.appendAudit({ at: nowS(), ...e });
@@ -278,7 +288,8 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
   function parseRequest(raw: unknown): Nip46Request | null {
     const r = raw as Partial<Nip46Request> | null;
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || r.id.length > 128) return null;
-    if (typeof r.method !== 'string' || !Array.isArray(r.params) || !r.params.every((p) => typeof p === 'string')) return null;
+    if (typeof r.method !== 'string' || !METHOD.test(r.method)) return null;
+    if (!Array.isArray(r.params) || !r.params.every((p) => typeof p === 'string')) return null;
     return { id: r.id, method: r.method, params: r.params };
   }
 
@@ -287,11 +298,18 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     if (!req) return null;
     const client = String(clientPubkey).toLowerCase();
     const fail = async (error: string, subject = '', kind?: number): Promise<Nip46Response> => {
-      await audit({ subject, client, method: req.method, kind, outcome: 'denied', reason: error });
+      if (denialAudits.take(client)) {
+        await audit({ subject, client, method: req.method, ...(Number.isInteger(kind) ? { kind } : {}), outcome: 'denied', reason: error.slice(0, 200) });
+      }
       return { id: req.id, error };
     };
     const grant = await store.getClient(client);
-    if (!grant) return fail('unauthorized client');
+    if (!grant) {
+      // A key the signer never authorized: answered (and audited) within a
+      // shared budget, then dropped without an answer.
+      if (!strangerAudits.take('*')) return null;
+      return fail('unauthorized client');
+    }
     const subject = grant.subject;
     if (grant.revokedAt) return fail('client revoked', subject);
     if (grant.expiresAt <= nowS()) return fail('client expired', subject);
@@ -330,7 +348,7 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
           return fail('malformed event', subject);
         }
         const kind = Number(t?.kind);
-        if (!kindAllowed(policy, grant.role, kind)) return fail(`kind ${t?.kind} not allowed for ${grant.role}`, subject, kind);
+        if (!kindAllowed(policy, grant.role, kind)) return fail(`kind ${Number.isInteger(kind) ? kind : 'invalid'} not allowed for ${grant.role}`, subject, kind);
         if (t.pubkey !== undefined && String(t.pubkey).toLowerCase() !== rec.pubkey) return fail('pubkey mismatch', subject, kind);
         const tags = Array.isArray(t.tags) && t.tags.every((x) => Array.isArray(x) && x.every((y) => typeof y === 'string')) ? (t.tags as string[][]) : null;
         if (!tags || typeof t.content !== 'string' || !Number.isInteger(Number(t.created_at))) return fail('malformed event', subject, kind);
