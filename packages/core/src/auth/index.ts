@@ -142,6 +142,7 @@ export {
   type LoginMethod,
   type AuthPolicy,
   type AuthPolicyInput,
+  type KeyCustodyMode,
   type PublicAuthConfig,
 } from './policy.js';
 

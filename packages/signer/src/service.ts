@@ -72,6 +72,8 @@ export interface SignerService {
   ensureSubject(subject: string): Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }>;
   importSubject(subject: string, privateKeyHex: string): Promise<{ pubkey: string; status: 'imported' | 'unchanged' | 'conflict' }>;
   lookup(subject: string): Promise<{ pubkey: string; status: SubjectStatus } | null>;
+  /** The subject a user pubkey belongs to (offboarding names a member by key). */
+  subjectOf(pubkey: string): Promise<string | null>;
   authorize(req: SignerAuthorizeRequest): Promise<SignerAuthorizeResponse>;
   revoke(req: SignerRevokeRequest): Promise<{ revoked: number }>;
   setStatus(subject: string, status: SubjectStatus): Promise<{ ok: boolean; revoked: number }>;
@@ -365,6 +367,7 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     ensureSubject,
     importSubject,
     lookup,
+    subjectOf: async (pubkey) => (await store.getSubjectByPubkey(String(pubkey).toLowerCase()))?.subject ?? null,
     authorize,
     revoke,
     setStatus,

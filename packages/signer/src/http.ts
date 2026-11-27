@@ -83,7 +83,10 @@ export function createControlHandler(opts: ControlServerOptions) {
       } catch {
         return send(res, 400, { error: 'invalid JSON' });
       }
-      const subject = String(input.subject ?? '');
+      // Offboarding may name the member by pubkey instead of subject.
+      let subject = String(input.subject ?? '');
+      if (!subject && typeof input.pubkey === 'string') subject = (await service.subjectOf(input.pubkey)) ?? '';
+      if (!subject && path.startsWith('/v1/subjects/')) return send(res, 404, { error: 'unknown subject' });
       switch (path) {
         case '/v1/authorize':
           return send(res, 200, await service.authorize(input as never));

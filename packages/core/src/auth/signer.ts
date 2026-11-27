@@ -202,6 +202,8 @@ export interface SignerControlClient {
   revoke(req: SignerRevokeRequest): Promise<{ revoked: number }>;
   ensure(subject: string): Promise<{ pubkey: string; created: boolean }>;
   suspend(subject: string): Promise<{ ok: boolean; revoked: number }>;
+  /** Offboarding by member key: suspend whichever subject holds `pubkey`. */
+  suspendPubkey(pubkey: string): Promise<{ ok: boolean; revoked: number }>;
   resume(subject: string): Promise<{ ok: boolean; revoked: number }>;
   rotate(subject: string): Promise<SignerRotateResponse>;
 }
@@ -254,6 +256,7 @@ export function createSignerControlClient(opts: {
     revoke: (req) => call('/v1/revoke', req),
     ensure: (subject) => call('/v1/subjects/ensure', { subject }),
     suspend: (subject) => call('/v1/subjects/suspend', { subject }),
+    suspendPubkey: (pubkey) => call('/v1/subjects/suspend', { pubkey }),
     resume: (subject) => call('/v1/subjects/resume', { subject }),
     rotate: (subject) => call('/v1/subjects/rotate', { subject }),
   };

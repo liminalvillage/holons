@@ -34,7 +34,17 @@ export interface AuthPolicy {
   /** Email/OIDC sign-ins restricted to these domains. Empty = any. */
   emailDomains: string[];
   session: SessionPolicy;
+  /**
+   * Where custodial keys live:
+   *  - `derived` (community default): the web server derives the key with
+   *    its KeyCustody and hands it to the browser;
+   *  - `signer` (org default): the tenant NIP-46 signer holds it; the
+   *    browser gets a client key the signer authorized, never the user key.
+   */
+  keyCustody: KeyCustodyMode;
 }
+
+export type KeyCustodyMode = 'derived' | 'signer';
 
 export interface AuthPolicyInput {
   edition?: Edition;
@@ -43,6 +53,7 @@ export interface AuthPolicyInput {
   allowKeyExport?: boolean;
   emailDomains?: string[];
   session?: Partial<SessionPolicy>;
+  keyCustody?: KeyCustodyMode;
 }
 
 /** Edition defaults, then explicit overrides. */
@@ -67,6 +78,7 @@ export function resolveAuthPolicy(input: AuthPolicyInput = {}): AuthPolicy {
     custodialOnly,
     allowKeyExport: input.allowKeyExport ?? !custodialOnly,
     emailDomains: (input.emailDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean),
+    keyCustody: input.keyCustody ?? (org ? 'signer' : 'derived'),
     session: {
       idleTtlS: positive(input.session?.idleTtlS) ?? base.idleTtlS,
       absoluteTtlS: nonNegative(input.session?.absoluteTtlS) ?? base.absoluteTtlS,
@@ -118,7 +130,15 @@ export function authPolicyFromEnv(env: EnvLike): AuthPolicy {
     allowKeyExport: bool(env.AUTH_ALLOW_KEY_EXPORT),
     emailDomains: (env.AUTH_EMAIL_DOMAINS || '').split(','),
     session: { idleTtlS: num(env.AUTH_SESSION_IDLE_TTL_S), absoluteTtlS: num(env.AUTH_SESSION_MAX_AGE_S) },
+    keyCustody: keyCustodyMode(env.AUTH_KEY_CUSTODY),
   });
+}
+
+function keyCustodyMode(v: string | undefined): KeyCustodyMode | undefined {
+  const s = (v || '').trim().toLowerCase();
+  if (s === 'signer' || s === 'nip46' || s === 'remote') return 'signer';
+  if (s === 'derived' || s === 'server') return 'derived';
+  return undefined;
 }
 
 export function isMethodAllowed(policy: AuthPolicy, method: LoginMethod): boolean {

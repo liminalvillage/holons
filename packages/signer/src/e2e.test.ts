@@ -86,6 +86,11 @@ describe('NIP-46 signer end to end', () => {
       // Logout: the web server revokes the session's client key.
       expect(await control.revoke({ subject: 'telegram:4242', clientPubkey: getPublicKey(clientSk) })).toEqual({ revoked: 1 });
       await expect(remote.signEvent({ kind: 30078, created_at: 1, tags: [], content: '' })).rejects.toThrow(/revoked/);
+
+      // Offboarding by member key suspends the subject: no new session can be authorized.
+      expect(await control.suspendPubkey(legacy.publicKey)).toEqual({ ok: true, revoked: 0 });
+      await expect(control.authorize({ subject: 'telegram:4242', clientPubkey: getPublicKey(generateSecretKey()) })).rejects.toThrow(/suspended/);
+      await expect(control.suspendPubkey('ab'.repeat(32))).rejects.toThrow(/unknown subject/);
     } finally {
       await hs.close();
       await remote.close?.();
