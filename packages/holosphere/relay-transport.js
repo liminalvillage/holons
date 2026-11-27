@@ -47,6 +47,7 @@
 import { matchFilter } from 'nostr-tools/filter';
 import { normalizeURL } from 'nostr-tools/utils';
 import { buildEvent, getPublicKey, signEvent, HOLOSPHERE_KIND } from './nostr-events.js';
+import { signRemote } from './remote-signer.js';
 import { createProjector } from './projections.js';
 import { createReverseSync } from './reverse-sync.js';
 import { GLOBAL_HOLON } from './store/address.js';
@@ -209,12 +210,22 @@ export function createRelayTransport(holo, {
   // signer for the kind-22242 event — by default the transport's own key.
   auth = false,
   authSigner = null,
+  // A remote signer (remote-signer.js, NIP-46) in place of `privateKey`:
+  // AUTH goes through it, and standard-kind projections are off (their
+  // companions are signed locally by holon/provider keys a remote session
+  // does not hold).
+  remoteSigner = null,
 } = {}) {
   if (!relays.length) throw new Error('relay-transport: at least one relay is required');
-  if (!privateKey) throw new Error('relay-transport: a privateKey is required');
+  if (!privateKey && !remoteSigner) throw new Error('relay-transport: a privateKey is required');
   if (!holo?.store) throw new Error('relay-transport: the instance has no store');
+  if (remoteSigner) {
+    if (projections?.length) console.warn('[nostr-transport] projections are off with a remote signer');
+    projections = [];
+    reverseSync = false;
+  }
 
-  const pubkey = getPublicKey(privateKey);
+  const pubkey = remoteSigner ? remoteSigner.pubkey : getPublicKey(privateKey);
   const app = holo.appname;
   const store = holo.store;
   const vlog = (...a) => { if (verbose) console.log('[nostr-transport]', ...a); };
@@ -233,7 +244,9 @@ export function createRelayTransport(holo, {
     const relay = authRelayOf(template);
     if (!authsTo(relay)) throw new Error(`auth not configured for ${relay || 'this relay'}`);
     if (template.kind !== AUTH_KIND) throw new Error(`refusing to sign kind ${template.kind} as AUTH`);
-    const signed = authSigner ? await authSigner(template) : signEvent(template, privateKey);
+    const signed = authSigner ? await authSigner(template)
+      : remoteSigner ? await signRemote(remoteSigner, template)
+      : signEvent(template, privateKey);
     try { authed.add(normalizeURL(relay)); } catch { authed.add(relay); }
     vlog('AUTH answered for', relay);
     return signed;
@@ -437,6 +450,9 @@ export function createRelayTransport(holo, {
   poolReady.then(() => { if (store.outboxSize()) flushOutbox().catch(() => {}); }).catch(() => {});
 
   function buildFor(holon, lens, item, content) {
+    // Only a local key can sign synchronously here; a remote session's
+    // writes always arrive signed by the signing layer.
+    if (!privateKey) throw new Error('relay-transport: nothing to sign this write with (remote signer: sign before publishing)');
     return buildEvent({
       holon: wireHolon(holon),
       lens,

@@ -17,7 +17,8 @@
 // The signer is network-free: envelopes are read from the store's `events`
 // table, which the store verified on apply. See SIGNING.md.
 
-import { buildEvent, eventToItem, getPublicKey, HOLOSPHERE_KIND } from './nostr-events.js';
+import { buildEvent, eventTemplate, eventToItem, getPublicKey, HOLOSPHERE_KIND } from './nostr-events.js';
+import { assertRemoteSigner, signRemote } from './remote-signer.js';
 import { isHologram } from './hologram.js';
 import { isLocked } from './store/sealed.js';
 import { GLOBAL_HOLON } from './store/address.js';
@@ -115,11 +116,14 @@ export { GUARDED_SETTINGS_FIELDS } from './capabilities.js';
 const newestFirst = (a, b) => (b.created_at - a.created_at) || (a.id < b.id ? 1 : -1);
 
 export function createSigner({
-  privateKey, kind = HOLOSPHERE_KIND, verbose = false,
+  privateKey, remote = null, kind = HOLOSPHERE_KIND, verbose = false,
   shadow = false, enforce = false, perActorLenses = [], authority = null, vouch = null,
 } = {}) {
-  if (!privateKey) throw new Error('createSigner: a privateKey is required');
-  const pubkey = getPublicKey(privateKey);
+  // `remote`: a remote signer (remote-signer.js, e.g. NIP-46). Its signatures
+  // arrive asynchronously, so `signEnvelope` returns a Promise in that mode.
+  if (remote) assertRemoteSigner(remote);
+  else if (!privateKey) throw new Error('createSigner: a privateKey is required');
+  const pubkey = remote ? remote.pubkey : getPublicKey(privateKey);
   // enforce modes:
   //   'federation' (default for truthy enforce) — read only keys in your
   //      federation list (holo._allowedAuthors) plus your own key. Reader-scoped,
@@ -300,12 +304,14 @@ export function createSigner({
 
   function build(holo, holon, lens, item, at, content) {
     const h = normHolon(holon);
-    return buildEvent({
-      holon: wireHolon(holon), lens, item, sk: privateKey, kind, content,
+    const params = {
+      holon: wireHolon(holon), lens, item, kind, content,
       created_at: at ?? holo.store.nextCreatedAt(h, lens, String(item.id)),
       // `n` scopes events to one app namespace on a shared relay.
       extraTags: [['n', holo.appname]],
-    });
+    };
+    if (remote) return signRemote(remote, eventTemplate(params));
+    return buildEvent({ ...params, sk: privateKey });
   }
 
   const signer = {
@@ -334,7 +340,7 @@ export function createSigner({
 
     /** Build, apply to the store and publish a signed event (membership ops). */
     async signAndStore(holo, holon, lens, item, { at, publish = true } = {}) {
-      const event = build(holo, holon, lens, item, at);
+      const event = await build(holo, holon, lens, item, at);
       holo.store.apply(event, { origin: 'local' });
       let published = 0;
       if (publish && holo._relayTransport) {

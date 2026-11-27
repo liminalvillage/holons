@@ -440,8 +440,22 @@ export interface LogEntry<T = Record<string, unknown>> {
 
 export type LogRefsInput = Partial<Record<'prev' | 'basis' | 'attests' | 'disputes', string | string[]>> | Array<{ id: string; marker?: string } | string>;
 
+/**
+ * A remote signer (NIP-46 bunker, NIP-07 extension…): the secret key never
+ * enters the instance. See remote-signer.js.
+ */
+export interface RemoteSigner {
+  /** 64-char lowercase hex pubkey this signer signs as. */
+  readonly pubkey: string;
+  signEvent(template: { kind: number; created_at: number; tags: string[][]; content: string }): Promise<NostrEvent>;
+  nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string>;
+  nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string>;
+}
+
 interface HoloSphereConfig {
   appName?: string;
+  /** A remote signer in place of `privateKey` (org edition: NIP-46). */
+  signer?: RemoteSigner | null;
   appname?: string;
   /** Signing identity. With relays but no key an ephemeral key is generated. */
   /** 64-char hex, NIP-19 `nsec1…` or raw bytes. */
@@ -498,6 +512,8 @@ interface HoloSphereConfig {
 
 export interface EnableSigningOptions extends SigningOptions {
   privateKey?: Uint8Array | string;
+  /** Sign through a remote signer instead of a key. */
+  signer?: RemoteSigner;
   /** Bring the relay transport up on an instance created without relays. */
   relays?: string[];
   /** Keys (npub or hex) to add to the read-list. */
@@ -669,7 +685,7 @@ declare class HoloSphere {
     // Signing (see SIGNING.md)
     enableSigning(opts?: EnableSigningOptions): Promise<Signer>;
     disableSigning(): void;
-    login(privateKey: Uint8Array | string, opts?: EnableSigningOptions): Promise<{ pubkey: string; signer: Signer }>;
+    login(privateKey: Uint8Array | string | RemoteSigner, opts?: EnableSigningOptions): Promise<{ pubkey: string; signer: Signer }>;
     /** Drops the signing identity; sealed records lock again once the returned promise settles. */
     logout(): Promise<void>;
 

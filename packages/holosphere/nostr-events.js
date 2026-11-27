@@ -81,10 +81,18 @@ export function getEventHash(event) {
  * @returns {object} signed NIP-01 event whose content is the item JSON
  */
 export function buildEvent({ holon, lens, item, sk, kind = HOLOSPHERE_KIND, created_at, extraTags = [], content }) {
+  return finalizeEvent(eventTemplate({ holon, lens, item, kind, created_at, extraTags, content }), toBytes(sk));
+}
+
+/**
+ * The unsigned template `buildEvent` signs — for a remote signer (NIP-46),
+ * which receives exactly this and returns the signed event.
+ */
+export function eventTemplate({ holon, lens, item, kind = HOLOSPHERE_KIND, created_at, extraTags = [], content }) {
   if (!holon || !lens) throw new Error('buildEvent: holon and lens are required');
   if (!item || !item.id) throw new Error('buildEvent: item.id is required (becomes the d-tag)');
 
-  return finalizeEvent(
+  return (
     {
       kind,
       created_at: created_at ?? nowSec(),
@@ -101,8 +109,7 @@ export function buildEvent({ holon, lens, item, sk, kind = HOLOSPHERE_KIND, crea
         ...extraTags,
       ],
       content: typeof content === 'string' ? content : JSON.stringify(item),
-    },
-    toBytes(sk),
+    }
   );
 }
 
@@ -197,21 +204,23 @@ function normalizeRefs(refs) {
  * id IS its event id, and `_log` is what the store's decode adds.
  */
 export function buildLogEvent({ holon, lens, item, sk, created_at, refs, extraTags = [] }) {
+  return finalizeEvent(logEventTemplate({ holon, lens, item, created_at, refs, extraTags }), toBytes(sk));
+}
+
+/** The unsigned template `buildLogEvent` signs (for a remote signer). */
+export function logEventTemplate({ holon, lens, item, created_at, refs, extraTags = [] }) {
   if (!holon || !lens) throw new Error('buildLogEvent: holon and lens are required');
   if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('buildLogEvent: item must be an object');
   const { id: _id, _log: _meta, ...body } = item;
   const tags = [['h', String(holon)], ['l', String(lens)]];
   for (const { id, marker } of normalizeRefs(refs)) tags.push(['e', id, '', marker]);
   tags.push(...extraTags);
-  return finalizeEvent(
-    {
-      kind: HOLOSPHERE_LOG_KIND,
-      created_at: created_at ?? nowSec(),
-      tags,
-      content: JSON.stringify(body),
-    },
-    toBytes(sk),
-  );
+  return {
+    kind: HOLOSPHERE_LOG_KIND,
+    created_at: created_at ?? nowSec(),
+    tags,
+    content: JSON.stringify(body),
+  };
 }
 
 /** The entries a log event points at, by marker (`other` for unmarked `e` tags). */
@@ -227,5 +236,5 @@ export function logRefs(event) {
 
 export default {
   HOLOSPHERE_KIND, HOLOSPHERE_LOG_KIND, generateSecretKey, getPublicKey, getEventHash,
-  buildEvent, buildLogEvent, logRefs, signEvent, verifyEvent, eventToItem, tag,
+  buildEvent, buildLogEvent, eventTemplate, logEventTemplate, logRefs, signEvent, verifyEvent, eventToItem, tag,
 };
