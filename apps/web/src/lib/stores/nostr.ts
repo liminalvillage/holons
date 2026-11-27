@@ -97,6 +97,18 @@ function createNostrStore() {
       }
     },
 
+    // Signer custody (org edition): the user key stays in the tenant NIP-46
+    // signer, so only the pubkey is known here. Nothing is persisted.
+    setSessionPubkey: (publicKey: string) => {
+      update((state) => ({
+        ...state,
+        privateKey: null,
+        publicKey,
+        isLoading: false,
+        isNewKey: false,
+      }));
+    },
+
     // Generate a new keypair
     generateKey: async () => {
       if (!browser) return;

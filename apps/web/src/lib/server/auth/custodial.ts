@@ -2,15 +2,22 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Session → what the client receives: the identity, and for custodial
-// sign-ins (Telegram, email, OIDC) the per-user signing key derived by the
-// server's KeyCustody. Key-based sessions get no key (the browser holds it).
+// sign-ins (Telegram, email, OIDC) EITHER
+//   - derived custody (community): the per-user signing key derived by the
+//     server's KeyCustody, or
+//   - signer custody (org): only the pubkey and the tenant signer's bunker
+//     pubkey; the browser then gets a client key authorized by the signer
+//     (POST /api/auth/signer) and never sees the user key.
+// Key-based sessions get no key (the browser holds it).
 
 import {
   planKeyRotation,
+  signerSubjectId,
   type AuthIdentity,
   type CustodialSubject,
   type KeyCustody,
   type KeyRotationPlan,
+  type SignerControlClient,
 } from "@holons/core/auth";
 import type { SessionIdentity, TelegramProfile } from "./session";
 
@@ -22,6 +29,8 @@ export interface SessionResponse {
   nostrPrivateKey?: string;
   /** Public keys earlier custody generations gave this subject (rotation). */
   rotation?: { keyId: string; previous: KeyRotationPlan["previous"] };
+  /** Signer custody: connect to this bunker with a session client key. */
+  signer?: { pubkey: string };
   /** Policy bits the signed-in UI must honour. */
   policy: { allowKeyExport: boolean; custodialOnly: boolean };
 }
@@ -54,6 +63,9 @@ export async function buildSessionResponse(
   opts: {
     custody: KeyCustody | null;
     policy: { allowKeyExport: boolean; custodialOnly: boolean };
+    /** Signer custody (org): the key lives in the tenant NIP-46 signer. */
+    signer?: SignerControlClient | null;
+    signerPubkey?: string | null;
   },
 ): Promise<SessionResponse> {
   const policy = {
@@ -67,9 +79,26 @@ export async function buildSessionResponse(
       policy,
     };
   }
+  const subject = custodialSubjectOf(identity)!;
+  if (opts.signer) {
+    // The signer creates a random key for a new subject (or holds the
+    // migrated one); only the pubkey comes back.
+    const { pubkey } = await opts.signer.ensure(signerSubjectId(subject));
+    return {
+      user: identity.kind === "telegram" ? identity.profile : null,
+      identity: {
+        provider: subject.provider,
+        pubkey,
+        subject: subject.subject,
+        label: labelOf(identity),
+      },
+      nostrPublicKey: pubkey,
+      signer: { pubkey: opts.signerPubkey ?? opts.signer.signerPubkey ?? "" },
+      policy,
+    };
+  }
   if (!opts.custody)
     throw new Error("NOSTR_DERIVATION_SECRET / key custody is not configured");
-  const subject = custodialSubjectOf(identity)!;
   const key = await opts.custody.deriveKey(subject);
   const plan = await planKeyRotation(opts.custody, subject);
   return {

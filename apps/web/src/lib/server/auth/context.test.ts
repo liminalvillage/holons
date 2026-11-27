@@ -18,6 +18,11 @@ const BASE = {
   TELEGRAM_OIDC_CLIENT_ID: "123",
   TELEGRAM_OIDC_CLIENT_SECRET: "tg",
 };
+const SIGNER = {
+  SIGNER_URL: "http://10.0.0.5:7790",
+  SIGNER_API_SECRET: "a".repeat(48),
+  SIGNER_PUBKEY: "b".repeat(64),
+};
 
 describe("buildAuthContext / publicConfigOf", () => {
   it("an unchanged community deployment advertises exactly today's methods", () => {
@@ -29,6 +34,7 @@ describe("buildAuthContext / publicConfigOf", () => {
   it("an org deployment offers email + OIDC only, no key export", () => {
     const ctx = build({
       ...BASE,
+      ...SIGNER,
       HOLONS_EDITION: "org",
       EMAIL_TRANSPORT: "webhook",
       EMAIL_WEBHOOK_URL: "https://mail.example/hook",
@@ -42,6 +48,26 @@ describe("buildAuthContext / publicConfigOf", () => {
     expect(pub.allowKeyExport).toBe(false);
     expect(JSON.stringify(pub)).not.toContain("gsecret");
     expect(JSON.stringify(pub)).not.toContain("gid");
+    // Keys live in the signer: no derived custody is built at all.
+    expect(ctx.custody).toBeNull();
+    expect(ctx.signer?.signerPubkey).toBe("b".repeat(64));
+  });
+
+  it("an org deployment without its signer hides custodial sign-in (no fallback to derivation)", () => {
+    const ctx = build({
+      ...BASE,
+      HOLONS_EDITION: "org",
+      EMAIL_TRANSPORT: "webhook",
+      EMAIL_WEBHOOK_URL: "https://mail.example/hook",
+    });
+    expect(ctx.signer).toBeNull();
+    expect(ctx.custody).toBeNull();
+    expect(ctx.custodyError).toMatch(/SIGNER_URL/);
+    expect(publicConfigOf(ctx).methods).toEqual([]);
+    expect(
+      build({ ...BASE, ...SIGNER, HOLONS_EDITION: "org", SIGNER_PUBKEY: "x" })
+        .custodyError,
+    ).toMatch(/SIGNER_PUBKEY/);
   });
 
   it("hides custodial methods when custody or the JWT secret is missing", () => {

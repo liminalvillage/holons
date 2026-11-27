@@ -8,7 +8,7 @@
 import { error, redirect } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { isMethodAllowed, safeReturnTo } from "@holons/core/auth";
-import { authContext } from "$lib/server/auth/context";
+import { authContext, custodyReady } from "$lib/server/auth/context";
 import {
   buildOidcAuthorizationUrl,
   discover,
@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ url, params, cookies }) => {
   const provider = ctx.oidcProviders.find((p) => p.id === params.provider);
   if (!provider || !isMethodAllowed(ctx.policy, "oidc"))
     error(404, "Unknown sign-in provider");
-  if (!ctx.custody || !ctx.jwtSecret)
+  if (!custodyReady(ctx) || !ctx.jwtSecret)
     error(500, "Sign-in is not configured on this server");
 
   let endpoint: string;

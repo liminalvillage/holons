@@ -53,6 +53,8 @@ export interface AuthResult {
   nostrPublicKey?: string;
   nostrPrivateKey?: string;
   identity?: AuthIdentity;
+  /** Signer custody (org): the key lives in this bunker; no private key is sent. */
+  signer?: { pubkey: string };
 }
 
 interface TelegramAuthState {
@@ -148,7 +150,7 @@ function createTelegramStore() {
           const body = (await res.json()) as AuthResult;
           const applied = applyAuthResult(body);
           if (applied) return applied;
-          if (body.identity && body.nostrPrivateKey) {
+          if (body.identity && (body.nostrPrivateKey || body.signer)) {
             update((state) => ({ ...state, isLoading: false }));
             return body;
           }

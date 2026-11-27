@@ -13,6 +13,8 @@
 	import HolosphereProvider from '../components/HolosphereProvider.svelte';
 	import AssistantWidget from '../components/AssistantWidget.svelte';
 	import { nostrStore } from '$lib/stores/nostr';
+	import { getRemoteSigner } from '$lib/stores/remoteSigner';
+	import type { RemoteSigner } from '@holons/core/holosphere';
 	import { buildProjections, parseProjectionList } from '@holons/core/nostr';
 	import { cellToLatLng } from 'h3-js';
 	import { homeHolonIdOverride } from '$lib/stores/homeHolonId';
@@ -84,7 +86,9 @@
 	}
 
 	// Initialize user's personal holon with their public key as ID
-	async function initializeUserHolon(privateKey: string) {
+	// `privateKey` is null under signer custody (org edition): the key stays in
+	// the tenant NIP-46 signer and HoloSphere signs through it.
+	async function initializeUserHolon(privateKey: string | null) {
 		if (!holosphere || !holosphere.client?.publicKey) return;
 
 		// Telegram users are namespaced by their Telegram user id, so the URL and
@@ -226,7 +230,9 @@
 					createdBy: userPublicKey
 				}, { timeout: SPLASH_OP_TIMEOUT_MS });
 
-				if (chosenName) {
+				// HNS entries are signed with the raw key; a signer-custody
+				// session has none (and the org edition publishes nothing public).
+				if (chosenName && privateKey) {
 					try {
 						await withSplashTimeout(
 							hnsRegister(holosphere, userPublicKey, chosenName, privateKey),
@@ -373,8 +379,9 @@
 		}
 	}
 
-	// Initialize HoloSphere with the given private key
-	async function initHoloSphere(privateKey: string) {
+	// Initialize HoloSphere with the given private key, or (signer custody) a
+	// remote NIP-46 signer — then no key ever enters the browser.
+	async function initHoloSphere(privateKey: string | null, remote: RemoteSigner | null = null) {
 		if (holosphere) {
 			console.log('HoloSphere already initialized');
 			return;
@@ -408,7 +415,9 @@
 		const reverseSync = !['off', 'false', '0', 'no'].includes(
 			String(import.meta.env.VITE_HOLOSPHERE_PROJECTIONS_SYNC || 'on').trim().toLowerCase()
 		);
-		const projectionOptions = projectionLenses.length && ownPubkey
+		// Standard-kind projections sign companions with local keys; a remote
+		// signer session (org edition, where projections are off) has none.
+		const projectionOptions = projectionLenses.length && ownPubkey && privateKey
 			? {
 				projections: buildProjections(projectionLenses, {
 					appName: environmentName,
@@ -434,7 +443,7 @@
 			: {};
 		holosphere = await createHoloSphere({
 			appName: environmentName,
-			privateKey: hexToBytes(privateKey),
+			...(remote ? { signer: remote } : { privateKey: privateKey ? hexToBytes(privateKey) : null }),
 			...tenantOptions,
 			store: { adapter: 'indexeddb' },
 			// Core registers its append-only logs (fund claims, mints, rights,
@@ -567,7 +576,8 @@
 		}
 
 		const privateKey = nostrStore.getState().privateKey;
-		if (!privateKey) {
+		const remote = getRemoteSigner();
+		if (!privateKey && !remote) {
 			console.error('No signing key available for initialization');
 			window.dispatchEvent(new CustomEvent('holosphere-init-failed', {
 				detail: { error: new Error('No signing key') }
@@ -582,7 +592,7 @@
 			// Race init against a deadline so a stalled relay/storage layer
 			// surfaces an error screen instead of hanging on the splash forever.
 			await Promise.race([
-				initHoloSphere(privateKey),
+				initHoloSphere(privateKey, remote),
 				new Promise((_, reject) =>
 					setTimeout(() => reject(new Error('Initialization timed out — the network or storage may be unavailable.')), 30000)
 				)

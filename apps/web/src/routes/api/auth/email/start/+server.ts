@@ -17,7 +17,7 @@ import {
   normalizeEmail,
   MAGIC_LINK_TTL_S,
 } from "@holons/core/auth";
-import { authContext } from "$lib/server/auth/context";
+import { authContext, custodyReady } from "$lib/server/auth/context";
 import { createRateLimiter } from "$lib/server/auth/rateLimit";
 
 // One link per address per minute, 5 per hour; 20 sends per hour per client IP.
@@ -34,7 +34,7 @@ export const POST: RequestHandler = async ({
   if (
     !isMethodAllowed(ctx.policy, "email") ||
     !ctx.email ||
-    !ctx.custody ||
+    !custodyReady(ctx) ||
     !ctx.jwtSecret
   ) {
     return json(
