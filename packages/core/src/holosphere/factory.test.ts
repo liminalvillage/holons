@@ -111,7 +111,7 @@ describe('createHoloSphere: an org tenant seals on first write', () => {
     const tenant = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'wss://relay.acme.example' } });
     const hs = createHoloSphere({ appName: APP, privateKey: bytesToHex(me.sk), store: { adapter: 'memory' }, relays: [], tenant });
     // Founded without createHolon (as the bot does): not sealed yet.
-    const H = newHolonId();
+    const H = newHolonId(me.pk);
     await foundHolon(hs, H, { name: 'Acme' });
     expect(await isHolonSealed(hs, H)).toBe(false);
     await hs.put(H, 'quests', { id: 'q1', title: 'Budget' });
@@ -131,7 +131,7 @@ describe('createHoloSphere: an org tenant seals on first write', () => {
     const stranger = testKey();
     const tenant = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'wss://relay.acme.example' } });
     const hs = createHoloSphere({ appName: APP, privateKey: bytesToHex(founder.sk), store: { adapter: 'memory' }, relays: [], tenant });
-    const H2 = newHolonId();
+    const H2 = newHolonId(founder.pk);
     await foundHolon(hs, H2, { name: 'Acme' });
     await hs.login(bytesToHex(stranger.sk));
     await expect(hs.put(H2, 'quests', { id: 'q1', title: 'x' })).rejects.toThrow(/not sealed/);

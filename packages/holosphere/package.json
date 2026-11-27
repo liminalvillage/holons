@@ -104,6 +104,7 @@
     "./private-ops.js": "./private-ops.js",
     "./privacy.js": "./privacy.js",
     "./authority.js": "./authority.js",
+    "./genesis.js": "./genesis.js",
     "./capabilities.js": "./capabilities.js",
     "./relay-access.js": "./relay-access.js",
     "./store/sealed.js": "./store/sealed.js"

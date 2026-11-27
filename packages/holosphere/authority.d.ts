@@ -6,7 +6,9 @@ export const MEMBERS_LENS: '_members';
 export const SETTINGS_LENS: 'settings';
 /** Is this holon id a pubkey (a personal holon)? */
 export function isPubkeyHolon(holon: unknown): holon is string;
-/** Every signed `_members` envelope the store holds for a holon. */
+/** Every signed `_members` envelope the store holds for a holon, as stored (forensics). */
+export function rawMembersEvents(store: Store, holon: string): any[];
+/** The `_members` envelopes a reader folds: every op, and only the genesis the genesis rule admits (genesis.js). */
 export function membersEvents(store: Store, holon: string): any[];
 /** The as-of-time membership fold of a holon's `_members` log. */
 export function membersTimeline(store: Store, holon: string, pinnedGenesis?: string | null): MembershipTimeline;

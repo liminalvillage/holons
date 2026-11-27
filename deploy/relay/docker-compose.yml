@@ -45,6 +45,7 @@ services:
       SIGNER_PUBKEY: ${SIGNER_PUBKEY:-}
       MEMBER_HOLONS: ${MEMBER_HOLONS:-}
       HOLONS_NAMESPACE: ${HOLONS_NAMESPACE:-}
+      HOLONS_GENESIS_AUTHORITIES: ${HOLONS_GENESIS_AUTHORITIES:-}
       BOOTSTRAP_FILE: /app/deploy/relay/bootstrap.txt
       MEMBERSHIP_FILE: /app/deploy/relay/state/membership.json
     volumes:

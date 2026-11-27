@@ -39,7 +39,7 @@ import {
 } from '../nostr/groups.js';
 import type { EventTemplate, NostrEventLike, ProjectionCtx } from '../nostr/types.js';
 import { ensureHolonSealed, sync as syncPrivacy } from '../privacy/audience.js';
-import { addHolonMember, foundHolon, holonMembers, myHolonRole, newHolonId, removeHolonMember } from '../protocol/founding.js';
+import { addHolonMember, foundHolon, holonMembers, myHolonRole, newHolonIdFor, removeHolonMember } from '../protocol/founding.js';
 import { readMembersLog } from '../protocol/membership.js';
 import type { Role } from '../protocol/types.js';
 import { cleanName, isPlaceholderName } from '../identity/ids.js';
@@ -100,7 +100,7 @@ export interface CreateHolonResult {
  * when given, the founder's profile.
  */
 export async function createHolon(hs: HoloSphere, signer: NostrSigner, opts: CreateHolonOptions = {}): Promise<CreateHolonResult> {
-  const holon = newHolonId();
+  const holon = newHolonIdFor(hs);
   const { anchor } = await foundHolon(hs, holon, { name: opts.name });
   // An organisation tenant seals every holon before anything is written to
   // it (no-op on a community instance).

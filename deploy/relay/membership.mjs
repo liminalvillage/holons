@@ -12,9 +12,10 @@
 //
 //   - bootstrap: the static list (BOOTSTRAP_FILE: the first owner, the
 //     server/bot keys) plus the relay key and the tenant signer. Always in.
-//   - `_members`: folded with holosphere's own rule (signing.js
-//     `buildTimeline` + capabilities.js), the same fold every reader runs —
-//     genesis, as-of-time add/remove, rank-checked seats. The holons folded
+//   - `_members`: folded with holosphere's own rule (genesis.js
+//     `chooseFounder`, then signing.js `buildTimeline` + capabilities.js), the
+//     same fold every reader runs — who may found the holon, genesis,
+//     as-of-time add/remove, rank-checked seats. The holons folded
 //     are the ones named (MEMBER_HOLONS), else every holon whose log was
 //     founded by a bootstrap key (the organization the first owner
 //     founded, and its teams when they were). A member cannot widen the
@@ -34,6 +35,7 @@ import { dirname } from 'node:path';
 import { buildTimeline } from '../../packages/holosphere/signing.js';
 import { eventToItem } from '../../packages/holosphere/nostr-events.js';
 import { roleSatisfies } from '../../packages/holosphere/capabilities.js';
+import { chooseFounder, mayFound } from '../../packages/holosphere/genesis.js';
 
 export const MEMBERS_LENS = '_members';
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -75,10 +77,11 @@ function readState(path) {
  * @param {string} [opts.signerPubkey] the tenant signer (always a member)
  * @param {string[]} [opts.holons] holons whose `_members` logs seat relay members; default: founded by a bootstrap key
  * @param {string} [opts.namespace] only `_members` envelopes of this namespace (`n` tag) count
+ * @param {string[]} [opts.authorities] the genesis rule's Telegram authorities (genesis.js); default none
  * @param {(diff: { added: string[], removed: string[], members: string[] }) => void} [opts.onChange]
  * @param {() => number} [opts.now] unix seconds
  */
-export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubkey, holons = null, namespace = null, onChange = null, now = () => Math.floor(Date.now() / 1000) } = {}) {
+export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubkey, holons = null, namespace = null, authorities = [], onChange = null, now = () => Math.floor(Date.now() / 1000) } = {}) {
   if (!HEX64.test(lower(relayPubkey))) throw new Error('membership: the relay pubkey is required');
   const relay = lower(relayPubkey);
   const signer = HEX64.test(lower(signerPubkey)) ? lower(signerPubkey) : null;
@@ -156,38 +159,33 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
   }
 
   /**
-   * Who founded a holon, as the fold counts it. `buildTimeline` alone takes
-   * the EARLIEST genesis envelope, and `created_at` is the author's to pick:
-   * any member could post a backdated genesis and re-found the organization
-   * (owning it under MEMBER_HOLONS, or dropping every seat out of the
-   * default scope). So the founder is pinned: the first one this relay
-   * recorded (persisted), else the earliest genesis by a bootstrap key, else
-   * (MEMBER_HOLONS only) the earliest genesis seen.
+   * Who founded a holon, as the fold counts it — holosphere's genesis rule
+   * (genesis.js), the one every reader applies: a self-certifying id names
+   * its founder, a pubkey holon is its own key, and any other id is pinned
+   * here on first fold (persisted in the state file, so a backdated genesis
+   * that arrives later never re-founds it). Within that rule this relay
+   * prefers a bootstrap key's genesis, and outside MEMBER_HOLONS accepts
+   * only one: a member cannot widen the relay by founding a holon.
    */
   function founderOf(holon, events, boot = staticKeys()) {
-    const pinned = state.genesis[holon];
-    if (pinned && HEX64.test(lower(pinned))) return lower(pinned);
-    const geneses = events
-      .filter((e) => eventToItem(e)?.op === 'genesis')
-      .sort((a, b) => (a.created_at - b.created_at) || (a.id < b.id ? -1 : 1));
-    const byBoot = geneses.find((e) => boot.has(lower(e.pubkey)));
-    if (byBoot) return lower(byBoot.pubkey);
-    if (named && named.has(holon) && geneses.length) return lower(geneses[0].pubkey);
-    return null;
+    const pinned = HEX64.test(lower(state.genesis[holon])) ? lower(state.genesis[holon]) : null;
+    return chooseFounder(holon, events, {
+      authorities, pinned, prefer: boot, preferOnly: !(named && named.has(holon)), decode: eventToItem,
+    }).founder;
   }
 
   /** The founder of a holon this relay knows of (in scope or not), or null. */
   function genesisOf(holon) {
-    const pinned = state.genesis[holon];
-    if (pinned && HEX64.test(lower(pinned))) return lower(pinned);
     const m = envelopes.get(holon);
-    if (!m) return null;
-    const events = [...m.values()];
+    const events = m ? [...m.values()] : [];
     const founder = founderOf(holon, events);
     if (founder) return founder;
-    const g = buildTimeline(events).genesisPub;
-    return g ? lower(g) : null;
+    const pinned = HEX64.test(lower(state.genesis[holon])) ? lower(state.genesis[holon]) : null;
+    return chooseFounder(holon, events, { authorities, pinned, decode: eventToItem }).founder;
   }
+
+  /** May `pubkey` found `holon` at all, under the genesis rule? */
+  const mayFoundHolon = (holon, pubkey) => mayFound(holon, pubkey, { authorities });
 
   /** Fold every holon in scope into seats, then settle. */
   function fold() {
@@ -248,6 +246,8 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
     isBootstrap: (pk) => staticKeys().has(lower(pk)),
     /** The founder (genesis author) the fold counts for `holon`, or null. */
     genesisOf,
+    /** May this key found this holon at all (genesis.js)? */
+    mayFound: mayFoundHolon,
     /** The ranks a key holds across the folded holons. */
     ranksOf: (pk) => [...(folded.get(lower(pk))?.ranks ?? [])],
     /** May this key ask the relay for claims (kind 28935)? */

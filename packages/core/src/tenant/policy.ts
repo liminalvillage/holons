@@ -66,6 +66,25 @@ export interface TenantFactoryOptions {
   relays: string[];
   /** Omitted for a plain community deployment, so its instance is built exactly as before. */
   tenant?: TenantProfile;
+  /** The genesis rule's Telegram authorities (`HOLONS_GENESIS_AUTHORITIES`); omitted when none are named. */
+  genesis?: { authorities: string[] };
+}
+
+/**
+ * The env key naming the keys that found Telegram-born holons (the
+ * deployment's bot keys, 64-hex, comma or space separated). Read by every
+ * surface through `tenantFactoryOptions`; see holosphere/GENESIS.md.
+ */
+export const GENESIS_AUTHORITIES_ENV_KEY = 'HOLONS_GENESIS_AUTHORITIES';
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** Parse a list of 64-hex keys; throws on anything else (a typo must not silently open Telegram holons). */
+export function parseGenesisAuthorities(raw: unknown): string[] {
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') return [];
+  const list = (Array.isArray(raw) ? raw.map(String) : String(raw).split(/[\s,]+/)).map((k) => k.trim().toLowerCase()).filter(Boolean);
+  const bad = list.filter((k) => !HEX64.test(k));
+  if (bad.length) throw new Error(`${GENESIS_AUTHORITIES_ENV_KEY}: not 64-hex public keys: ${bad.join(', ')}`);
+  return [...new Set(list)];
 }
 
 /**
@@ -85,5 +104,7 @@ export function tenantFactoryOptions(input: ResolveTenantInput & { relays?: stri
   const own = Array.isArray(override) ? override.map((r) => String(r).trim()).filter(Boolean) : parseRelayList(override as string | null | undefined);
   if (own.length) tenant = { ...tenant, relays: resolveRelays(own, { edition: tenant.edition }) };
   const plain = tenant.edition === 'community' && tenant.relayAuth === false;
-  return plain ? { relays: tenant.relays } : { relays: tenant.relays, tenant };
+  const authorities = parseGenesisAuthorities(rest.env?.[`${rest.prefix ?? ''}${GENESIS_AUTHORITIES_ENV_KEY}`]);
+  const genesis = authorities.length ? { genesis: { authorities } } : {};
+  return plain ? { relays: tenant.relays, ...genesis } : { relays: tenant.relays, tenant, ...genesis };
 }

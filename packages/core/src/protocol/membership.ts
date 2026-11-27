@@ -17,9 +17,9 @@
 
 import { buildTimeline, type MembershipEnvelope } from 'holosphere/signing.js';
 import { eventToItem } from 'holosphere/nostr-events.js';
+import { membersEvents } from 'holosphere/authority.js';
 import { maySeat, seatRank, type RbacRole } from 'holosphere/capabilities.js';
 import type { HoloSphere } from 'holosphere';
-import { MEMBERS_LENS } from './events.js';
 import type { AcceptedActors, Role } from './types.js';
 
 export type { MembershipEnvelope };
@@ -82,15 +82,17 @@ export function resolveAcceptedActors(input: {
   return bootstrapActors(input.bootstrap ?? { members: [], genesis: input.genesis ?? null });
 }
 
-/** Every signed `_members` envelope the instance holds for a holon (verified on apply). */
+/**
+ * The signed `_members` envelopes the instance holds for a holon (verified
+ * on apply), as every reader folds them: every op, and only the genesis the
+ * genesis rule admits (holosphere/genesis.js — a self-certifying id's
+ * founder, a Telegram id's bot keys, a pubkey holon's own key, or the
+ * founder this reader pinned on first use). A backdated genesis by any other
+ * key never reaches `actorsFromMembersLog`.
+ */
 export async function readMembersLog(hs: HoloSphere, holon: string): Promise<MembershipEnvelope[]> {
   await hs.ready();
-  const store = hs.store;
-  const out: MembershipEnvelope[] = [];
-  for (const id of store.listEventIds(String(holon), MEMBERS_LENS)) {
-    for (const e of store.getEvents(String(holon), MEMBERS_LENS, id)) out.push(e as MembershipEnvelope);
-  }
-  return out;
+  return membersEvents(hs.store, String(holon)) as MembershipEnvelope[];
 }
 
 /**

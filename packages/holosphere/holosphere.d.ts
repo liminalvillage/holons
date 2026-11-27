@@ -481,6 +481,13 @@ interface HoloSphereConfig {
   privacy?: PrivacyOptions;
   /** Cross-holon fan-out the deployment allows (see {@link PublicationPolicy}). */
   publication?: PublicationPolicy;
+  /** Who may found which holon (see GENESIS.md). */
+  genesis?: {
+    /** Keys that found Telegram-born holons (the deployment's bot keys). Empty: those ids are pinned on first use. */
+    authorities?: string[];
+    /** Called once per (holon, key) when an earlier-dated genesis by another key is ignored. Default: console.warn. */
+    onConflict?: (report: { holon: string; founder: string; ignored: string[] }) => void;
+  };
   nostr?: {
     /** Alias of top-level `relays`. */
     relays?: string[];
@@ -733,7 +740,8 @@ declare class HoloSphere {
     removeReadKey(key: string): Promise<void>;
     refreshReadKeys(): Promise<string[]>;
     getReadKeys(): string[];
-    setGenesis(holon: string, pubkey: string): void;
+    /** Pin who founded an `open`-class holon in this reader's store (see GENESIS.md). */
+    setGenesis(holon: string, pubkey: string): Promise<void>;
     foundHolon(holon: string, opts?: { at?: number }): Promise<string>;
     /** Seat a key. `role` may be any RBAC role (owner … viewer): the op carries the coarse wire role plus the rank. */
     addMember(holon: string, pubkey: string, role?: 'owner' | 'admin' | 'manager' | 'member' | 'guest' | 'viewer', opts?: { at?: number }): Promise<void>;

@@ -17,7 +17,7 @@
 		setFederationPartner,
 		type FederationRequest
 	} from '@holons/core/federation';
-	import { foundHolon, isHolonId, newHolonId as mintHolonId } from '@holons/core/protocol';
+	import { foundNewHolon, isHolonId } from '@holons/core/protocol';
 	import { createHolon, myHolons, rememberHolon } from '@holons/core/holons';
 	import { signerFromSecretKey } from '@holons/core/holosphere';
 	import { get } from 'svelte/store';
@@ -530,8 +530,7 @@
 			if (signer) {
 				({ holon: id } = await createHolon(holosphere, signer, { appName: holosphere.appname, name: name || undefined }));
 			} else {
-				id = mintHolonId();
-				await foundHolon(holosphere, id, { name: name || undefined });
+				({ holon: id } = await foundNewHolon(holosphere, { name: name || undefined }));
 			}
 			// Remembered in the member's own holon, so it follows them to every device.
 			const me = get(nostrPublicKey);

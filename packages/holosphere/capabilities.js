@@ -15,11 +15,21 @@
 //               partners, which lenses flow), overriding a member's vault, and
 //               returning or moving another member's library booking
 //
+// Every role descends from the holon's founder, and who may found a holon
+// is not a role: it is the genesis rule (genesis.js, re-exported here as
+// `mayFound`) — the id names its founder (a pubkey holon, a self-certifying
+// `holon_` id), a Telegram id its bot keys, and any other id is pinned by
+// each reader on first use. The `_members` fold below only ever sees the
+// genesis that rule admits.
+//
 // A holon nobody speaks for (no log, no anchored records, an H3 cell) is
 // open: every claim shows and nothing here applies. The signer reads this
 // table for settings and the federation table, the privacy layer for the
 // vault, core re-exports it for every surface to grey out what would not
 // count.
+
+import { mayFound, holonIdClass } from './genesis.js';
+export { mayFound, holonIdClass };
 
 /**
  * The roles a holon knows, strongest first.
@@ -197,4 +207,4 @@ export function roleSatisfies(role, action, opts) {
   return need !== null && roleAtLeast(role, need);
 }
 
-export default { ROLES, WIRE_ROLES, CAPABILITIES, GUARDED_SETTINGS_FIELDS, HOLON_OWNED_GLOBAL_TABLES, requiredRole, roleSatisfies, isRole, wireRole, roleAtLeast, strongerRole, seatRank, maySeat };
+export default { mayFound, holonIdClass, ROLES, WIRE_ROLES, CAPABILITIES, GUARDED_SETTINGS_FIELDS, HOLON_OWNED_GLOBAL_TABLES, requiredRole, roleSatisfies, isRole, wireRole, roleAtLeast, strongerRole, seatRank, maySeat };

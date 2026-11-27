@@ -24,6 +24,8 @@
 //             are hologram pointers; rebuilt on open, maintained on write.
 //             This is the `_holograms` cascade index, no longer a sub-node.
 //
+//             Also holds the reader's genesis pins (`getGenesisPin`).
+//
 // Ordering: `apply(event)` is the ONE place last-writer-wins is decided
 // (lww.js). Everything else is bookkeeping and the change feed. Once a claim
 // at an address carries a field clock, the record is the field-by-field fold
@@ -41,6 +43,8 @@ import { privateKeyOf, privateLensPrefix } from './private.js';
 import { isLocked } from './sealed.js';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+/** Cursors-table key of a holon's genesis pin (NUL never starts a lens key). */
+const genesisPinKey = (holon) => `\u0000genesis|${String(holon)}`;
 
 /**
  * How far ahead of this clock a RECEIVED event may be dated: strfry's own
@@ -111,6 +115,10 @@ export class Store {
         if (typeof unseal === 'function') this.wire.setUnseal?.(unseal);
         this.compactAfter = compactAfter;
         this.maxFutureSkew = maxFutureSkew;
+        // Who may found which holon (genesis.js): `{ authorities, onConflict }`,
+        // set by the HoloSphere that owns this store. Null: no Telegram
+        // authorities, conflicts go to the console.
+        this.genesisPolicy = null;
 
         this._adapterInit = adapter;
         this.adapter = null;
@@ -449,6 +457,25 @@ export class Store {
         const value = { since: Math.max(since || 0, cur?.since || 0), syncedAt: Date.now() };
         this.cursors.set(lk, value);
         this._enqueue({ t: 'cur', k: lk, v: value });
+        return value;
+    }
+
+    // ------------------------------------------------------------------ genesis pins
+    //
+    // A reader's trust-on-first-use record of who founded an `open`-class
+    // holon (genesis.js). Kept in the cursors table under a key no lens key
+    // can take (it starts with NUL), so every adapter persists it as is.
+
+    getGenesisPin(holon) {
+        const v = this.cursors.get(genesisPinKey(holon));
+        return v && typeof v.pubkey === 'string' ? v.pubkey : null;
+    }
+
+    setGenesisPin(holon, pubkey) {
+        const k = genesisPinKey(holon);
+        const value = { pubkey: String(pubkey).toLowerCase(), pinnedAt: Date.now() };
+        this.cursors.set(k, value);
+        this._enqueue({ t: 'cur', k, v: value });
         return value;
     }
 

@@ -143,12 +143,13 @@ export function relayInfo({ relayPubkey, name, signerPubkey }) {
  * `bootstrap` is a Set or a function returning the current Set of static
  * member keys; `relaySecret` the relay key (generated when absent — tests
  * only: claims die with it); `relayUrl` defaults to the listening address.
- * `deps` is `{ WebSocket, WebSocketServer }` from `ws`.
+ * `genesisAuthorities` are the genesis rule's Telegram authorities
+ * (HOLONS_GENESIS_AUTHORITIES, holosphere genesis.js). `deps` is `{ WebSocket, WebSocketServer }` from `ws`.
  */
 export function startGateway({
   port = 7778, host = '0.0.0.0', upstream = 'ws://127.0.0.1:7777', relayUrl, deps,
   bootstrap, relaySecret, signerPubkey, stateFile, holons, namespace, name,
-  claimTtlSec = 30 * 86400, verbose = false,
+  genesisAuthorities = [], claimTtlSec = 30 * 86400, verbose = false,
 } = {}) {
   const { WebSocket, WebSocketServer } = deps ?? {};
   if (!WebSocket || !WebSocketServer) throw new Error('auth-gateway: deps { WebSocket, WebSocketServer } are required');
@@ -203,6 +204,7 @@ export function startGateway({
     signerPubkey: signer,
     holons,
     namespace,
+    authorities: genesisAuthorities,
     onChange: ({ added, removed, members }) => {
       log('membership +', added.length, '−', removed.length);
       for (const k of added) publishChange(NIP43_ADD_KIND, k);
@@ -296,6 +298,9 @@ export function startGateway({
     if (item?.op !== 'genesis') return '';
     const holon = tagValue(evt, 'h');
     if (!holon) return '';
+    // The genesis rule every reader applies (holosphere genesis.js): a
+    // self-certifying id or a pubkey holon names its founder.
+    if (!membership.mayFound(holon, evt.pubkey)) return 'blocked: this key cannot found this holon (its id names another founder)';
     if (!membership.ready()) return 'restricted: membership is still loading; try again shortly';
     const founder = membership.genesisOf(holon);
     if (founder && founder !== lower(evt.pubkey)) return 'blocked: this holon already has a founder';
@@ -496,6 +501,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     stateFile: process.env.MEMBERSHIP_FILE || fileURLToPath(new URL('./state/membership.json', import.meta.url)),
     holons: list(process.env.MEMBER_HOLONS),
     namespace: process.env.HOLONS_NAMESPACE || null,
+    genesisAuthorities: list(process.env.HOLONS_GENESIS_AUTHORITIES),
     claimTtlSec: Number(process.env.CLAIM_TTL_DAYS || 30) * 86400,
     name: process.env.RELAY_NAME,
     bootstrap,

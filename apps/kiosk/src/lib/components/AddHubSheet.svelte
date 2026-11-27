@@ -23,7 +23,7 @@
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { newClaimToken } from "@holons/core/claims";
   import { createHolon } from "@holons/core/holons";
-  import { foundHolon, newHolonId } from "@holons/core/protocol";
+  import { foundNewHolon } from "@holons/core/protocol";
   import { t, tr } from "$lib/i18n";
   import { currentUser, loginOpen } from "$lib/auth";
   import { resolveAppName } from "$lib/config";
@@ -98,8 +98,7 @@
           profile,
         }));
       } else {
-        id = newHolonId();
-        await foundHolon(hs, id, { name: name || undefined });
+        ({ holon: id } = await foundNewHolon(hs, { name: name || undefined }));
       }
       dispatch("add", { id, name: name || undefined });
     } catch (err) {

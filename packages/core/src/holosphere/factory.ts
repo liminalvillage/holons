@@ -201,6 +201,17 @@ export interface CreateHoloSphereOptions {
    * `config.tenant` so core domains can ask (`tenantOf`).
    */
   tenant?: TenantProfile;
+  /**
+   * The genesis rule (holosphere/GENESIS.md): `authorities` are the keys that
+   * found Telegram-born holons (the deployment's bot keys,
+   * `HOLONS_GENESIS_AUTHORITIES` through `tenantFactoryOptions`); without
+   * them those ids are pinned on first use like any legacy id.
+   * `onConflict` hears of an earlier-dated genesis a reader ignored.
+   */
+  genesis?: {
+    authorities?: readonly string[];
+    onConflict?: (report: { holon: string; founder: string; ignored: string[] }) => void;
+  };
 }
 
 /**
@@ -217,7 +228,7 @@ export function createHoloSphere(options: CreateHoloSphereOptions): HoloSphere;
 export function createHoloSphere(
   options: CreateHoloSphereOptions
 ): HoloSphere | Promise<HoloSphere> {
-  const { appName, privateKey, signer, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce, tenant } = options;
+  const { appName, privateKey, signer, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce, tenant, genesis } = options;
   assertNamespaceAllowed(appName, options.env ?? defaultEnv());
 
   // The tenant profile governs the wire: its relays (an explicit list still
@@ -292,6 +303,7 @@ export function createHoloSphere(
     ...(storeCfg ? { store: storeCfg } : {}),
     ...(nostr ? { nostr } : {}),
     ...(strict !== undefined ? { strict } : {}),
+    ...(genesis ? { genesis: { authorities: [...(genesis.authorities ?? [])], ...(genesis.onConflict ? { onConflict: genesis.onConflict } : {}) } } : {}),
     ...enforced,
     ...tenantCfg,
     ...(extra ?? {}),
