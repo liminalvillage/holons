@@ -1,2 +1,3 @@
-allowlist.txt
+bootstrap.txt
+state/
 node_modules/

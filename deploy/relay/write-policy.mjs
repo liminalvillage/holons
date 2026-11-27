@@ -9,28 +9,43 @@
 //   in : {"type":"new","event":{…},"receivedAt":…,"sourceType":"IP4","sourceInfo":"…"}
 //   out: {"id":"<event id>","action":"accept"|"reject","msg":"<reason>"}
 //
-// The rule is policy.mjs (members only; gift wraps to members). Events the
+// The rule is policy.mjs. The members are the gateway's state file
+// (MEMBERSHIP_FILE, default ./state/membership.json: the `_members` fold,
+// NIP-43 joins and the relay key) plus the static bootstrap list
+// (BOOTSTRAP_FILE, default ./bootstrap.txt). Both are re-read when they
+// change. SIGNER_PUBKEY admits the tenant signer's NIP-46 traffic. Events the
 // operator imports (`strfry import`, sourceType "Import") are accepted.
-// The allow-list file (ALLOWLIST_FILE, default ./allowlist.txt) is re-read
-// when it changes — no restart to seat or unseat a key.
 
 import { createInterface } from 'node:readline';
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { loadAllowList, writeVerdict } from './policy.mjs';
+import { loadKeyList, loadMembership, writeVerdict } from './policy.mjs';
 
-const FILE = process.env.ALLOWLIST_FILE || fileURLToPath(new URL('./allowlist.txt', import.meta.url));
+const BOOTSTRAP = process.env.BOOTSTRAP_FILE || fileURLToPath(new URL('./bootstrap.txt', import.meta.url));
+const MEMBERSHIP = process.env.MEMBERSHIP_FILE || fileURLToPath(new URL('./state/membership.json', import.meta.url));
+const SIGNER = String(process.env.SIGNER_PUBKEY || '').toLowerCase() || undefined;
 
-let allow = loadAllowList(FILE);
-let mtime = 0;
+/** A file read again only when its mtime moves; `empty` when it is gone (fail closed). */
+function watched(path, load, empty) {
+  let value = load(path);
+  let mtime = 0;
+  return () => {
+    try {
+      const m = statSync(path).mtimeMs;
+      if (m !== mtime) { mtime = m; value = load(path); }
+    } catch {
+      value = empty();
+    }
+    return value;
+  };
+}
+
+const bootstrap = watched(BOOTSTRAP, loadKeyList, () => new Set());
+const membership = watched(MEMBERSHIP, loadMembership, () => ({ members: new Set(), relay: null }));
+
 function current() {
-  try {
-    const m = statSync(FILE).mtimeMs;
-    if (m !== mtime) { mtime = m; allow = loadAllowList(FILE); }
-  } catch {
-    allow = new Set(); // file gone: nobody writes (fail closed)
-  }
-  return allow;
+  const { members, relay } = membership();
+  return { allow: new Set([...bootstrap(), ...members]), relay };
 }
 
 const rl = createInterface({ input: process.stdin, terminal: false });
@@ -42,6 +57,10 @@ rl.on('line', (line) => {
     process.stdout.write(`${JSON.stringify({ id, action: 'reject', msg: 'error: unexpected request' })}\n`);
     return;
   }
-  const why = req.sourceType === 'Import' ? '' : writeVerdict(req.event, current());
+  let why = '';
+  if (req.sourceType !== 'Import') {
+    const { allow, relay } = current();
+    why = writeVerdict(req.event, allow, { signer: SIGNER, relay });
+  }
   process.stdout.write(`${JSON.stringify(why ? { id, action: 'reject', msg: why } : { id, action: 'accept' })}\n`);
 });

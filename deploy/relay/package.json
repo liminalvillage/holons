@@ -1,13 +1,15 @@
 {
   "name": "holons-tenant-relay",
   "private": true,
-  "description": "NIP-42 gateway + strfry write policy for a Holons organisation tenant's own relay (see README.md). Not a workspace package.",
+  "description": "NIP-42/NIP-43 gateway + strfry write policy for a Holons organisation tenant's own relay (see README.md). Not a workspace package: the image installs these next to packages/holosphere, whose pure modules the gateway imports.",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "gateway": "node auth-gateway.mjs"
   },
   "dependencies": {
+    "@noble/curves": "^1.8.0",
+    "@noble/hashes": "^1.8.0",
     "nostr-tools": "2.23.5",
     "ws": "^8.18.0"
   }

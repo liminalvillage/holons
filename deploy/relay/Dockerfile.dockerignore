@@ -1,0 +1,8 @@
+# The gateway image (Dockerfile) builds from the repository root: send only
+# what it copies.
+**
+!deploy/relay/package.json
+!deploy/relay/*.mjs
+!packages/holosphere/package.json
+!packages/holosphere/*.js
+!packages/holosphere/store/**
