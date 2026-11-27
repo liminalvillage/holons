@@ -34,6 +34,14 @@ describe('safeReturnTo', () => {
     expect(safeReturnTo('https://evil.com')).toBeUndefined();
     expect(safeReturnTo(undefined)).toBeUndefined();
   });
+
+  it('refuses paths a browser resolves to another origin (backslash, tab, newline)', () => {
+    // `new URL('/\\evil.com', origin)` is https://evil.com/ — an open redirect after sign-in.
+    for (const p of ['/\\evil.com', '/\\/evil.com', '/\t/evil.com', '/\n/evil.com', '/\r/evil.com']) {
+      expect(safeReturnTo(p)).toBeUndefined();
+    }
+    expect(safeReturnTo('/%5Cevil.com')).toBe('/%5Cevil.com');
+  });
 });
 
 describe('magic link tokens', () => {
