@@ -8,9 +8,11 @@ import { buildMemberDirectory } from './members.js';
 import { isOrganization, isSlug, organizationOf, orgModules, slugify, toggleableOverrides } from './organization.js';
 import { grantableRoles, mayGrant, mayInOrg, mayInTeam, orgSeatForTeamRole, teamRank } from './rbac.js';
 import { buildTeamTree, flattenTeamTree, reportingChain, reportsTo, teamDescendants, teamPath, teamsOf, wouldCreateCycle } from './teams.js';
+import { mintClaim, verifyClaimProof } from 'holosphere/relay-access.js';
 import {
   inviteEmail,
   inviteLink,
+  inviteRelayTicket,
   inviteStatus,
   parseInviteLink,
   signRedemption,
@@ -154,6 +156,25 @@ describe('invite tokens', () => {
     expect(parseInviteLink('https://app.example/invite/holon_org/inv_1')).toBeNull();
     expect(tokenPubkey(token)).toBe(invite.invitePubkey);
     expect(tokenPubkey('zz')).toBeNull();
+  });
+
+  it('carries the tenant relay claim in the fragment too', () => {
+    const claim = mintClaim({ relaySecretKey: generateSecretKey(), to: invite.invitePubkey });
+    const link = inviteLink('https://app.example', 'holon_org', 'inv_1', token, claim);
+    expect(link).toBe(`https://app.example/invite/holon_org/inv_1#token=${token}&claim=${claim}`);
+    expect(parseInviteLink(link)).toEqual({ org: 'holon_org', inviteId: 'inv_1', token, claim });
+    expect(inviteLink('https://app.example', 'holon_org', 'inv_1', token, null)).toBe(`https://app.example/invite/holon_org/inv_1#token=${token}`);
+  });
+
+  it('turns the token into the NIP-43 proof that lets the redeeming key use the claim', () => {
+    const claim = mintClaim({ relaySecretKey: generateSecretKey(), to: invite.invitePubkey });
+    const ticket = inviteRelayTicket(token, claim, invitee);
+    expect(ticket.claim).toBe(claim);
+    expect(verifyClaimProof(claim, invitee, ticket.proof!, invite.invitePubkey)).toBe(true);
+    // Bound to that key: another key cannot reuse the proof.
+    expect(verifyClaimProof(claim, getPublicKey(generateSecretKey()), ticket.proof!, invite.invitePubkey)).toBe(false);
+    expect(() => inviteRelayTicket('zz', claim, invitee)).toThrow(/token/);
+    expect(() => inviteRelayTicket(token, claim, 'nope')).toThrow(/key/);
   });
 
   it('accepts only a proof made with the token for that very key', () => {

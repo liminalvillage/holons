@@ -65,7 +65,7 @@ refuse to start (this fails closed on purpose):
 | 2 | **edition** | `@holons/core/edition`: the `community`/`org` switch and the feature registry (one table of what each edition shows, with admin overrides in guarded `settings.features`). `@holons/core/vocabulary` business term packs. Edition gating on kiosk tabs, web nav and routes, MCP tools (descriptions localized, hidden-module tools disabled) and Telegram bot text. |
 | 3 | **org** | `@holons/core/org`: organization record (`createOrganization`), team tree with leads, scoped RBAC (owner, admin, manager, member, guest, viewer) on the `_members` wire through the one capability table (`holosphere/capabilities.js`), and invites. Each invite has its own key pair, the token is only in the link fragment, redemption is signed, and pending seats wait for someone with the right rank. Web `/[id]/admin` (members and roles, teams, invites, modules) and `/invite/[org]/[inviteId]`. |
 | 4 | **identity** | Web sign-in: email magic links (single use, rate limited), generic OIDC (Google, Microsoft, any issuer; PKCE and nonce), and custodial keys through the core custody layer (env, AWS KMS or GCP KMS adapters, with a rotation path). One revocable session cookie with "log out on all devices" and a maximum session age. The edition policy makes `org` custodial-only and hides key export. Kiosk remembers self-custody keys only. |
-| 5 | **tenant** | `@holons/core/tenant`: tenant profile (`community` or `org`) and per-tenant relays. Private by default: a holon-wide NIP-44 key, sealing on create and on first write, and unsealable writes refused. NIP-42 AUTH in the relay transport. Federation, H3 and projections off unless the tenant enables them. `deploy/relay/`: strfry, a members-only write policy and a NIP-42 read/write gateway (not deployed). Threat model in `tenant-isolation.md`. |
+| 5 | **tenant** | `@holons/core/tenant`: tenant profile (`community` or `org`) and per-tenant relays. Private by default: a holon-wide NIP-44 key, sealing on create and on first write, and unsealable writes refused. NIP-42 AUTH in the relay transport. Federation, H3 and projections off unless the tenant enables them. `deploy/relay/`: strfry, a members-only write policy and a NIP-42 / NIP-43 gateway (not deployed): membership is folded from the tenant's `_members` logs plus NIP-43 joins, org invites carry a relay claim so an invitee can reach the relay before being seated, and non-members may only talk NIP-46 to the tenant signer. Threat model in `tenant-isolation.md`. |
 | 6 | **notify** | `@holons/core/notifications`: event routing (the actor is skipped), preferences (channels, digest, mutes, pause), templates, digest planning and persistence. It owns the **one `EmailTransport`**, used by notifications, auth magic links and org invites. Web: SMTP, webhook or dev-console email plus a Telegram Bot API transport, a `/notifications` preferences page and a rate-limited test endpoint. |
 | 7 | **legal** | `legal/business/`: drafts of the ToS, privacy policy, DPA (Art. 28 + SCC), subprocessors (taken from the code), security overview, pilot SLA, pilot order form and a CLA outreach plan. **All are drafts and need counsel.** |
 | 8 | **tasks** | Task assignees, priority, due date, project and workflow status (`core/tasks/work.ts`). Assigned and due-soon events (`events.ts`). Cross-lens search (`@holons/core/search`). Core commands `updateTask`, `assignTask`, `listMyTasks` and `search`. Wired into MCP (`task_assign`, `search`, work fields on `task_create` and `task_update`), Telegram, web and the kiosk task form, list and detail chips. |
@@ -100,9 +100,13 @@ refuse to start (this fails closed on purpose):
 - [ ] Confirm that the Node 22 used in CI matches the deploy runtimes.
 - [ ] Review the regenerated `pnpm-lock.yaml`.
 - [ ] Tenant relay:
-  - Decide how `deploy/relay/allowlist.txt` gets populated: a job that reads
-    each holon's `_members` log, or a signed membership feed.
   - Pin the strfry and node image tags and check that strfry is glibc-based.
+  - Generate and store the relay key (`RELAY_SECRET`); rotating it voids every
+    outstanding invite claim. Set `SIGNER_PUBKEY` once the tenant signer
+    exists, and list the first owner and the server/bot keys in
+    `bootstrap.txt`.
+  - Build the gateway image from the repository root (compose does this):
+    it imports `packages/holosphere`.
   - Nothing is deployed yet.
 - [ ] Backups:
   - Provision the off-site bucket, encryption key and credentials.

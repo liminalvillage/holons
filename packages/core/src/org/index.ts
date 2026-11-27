@@ -57,6 +57,8 @@ export {
   inviteEmail,
   inviteLanding,
   inviteLink,
+  inviteRelayTicket,
+  joinWithInvite,
   inviteStatus,
   listInvites,
   parseInviteLink,
