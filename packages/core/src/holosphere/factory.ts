@@ -109,8 +109,14 @@ export interface HoloSphereNostrOptions {
    * a list of URLs, or a predicate. Default none; a tenant profile sets it.
    */
   auth?: boolean | string[] | ((relayUrl: string) => boolean);
-  /** Signs the kind-22242 AUTH event (default: the instance key). */
+  /** Signs the relay-access events: kind-22242 AUTH and the NIP-43 join/leave (default: the instance key). */
   authSigner?: (template: { kind: number; created_at: number; tags: string[][]; content: string }) => unknown;
+  /**
+   * NIP-43: a ticket `{ claim, proof? }` (an invite link's relay claim, see
+   * `@holons/core/org` `inviteRelayTicket`) to join the tenant relay with on
+   * first connect, before any read or write.
+   */
+  claim?: { claim: string; proof?: string } | null;
 }
 
 /**

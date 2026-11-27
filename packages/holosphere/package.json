@@ -75,7 +75,9 @@
     "FEDERATION.md",
     "nostr-events.d.ts",
     "signing.d.ts",
-    "log.js"
+    "log.js",
+    "relay-access.js",
+    "relay-access.d.ts"
   ],
   "exports": {
     ".": {
@@ -103,6 +105,7 @@
     "./privacy.js": "./privacy.js",
     "./authority.js": "./authority.js",
     "./capabilities.js": "./capabilities.js",
+    "./relay-access.js": "./relay-access.js",
     "./store/sealed.js": "./store/sealed.js"
   },
   "repository": {

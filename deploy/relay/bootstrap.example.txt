@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Bootstrap members of this tenant relay: one Nostr pubkey (64 hex, not npub)
+# per line. Copy to bootstrap.txt (gitignored). Both the gateway and the
+# strfry write policy re-read it when it changes.
+#
+# Keep this list SHORT. Everyone else is a member because a holon's signed
+# `_members` log seats them, or because they joined with a NIP-43 claim
+# (an org invite link carries one). The gateway folds those itself.
+#
+# Include:
+#   - the first owner (the key that founds the organization holon: holons
+#     founded by a key listed here are the tenant's holons);
+#   - the tenant's bot/server key(s) (HOLOSPHERE_NSEC);
+#   - kiosk device keys that are not seated in a `_members` log.
+# The relay key (RELAY_SECRET) and the signer (SIGNER_PUBKEY) are added
+# automatically.
+#
+# 0000000000000000000000000000000000000000000000000000000000000000

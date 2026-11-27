@@ -5,16 +5,19 @@
   // Accepting an organization invitation. The token rides in the URL
   // fragment (never sent to a server); core/org signs the redemption with
   // it as the signed-in key, and the organization's admins seat that key.
+  // On a members-only tenant relay the fragment also carries a NIP-43 claim:
+  // core joins the relay with it first, so this key can read the invite.
   import { getContext, onMount } from 'svelte';
   import { page } from '$app/stores';
   import type { HoloSphere } from 'holosphere';
-  import { inviteLanding, inviteStatus, redeemInvite, type Invite, type Organization } from '@holons/core/org';
+  import { inviteLanding, inviteStatus, joinWithInvite, redeemInvite, type Invite, type Organization } from '@holons/core/org';
 
   const holosphere = getContext('holosphere') as HoloSphere;
 
   let org = $state<Organization | null>(null);
   let invite = $state<Invite | null>(null);
   let token = $state('');
+  let claim = $state('');
   let name = $state('');
   let loading = $state(true);
   let error = $state('');
@@ -25,8 +28,11 @@
   const inviteId = $derived($page.params.inviteId ?? '');
 
   onMount(async () => {
-    token = new URLSearchParams(location.hash.replace(/^#/, '')).get('token') ?? '';
+    const fragment = new URLSearchParams(location.hash.replace(/^#/, ''));
+    token = fragment.get('token') ?? '';
+    claim = fragment.get('claim') ?? '';
     try {
+      if (token && claim) await joinWithInvite(holosphere, { token, claim });
       const landing = await inviteLanding(holosphere, orgId, inviteId);
       org = landing?.organization ?? null;
       invite = landing?.invite ?? null;
@@ -41,7 +47,7 @@
     busy = true;
     error = '';
     try {
-      await redeemInvite(holosphere, { org: orgId, inviteId, token, name });
+      await redeemInvite(holosphere, { org: orgId, inviteId, token, claim: claim || null, name });
       done = true;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

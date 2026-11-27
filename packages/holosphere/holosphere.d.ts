@@ -6,6 +6,16 @@
 import type { Store, StoreAdapter, NostrEvent, WireRegistry } from './store/index.js';
 
 export type { Store, StoreAdapter, NostrEvent, StoreRecord, StoreSnapshot, StoreOp, WatchMeta, Cursor } from './store/index.js';
+import type { RelayTicket } from './relay-access.js';
+export type { RelayTicket };
+
+/** One relay's answer to a NIP-43 join or leave request. */
+export interface RelayAccessResult {
+  relay: string;
+  ok: boolean;
+  /** The relay's OK message: `info: …`, `duplicate: …`, `restricted: …`. */
+  message: string;
+}
 
 /**
  * Federation propagation options interface
@@ -503,8 +513,10 @@ interface HoloSphereConfig {
      * relay of the set), a list of relay URLs, or a predicate. Default none.
      */
     auth?: boolean | string[] | ((relayUrl: string) => boolean);
-    /** Signs the kind-22242 AUTH event (default: the instance key). */
+    /** Signs the relay-access events: kind-22242 AUTH and the NIP-43 join/leave (default: the instance key). */
     authSigner?: (template: { kind: number; created_at: number; tags: string[][]; content: string }) => Promise<NostrEvent> | NostrEvent;
+    /** NIP-43: a ticket to join the relays `auth` names on first connect (see relay-access.js). */
+    claim?: RelayTicket | null;
   };
   /** @deprecated ignored — the relay is the wire. */
   backend?: string;
@@ -645,6 +657,12 @@ declare class HoloSphere {
     getOutbox(): Promise<NostrEvent[]>;
     /** Resend the outbox now; resolves to how many events every relay now holds. */
     flushOutbox(): Promise<number>;
+    /** NIP-43: join the relays this instance authenticates to with a ticket; one result per relay that speaks NIP-43. */
+    joinRelays(ticket: RelayTicket): Promise<RelayAccessResult[]>;
+    /** NIP-43: ask those relays to revoke this key's access. */
+    leaveRelays(): Promise<RelayAccessResult[]>;
+    /** NIP-43: a fresh claim (kind 28935), targeted at `to` when given; null when no relay mints one for this key. */
+    requestRelayClaim(opts?: { to?: string | null }): Promise<{ relay: string; claim: string } | null>;
     getHolonName(holonId: string): Promise<string | null>;
 
     // Federation - v1 style

@@ -44,7 +44,7 @@ keys too.
 | Layer | Community (default) | Organisation tenant |
 | --- | --- | --- |
 | Relays | `wss://relay.holons.io`, `wss://relay.commonshub.dev` | the tenant's own relay only (`deploy/relay/`) |
-| Relay access | open | NIP-42 AUTH before any REQ or EVENT; allow-listed member keys only |
+| Relay access | open | NIP-42 AUTH before any REQ or EVENT; member keys only (the `_members` fold, NIP-43 joins, a bootstrap list) |
 | Record content | plaintext unless a holon locks a lens or card | every privatizable lens sealed (NIP-44) under a holon-wide key; a write that cannot be sealed is **refused** |
 | Federation (links, partner fan-out) | as each holon configures | off (`federate` throws, `propagate` skips partners) |
 | H3 scalespace (parent-hex climbs, home-hex mirrors) | on | off |
@@ -78,11 +78,11 @@ notes, inventory, roles …), its membership, and its activity patterns.
 
 | Adversary | Before (community) | With an `org` tenant |
 | --- | --- | --- |
-| Anyone on the internet | reads every record on the public relays | cannot connect usefully: REQ/EVENT need AUTH by an allow-listed key |
+| Anyone on the internet | reads every record on the public relays | cannot connect usefully: REQ/EVENT need AUTH by a member key. A non-member key may only talk NIP-46 to the tenant signer, or join with a claim |
 | Another tenant / community holon | reads everything; may federate | not on the relay; federation off |
 | Public Nostr clients | see projected events (profiles, calendars, listings) | nothing is projected |
 | Relay operator (us, if we host) | everything | ciphertext of sealed lenses, plus the metadata listed below |
-| A removed member | everything | what they already read; new writes use a rotated key (revocation is forward-only), and the relay refuses them once their key leaves the allow-list |
+| A removed member | everything | what they already read; new writes use a rotated key (revocation is forward-only). Once the `_members` log unseats them the relay drops them from its member set within a moment and closes their open connections |
 | A current member | everything in their holons | everything in their holons. The tenant relay does not partition between teams; holon keys do |
 | A compromised member device | everything that key can read | a revocable, expiring NIP-46 client key: the user key stays in the tenant signer (`docs/identity-custody.md`), and the signer enforces kinds, rate limits and an audit log |
 
@@ -126,14 +126,39 @@ reads everything its holons hold.
 
 - `strfry.conf`: strfry with 64 KB events, 20 REQs per connection, and
   negentropy off (negentropy would bypass the read gate).
-- `auth-gateway.mjs`: the only public listener. It sends a NIP-42 challenge
-  on connect, verifies the AUTH event (kind 22242, challenge, relay URL,
-  ±10 minutes, signature, allow-list), closes REQ/COUNT before AUTH, and
-  refuses EVENT before AUTH or from a non-member.
+- `auth-gateway.mjs`: the only public listener. It serves the NIP-11
+  document (`self` = the relay key, NIPs 42 and 43), sends a NIP-42
+  challenge on connect and verifies the AUTH event (kind 22242, challenge,
+  relay URL, ±10 minutes, signature). Any key may authenticate; membership
+  decides each message. Members read and write; a non-member may only send
+  NIP-46 (kind 24133) to the tenant signer and read the replies addressed to
+  it, and send NIP-43 join/leave requests. It enforces NIP-70 (a `-`-tagged
+  event only from the key that authenticated).
+- NIP-43 in the gateway (strfry has none): the 13534 member list and
+  8000/8001 changes, signed by the relay key; claims (28935) minted for
+  members whose rank may invite; joins (28934) with a claim; leaves (28936).
+- `membership.mjs`: the member set is bootstrap (`bootstrap.txt`, the relay
+  key, the signer) plus the seats of the tenant's holons' signed `_members`
+  logs plus NIP-43 joins, minus leaves. The gateway reads `_members` over its
+  own connection to strfry and folds it with holosphere's `buildTimeline`.
+  The holons that count are `MEMBER_HOLONS`, or those founded by a bootstrap
+  key, so a member cannot widen the relay by founding a holon. It fails
+  closed until the first fold completes, and persists to
+  `state/membership.json`.
 - `write-policy.mjs` + `policy.mjs`: strfry's write-policy plugin applying the
-  same membership rule a second time. NIP-17 gift wraps (signed by throwaway
-  keys) are accepted only when every recipient is a member.
-- `allowlist.txt`: member pubkeys. Both processes re-read it when it changes.
+  same rule a second time over the bootstrap list and the state file. NIP-17
+  gift wraps (signed by throwaway keys) are accepted only when every
+  recipient is a member. The relay's own NIP-43 kinds are accepted only from
+  the relay key.
+
+**Invites reach a members-only relay.** An org invite carries a NIP-43
+claim that the relay minted for the invite's one-off key
+(`@holons/core/org` `createInvite`). The invitee joins with it before
+anything else (`joinWithInvite`, `redeemInvite`). The invite token signs the
+claim proof for their key, so the claim is useless without the token and
+admits one key. The invitee can then read the invite and write the
+redemption before an admin seats them; the seat itself is still the
+admin's `acceptRedemptions`.
 
 The client side is `nostr.auth` in the relay transport
 (`packages/holosphere/relay-transport.js`). It answers a challenge only from
@@ -141,19 +166,21 @@ a relay it is configured for, because authenticating to a public relay would
 hand it our pubkey. It answers with the instance key or `nostr.authSigner`.
 It retries a REQ that was CLOSED or an EVENT that was refused with
 `auth-required:`. `restricted:` and `blocked:` are terminal and are not
-retried.
+retried. NIP-43 is there too: with `nostr.claim` the transport joins every
+relay it authenticates to that advertises NIP-43 on first connect, before
+any read or write; `joinRelays`, `leaveRelays` and `requestRelayClaim` do
+the same at runtime (`packages/holosphere/relay-access.js` holds the claim
+format).
 
 Tests: `packages/holosphere/test/relay-auth.test.js` (transport against a
 mock AUTH relay), `test/tenant-relay-gateway.test.js` (the real gateway in
-front of a plain relay), `test/privacy-holon-scope.test.js`, and the core
+front of a plain relay: membership fold, NIP-43 join/leave/claims, 13534,
+NIP-46 to the signer), `test/relay-access.test.js`, `test/privacy-holon-scope.test.js`, and the core
 specs in `src/tenant/`, `src/holosphere/factory.test.ts` and
 `src/holons/index.test.ts`.
 
 ## Not yet (follow-ups)
 
-- **Allow-list sync**: `allowlist.txt` is maintained by hand. It should be
-  generated from the tenant's `_members` logs, which needs a small job on the
-  relay host or a signed membership feed.
 - **Tag minimisation** (hashed `h`/`l`/`d` under a tenant key) needs a
   read-path redesign. It is a phase-1 decision.
 - **Per-team relay partitioning**: today the relay boundary is the tenant,

@@ -43,11 +43,21 @@
 // signer — on connect, and again when a REQ is CLOSED or an EVENT refused
 // with `auth-required:`. A relay `auth` does not name is never answered:
 // authenticating to a public relay would only hand it our pubkey.
+//
+// NIP-43 (relay access): a relay `auth` names that advertises NIP-43 in its
+// NIP-11 document can be JOINED with a claim (an invite code, see
+// relay-access.js). With `claim` configured the transport sends the kind-
+// 28934 join request on first connect, before any read or write;
+// `joinRelays(ticket)` does the same at runtime (an invite link opened after
+// start), `leaveRelays()` sends the kind-28936 leave, and
+// `requestClaim({ to })` asks the relay for a fresh claim (kind 28935) —
+// which it mints only for a member whose rank may invite.
 
 import { matchFilter } from 'nostr-tools/filter';
 import { normalizeURL } from 'nostr-tools/utils';
-import { buildEvent, getPublicKey, signEvent, HOLOSPHERE_KIND } from './nostr-events.js';
+import { buildEvent, getPublicKey, signEvent, verifyEvent, HOLOSPHERE_KIND } from './nostr-events.js';
 import { signRemote } from './remote-signer.js';
+import { NIP43_INVITE_KIND, joinRequestTemplate, leaveRequestTemplate, relayInfoUrl, supportsNip43, tagValue } from './relay-access.js';
 import { createProjector } from './projections.js';
 import { createReverseSync } from './reverse-sync.js';
 import { GLOBAL_HOLON } from './store/address.js';
@@ -207,7 +217,8 @@ export function createRelayTransport(holo, {
   trustedAuthors = null,
   reverseLookbackSec,
   // NIP-42: which relays to authenticate to (see `authPredicate`), and the
-  // signer for the kind-22242 event — by default the transport's own key.
+  // signer for the relay-access events (kind-22242 AUTH, NIP-43 join and
+  // leave) — by default the transport's own key.
   auth = false,
   authSigner = null,
   // A remote signer (remote-signer.js, NIP-46) in place of `privateKey`:
@@ -215,6 +226,9 @@ export function createRelayTransport(holo, {
   // companions are signed locally by holon/provider keys a remote session
   // does not hold).
   remoteSigner = null,
+  // NIP-43: a ticket `{ claim, proof? }` to join the relays `auth` names on
+  // first connect (see relay-access.js).
+  claim = null,
 } = {}) {
   if (!relays.length) throw new Error('relay-transport: at least one relay is required');
   if (!privateKey && !remoteSigner) throw new Error('relay-transport: a privateKey is required');
@@ -259,7 +273,7 @@ export function createRelayTransport(holo, {
 
   let pool = null;
   let closed = false;
-  const poolReady = (async () => {
+  const poolUp = (async () => {
     const mod = await loadPoolModule();
     // Node < 22 has no global WebSocket, and nostr-tools then reports every
     // publish as a connection failure — hand it the `ws` implementation. In
@@ -283,6 +297,76 @@ export function createRelayTransport(holo, {
     pool = new mod.SimplePool({ enableReconnect: true });
     return pool;
   })();
+
+  // ---- NIP-43 ------------------------------------------------------------------
+
+  const infos = new Map(); // relay URL → Promise<NIP-11 document | null>
+  /** A relay's NIP-11 document (cached once it answered), or null. */
+  function relayInfo(url) {
+    if (infos.has(url)) return infos.get(url);
+    const p = (async () => {
+      if (typeof fetch !== 'function') return null;
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = setTimeout(() => ctl?.abort(), syncTimeoutMs);
+      if (typeof timer?.unref === 'function') timer.unref();
+      try {
+        const res = await fetch(relayInfoUrl(url), { headers: { Accept: 'application/nostr+json' }, ...(ctl ? { signal: ctl.signal } : {}) });
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    infos.set(url, p);
+    p.then((doc) => { if (!doc) infos.delete(url); }).catch(() => infos.delete(url));
+    return p;
+  }
+
+  /** The relays of the set we authenticate to that speak NIP-43, with their documents. */
+  async function accessRelays() {
+    const out = [];
+    for (const url of relays) {
+      if (!authsTo(url)) continue;
+      const info = await relayInfo(url);
+      if (supportsNip43(info)) out.push({ url, info });
+    }
+    return out;
+  }
+
+  const signAccess = async (template) => (authSigner ? authSigner(template)
+    : remoteSigner ? signRemote(remoteSigner, template)
+    : signEvent(template, privateKey));
+
+  /** Publish one relay-access request to one relay: `{ relay, ok, message }`. */
+  async function sendAccess(p, url, template) {
+    try {
+      const event = await signAccess(template);
+      const [r] = await Promise.allSettled(p.publish([url], event, authParams));
+      const message = String(r.status === 'fulfilled' ? r.value ?? '' : r.reason?.message ?? r.reason ?? '');
+      return { relay: url, ok: r.status === 'fulfilled' && !UNREACHABLE.test(message), message };
+    } catch (e) {
+      return { relay: url, ok: false, message: String(e?.message ?? e) };
+    }
+  }
+
+  async function joinWith(p, ticket) {
+    if (!ticket?.claim) return [];
+    const results = [];
+    for (const { url } of await accessRelays()) {
+      const r = await sendAccess(p, url, joinRequestTemplate(ticket));
+      vlog('NIP-43 join', url, r.ok, r.message);
+      results.push(r);
+    }
+    return results;
+  }
+
+  // Reads and writes wait for the first-connect join, so the first REQ a
+  // newcomer sends already counts them as a member.
+  const poolReady = poolUp.then(async (p) => {
+    if (claim?.claim) await joinWith(p, claim).catch(() => []);
+    return p;
+  });
 
   const normHolon = (h) => (h === null || h === undefined || h === '' ? null : h);
   const wireHolon = (h) => (normHolon(h) === null ? GLOBAL_HOLON_TAG : String(h));
@@ -860,9 +944,55 @@ export function createRelayTransport(holo, {
     }
   }
 
+  /**
+   * NIP-43: join the relays we authenticate to that speak it, with a ticket
+   * `{ claim, proof? }`. Resolves to one `{ relay, ok, message }` per such
+   * relay (`info:` welcome, `duplicate:` already a member, `restricted:`
+   * refused); every pair is pulled again after an admission.
+   */
+  async function joinRelays(ticket) {
+    if (closed) return [];
+    const results = await joinWith(await poolUp, ticket);
+    if (results.some((r) => r.ok)) resync().catch(() => {});
+    return results;
+  }
+
+  /** NIP-43: ask the relays we authenticate to (that speak it) to revoke this key's access. */
+  async function leaveRelays() {
+    if (closed) return [];
+    const p = await poolUp;
+    const results = [];
+    for (const { url } of await accessRelays()) results.push(await sendAccess(p, url, leaveRequestTemplate()));
+    return results;
+  }
+
+  /**
+   * NIP-43: a fresh claim from the first relay that mints one for us (kind
+   * 28935, signed by the relay's NIP-11 `self`), targeted at `to` when given.
+   * Null when no relay speaks NIP-43 or none will mint for this key.
+   */
+  async function requestClaim({ to = null } = {}) {
+    if (closed) return null;
+    const p = await poolReady;
+    for (const { url, info } of await accessRelays()) {
+      const filter = { kinds: [NIP43_INVITE_KIND], ...(to ? { '#p': [String(to).toLowerCase()] } : {}) };
+      let events = [];
+      try { events = await p.querySync([url], filter, { maxWait: syncTimeoutMs, ...authParams }); } catch { events = []; }
+      const self = String(info.self).toLowerCase();
+      const hit = events.find((e) => e && e.kind === NIP43_INVITE_KIND && String(e.pubkey).toLowerCase() === self && verifyEvent(e) && tagValue(e, 'claim'));
+      if (hit) return { relay: url, claim: tagValue(hit, 'claim') };
+    }
+    return null;
+  }
+
   return {
     pubkey,
     relays: [...relays],
+    joinRelays,
+    leaveRelays,
+    requestClaim,
+    /** A relay's NIP-11 document, or null (cached once it answered). */
+    relayInfo,
     /** Relays this transport answered a NIP-42 challenge for (normalised URLs). */
     authenticatedRelays: () => [...authed],
     /** Does the transport authenticate to this relay (NIP-42)? */

@@ -23,6 +23,15 @@
  * The redemption is written by a key that is not seated yet, so an enforced
  * read holds it as pending; acceptRedemptions reads both views. Nobody can
  * redirect a redemption: the proof binds the key it seats.
+ *
+ * On a members-only tenant relay (deploy/relay/) a key that is not seated
+ * cannot even reach the relay to write its redemption. So an invite also
+ * carries a NIP-43 relay CLAIM (holosphere/relay-access.js): createInvite asks
+ * the relay for one targeted at the invite's key, and the link carries it
+ * next to the token. The invitee joins the relay with it (kind 28934) before
+ * anything else. The token signs the claim proof for their key, so the claim
+ * is useless without the token; a lapsed claim only stops the relay
+ * connection, never what the invite seats.
  */
 
 import type { HoloSphere } from 'holosphere';
@@ -31,6 +40,7 @@ import { schnorr } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { generateSecretKey } from 'nostr-tools/pure';
+import { signClaimProof, type RelayTicket } from 'holosphere/relay-access.js';
 import { normalizeEmail } from '../auth/magic-link.js';
 import type { EmailMessage, EmailTransport } from '../notifications/email.js';
 import { normalizePubkey } from '../users/keys.js';
@@ -101,17 +111,34 @@ export function whyNotRedeemable(invite: Invite | null | undefined, redemption: 
   return null;
 }
 
-/** The invite link: the token rides in the fragment, so it never reaches a server log. */
-export function inviteLink(baseUrl: string, org: string, inviteId: string, token: string): string {
+/**
+ * The invite link: the token (and the relay claim, when the tenant relay
+ * minted one) ride in the fragment, so they never reach a server log.
+ */
+export function inviteLink(baseUrl: string, org: string, inviteId: string, token: string, claim?: string | null): string {
   const base = String(baseUrl ?? '').replace(/\/+$/, '');
-  return `${base}/invite/${encodeURIComponent(org)}/${encodeURIComponent(inviteId)}#token=${token}`;
+  const extra = claim ? `&claim=${encodeURIComponent(claim)}` : '';
+  return `${base}/invite/${encodeURIComponent(org)}/${encodeURIComponent(inviteId)}#token=${token}${extra}`;
 }
 
 /** Read a link (or its fragment) back into its parts; null when it is not one. */
-export function parseInviteLink(link: string): { org: string; inviteId: string; token: string } | null {
-  const m = /\/invite\/([^/?#]+)\/([^/?#]+)[^#]*#(?:.*&)?token=([0-9a-fA-F]{64})/.exec(String(link ?? ''));
+export function parseInviteLink(link: string): { org: string; inviteId: string; token: string; claim?: string } | null {
+  const s = String(link ?? '');
+  const m = /\/invite\/([^/?#]+)\/([^/?#]+)[^#]*#(?:.*&)?token=([0-9a-fA-F]{64})/.exec(s);
   if (!m) return null;
-  return { org: decodeURIComponent(m[1]), inviteId: decodeURIComponent(m[2]), token: m[3].toLowerCase() };
+  const claim = /#(?:.*&)?claim=([^&]+)/.exec(s)?.[1];
+  return { org: decodeURIComponent(m[1]), inviteId: decodeURIComponent(m[2]), token: m[3].toLowerCase(), ...(claim ? { claim: decodeURIComponent(claim) } : {}) };
+}
+
+/**
+ * The NIP-43 ticket an invitee joins the tenant relay with: the link's claim
+ * (targeted at the invite key) plus the token's proof that `pubkey` may use it.
+ */
+export function inviteRelayTicket(token: string, claim: string, pubkey: string): RelayTicket {
+  if (!tokenPubkey(token)) throw new Error('inviteRelayTicket: not an invite token');
+  const key = normalizePubkey(pubkey);
+  if (!key) throw new Error('inviteRelayTicket: not a valid key');
+  return { claim, proof: signClaimProof(claim, key, token.toLowerCase()) };
 }
 
 const escapeHtml = (s: string) =>
@@ -200,6 +227,11 @@ export interface CreateInviteInput {
   now?: () => number;
   /** Injectable for specs. */
   secretKey?: Uint8Array;
+  /**
+   * The NIP-43 relay claim the link carries. Absent: asked from the tenant
+   * relay (targeted at the invite key); null: none.
+   */
+  relayClaim?: string | null;
 }
 
 export interface CreatedInvite {
@@ -207,6 +239,8 @@ export interface CreatedInvite {
   /** The secret: hand it to the invitee only (it is in the link). */
   token: string;
   link: string | null;
+  /** The tenant relay's NIP-43 claim for this invite (in the link), or null when no relay minted one. */
+  claim: string | null;
   emailed: boolean;
 }
 
@@ -246,7 +280,8 @@ export async function createInvite(hs: HoloSphere, org: string, input: CreateInv
   };
   await hs.put(org, INVITES_LENS, invite);
 
-  const link = input.baseUrl ? inviteLink(input.baseUrl, org, invite.id, token) : null;
+  const claim = input.relayClaim !== undefined ? input.relayClaim : await askRelayClaim(hs, invitePubkey);
+  const link = input.baseUrl ? inviteLink(input.baseUrl, org, invite.id, token, claim) : null;
   let emailed = false;
   if (input.transport) {
     if (!link) throw new Error('createInvite: a baseUrl is needed to mail the link');
@@ -254,7 +289,39 @@ export async function createInvite(hs: HoloSphere, org: string, input: CreateInv
     await input.transport.send({ to: email, ...body });
     emailed = true;
   }
-  return { invite, token, link, emailed };
+  return { invite, token, link, claim, emailed };
+}
+
+type RelayAccessResult = { relay: string; ok: boolean; message: string };
+type RelayAccessHost = HoloSphere & {
+  requestRelayClaim?: (opts: { to?: string | null }) => Promise<{ relay: string; claim: string } | null>;
+  joinRelays?: (ticket: RelayTicket) => Promise<RelayAccessResult[]>;
+};
+
+/** A claim from the tenant relay targeted at the invite key; null when no relay mints one (community relays, local-only). */
+async function askRelayClaim(hs: HoloSphere, invitePubkey: string): Promise<string | null> {
+  const host = hs as RelayAccessHost;
+  if (typeof host.requestRelayClaim !== 'function') return null;
+  try {
+    return (await host.requestRelayClaim({ to: invitePubkey }))?.claim ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Join the tenant relay with an invite link's claim, as this instance's key,
+ * so a newcomer can read the invite and write their redemption before they
+ * are seated. One `{ relay, ok, message }` per relay that speaks NIP-43;
+ * `[]` without a claim or such a relay.
+ */
+export async function joinWithInvite(hs: HoloSphere, input: { token: string; claim?: string | null }): Promise<RelayAccessResult[]> {
+  if (!input?.claim) return [];
+  const pubkey = normalizePubkey(String(hs.currentPubkey ?? ''));
+  if (!pubkey) throw new Error('joinWithInvite: sign in first');
+  const host = hs as RelayAccessHost;
+  if (typeof host.joinRelays !== 'function') return [];
+  return host.joinRelays(inviteRelayTicket(input.token, input.claim, pubkey));
 }
 
 /** One invite, normalized; null when absent. */
@@ -293,6 +360,8 @@ export interface RedeemInput {
   token: string;
   /** How the invitee wants to be called (shown to the admin). */
   name?: string;
+  /** The link's NIP-43 relay claim: the relay is joined with it first. */
+  claim?: string | null;
   now?: () => number;
 }
 
@@ -305,6 +374,12 @@ export async function redeemInvite(hs: HoloSphere, input: RedeemInput): Promise<
   if (!pubkey) throw new Error('redeemInvite: sign in first');
   const tokenPub = tokenPubkey(input?.token);
   if (!tokenPub) throw new Error('redeemInvite: the link is incomplete (no token)');
+  if (input.claim) {
+    const joined = await joinWithInvite(hs, { token: input.token, claim: input.claim });
+    if (joined.length && joined.every((r) => !r.ok)) {
+      throw new Error(`redeemInvite: the organization's relay refused the invite (${joined.map((r) => r.message).join('; ')})`);
+    }
+  }
   const now = (input.now ?? Date.now)();
   const invite = await readInvite(hs, input.org, input.inviteId);
   if (invite) {

@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
 import type { HoloSphere } from 'holosphere';
+import { verifyClaimProof } from 'holosphere/relay-access.js';
 import { createHoloSphere } from '../holosphere/factory.js';
 import { testKey } from '../protocol/testing.js';
 import {
@@ -15,8 +16,10 @@ import {
   listOrgMembers,
   myRank,
   orgModules,
+  joinWithInvite,
   parseInviteLink,
   readOrganization,
+  readRedemptions,
   readSettings,
   readTeams,
   redeemInvite,
@@ -153,6 +156,36 @@ describe('invites', () => {
     expect((await listInvites(h, org.id, 3_000))[0].state).toBe('accepted');
     // Running again changes nothing.
     expect((await acceptRedemptions(h, org.id, () => 4_000)).accepted).toEqual([]);
+  });
+
+  it('rides a NIP-43 relay claim: minted for the invite key, joined with the token proof before redeeming', async () => {
+    const h = instance();
+    const org = await createOrganization(h, { name: 'Acme' });
+    // A local-only instance has no tenant relay: no claim, the link is as before.
+    const plain = await createInvite(h, org.id, { email: 'p@b.co', baseUrl: 'https://app.example' });
+    expect(plain.claim).toBeNull();
+    expect(plain.link).not.toContain('claim=');
+
+    // On a tenant relay the relay mints a claim targeted at the invite key.
+    const ask = vi.spyOn(h, 'requestRelayClaim').mockResolvedValue({ relay: 'wss://relay.acme.example', claim: 'h43.1.claim' });
+    const created = await createInvite(h, org.id, { email: 'n@b.co', baseUrl: 'https://app.example' });
+    expect(ask).toHaveBeenCalledWith({ to: created.invite.invitePubkey });
+    expect(created.claim).toBe('h43.1.claim');
+    const parsed = parseInviteLink(created.link!)!;
+    expect(parsed.claim).toBe('h43.1.claim');
+
+    await as(h, stranger);
+    const joins = vi.spyOn(h, 'joinRelays').mockResolvedValue([{ relay: 'wss://relay.acme.example', ok: false, message: 'restricted: that invite code is expired.' }]);
+    await expect(redeemInvite(h, parsed)).rejects.toThrow(/relay refused the invite.*expired/);
+    const ticket = joins.mock.calls[0][0];
+    expect(ticket.claim).toBe('h43.1.claim');
+    expect(verifyClaimProof('h43.1.claim', stranger.pk, ticket.proof!, created.invite.invitePubkey)).toBe(true);
+
+    joins.mockResolvedValue([{ relay: 'wss://relay.acme.example', ok: true, message: 'info: welcome' }]);
+    expect(await joinWithInvite(h, { token: parsed.token, claim: parsed.claim })).toEqual([{ relay: 'wss://relay.acme.example', ok: true, message: 'info: welcome' }]);
+    expect(await joinWithInvite(h, { token: parsed.token })).toEqual([]);
+    await redeemInvite(h, parsed);
+    expect((await readRedemptions(h, org.id)).map((r) => r.pubkey)).toContain(stranger.pk);
   });
 
   it('lets a team manager invite into their team only, and leaves the org seat to a steward', async () => {
