@@ -206,6 +206,26 @@ describe('tenant relay membership (fold + joins + state file)', () => {
     expect(again.claim('a'.repeat(32))).toMatchObject({ by: alice.pk, usedBy: outsider.pk });
   });
 
+  test('a NIP-43 join is spent when a member manager removes the key after it joined', () => {
+    const m = createMembership({ bootstrap: () => new Set([owner.pk]), relayPubkey: relay.pk });
+    const t = nowSec() - 100;
+    m.ingest(membersOp(owner.sk, { op: 'genesis' }, t));
+    m.ingest(membersOp(owner.sk, { op: 'add', pubkey: bob.pk, role: 'member' }, t + 1));
+    m.fold();
+    m.join(outsider.pk, 'b'.repeat(32));
+    // A plain member's removal does not count; nor does one dated before the join.
+    m.ingest(membersOp(bob.sk, { op: 'remove', pubkey: outsider.pk }, nowSec() + 1));
+    m.ingest(membersOp(owner.sk, { op: 'remove', pubkey: outsider.pk }, t + 2));
+    m.fold();
+    expect(m.isMember(outsider.pk)).toBe(true);
+    m.ingest(membersOp(owner.sk, { op: 'add', pubkey: outsider.pk, role: 'member' }, nowSec() + 2));
+    m.fold();
+    expect(m.isMember(outsider.pk)).toBe(true);
+    m.ingest(membersOp(owner.sk, { op: 'remove', pubkey: outsider.pk }, nowSec() + 3));
+    m.fold();
+    expect(m.isMember(outsider.pk)).toBe(false);
+  });
+
   test('MEMBER_HOLONS names the holons that count', () => {
     const m = createMembership({ bootstrap: () => new Set(), relayPubkey: relay.pk, holons: ['holon_bobsown'] });
     m.ingest(membersOp(owner.sk, { op: 'genesis' }, 1));

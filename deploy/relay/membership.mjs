@@ -19,6 +19,10 @@
 //     founded by a bootstrap key (the organization the first owner
 //     founded, and its teams when they were). A member cannot widen the
 //     relay by founding a holon of their own.
+//   - a NIP-43 join is a bridge until the organization decides: once a key
+//     that may manage members (an org admin, a team manager) removes the
+//     joined key in a folded `_members` log after it joined, the join is
+//     spent — offboarding a member takes their relay access with it.
 //   - claims the relay minted (kind 28935) are remembered here so each is
 //     used by one key only.
 //
@@ -83,6 +87,8 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
   const envelopes = new Map();
   /** pubkey → { rank, seatAt } over the folded holons */
   let folded = new Map();
+  /** pubkey → newest removal by a member manager in a folded holon (unix s) */
+  let removedAt = new Map();
   let foldedOnce = false;
   let members = new Set();
   let previous = new Set(state.members);
@@ -102,7 +108,9 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
     }
     for (const [pk, j] of Object.entries(state.joined)) {
       const leftAt = Number(state.left[pk]) || 0;
-      if (!leftAt || Number(j?.at) > leftAt) out.add(pk);
+      if (leftAt && Number(j?.at) <= leftAt) continue;
+      if ((removedAt.get(pk) ?? 0) >= Number(j?.at)) continue; // offboarded after joining
+      out.add(pk);
     }
     return out;
   }
@@ -150,6 +158,7 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
   function fold() {
     const boot = staticKeys();
     const next = new Map();
+    const removals = new Map();
     for (const [holon, m] of envelopes) {
       const events = [...m.values()];
       const tl = buildTimeline(events);
@@ -162,6 +171,11 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
         if (!it) continue;
         const pk = it.op === 'genesis' ? lower(e.pubkey) : it.op === 'add' ? lower(it.pubkey) : null;
         if (pk && (seatAt.get(pk) ?? 0) < e.created_at) seatAt.set(pk, e.created_at);
+        // A removal by a key that may manage members at that instant.
+        if (it.op === 'remove' && HEX64.test(lower(it.pubkey)) && rankMayInvite(tl.rankAt(e.pubkey, e.created_at))) {
+          const r = lower(it.pubkey);
+          if ((removals.get(r) ?? 0) < e.created_at) removals.set(r, e.created_at);
+        }
       }
       const seated = new Map(tl.currentRanks());
       seated.set(tl.genesisPub, 'owner');
@@ -174,6 +188,7 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
       }
     }
     folded = next;
+    removedAt = removals;
     foldedOnce = true;
     return settle();
   }
