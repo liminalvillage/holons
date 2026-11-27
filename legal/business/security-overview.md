@@ -44,7 +44,10 @@ and what each exposes:
   user keys. **Metadata is public to anyone who can reach the relay**: which
   holon and lens a record belongs to, its id, the signing public keys and
   timestamps, the member roster and roles, member profiles, governance logs,
-  group names and traffic patterns. Federation and public projections are
+  group names and traffic patterns. It also includes the organization record
+  and team tree (names, descriptions, leads), a public registry entry (name
+  and purpose) for the organization and each team, the key and chosen name of
+  each person who redeemed an invite, and fund allocation logs. Federation and public projections are
   off unless the tenant enables them. Offboarding revokes the person's
   signing key at the signer; it does not erase what they already read or the
   ciphertext on the relay. `[[VERIFY: wording with counsel; the Terms of

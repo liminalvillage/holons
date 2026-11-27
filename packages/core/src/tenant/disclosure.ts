@@ -17,7 +17,21 @@ export interface TierDisclosure {
   encrypted: string[];
   /** What stays visible to the relay operator and to anyone who can read the relay. */
   visible: string[];
+  /**
+   * Every lens a shared-tier instance writes in the clear: the lenses that can
+   * never be sealed, the append-only logs and the global holon registry
+   * (a spec keeps this in step with core's lists).
+   */
+  plainLenses: string[];
 }
+
+/** See `TierDisclosure.plainLenses`. */
+export const SHARED_TIER_PLAIN_LENSES: readonly string[] = Object.freeze([
+  // never private (privacy/types NEVER_PRIVATE_LENSES)
+  'settings', '_vault', '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims', 'inviteredemptions',
+  // append-only logs (holosphere/factory APPEND_LENSES)
+  '_policy', '_checkpoints', 'flow_claims', 'flow_mints', 'flow_rights', 'governance_votes',
+]);
 
 export function sharedTierDisclosure(tenant: TenantProfile): TierDisclosure | null {
   if (tenant.edition !== 'org' || tenant.relayMode !== 'shared') return null;
@@ -31,11 +45,15 @@ export function sharedTierDisclosure(tenant: TenantProfile): TierDisclosure | nu
     ],
     visible: [
       'Which holon and which lens a record belongs to, its record id, the namespace, who signed it and when (event tags, pubkeys and timestamps).',
-      'Lenses that cannot be sealed because membership and authority are checked from them: settings, members (the roster and roles), key vault (wrapped keys only), member profiles (names, avatars) and the protocol logs.',
+      'Lenses that cannot be sealed because membership and authority are checked from them: settings (including the organization record and the team tree: names, descriptions, leads), members (the roster and roles), key vault (wrapped keys only), member profiles (names, avatars) and the protocol logs.',
+      'The global holon registry: the name and purpose of the organization and of each team, in a public index anyone can list.',
+      'Invite redemptions: the key of each person who accepted an invite and the name they chose (never the invite email or token).',
+      'Append-only logs: fund allocation claims, mints and rights, and governance votes, if those modules are used.',
       'Protocol events published directly: group state and its name, join requests, and the recipient of direct messages.',
       'Traffic patterns: event sizes, timing and which keys connect.',
       'Anyone on the internet can connect to a shared relay and read this metadata. Nothing is published to the wider Nostr network (federation, scalespace and public projections are off) unless an admin enables it.',
     ],
+    plainLenses: [...SHARED_TIER_PLAIN_LENSES],
   };
 }
 
