@@ -56,3 +56,6 @@ holosphere-store*/
 # ── Generated API docs ────────────────────────────────────────────────────
 docs/api/*
 .codex/
+
+# Local Business edition state (dev secrets, signer store) — scripts/dev-business.mjs
+.business-dev/
