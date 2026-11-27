@@ -35,6 +35,7 @@ import { assertNamespaceAllowed, defaultEnv, type EnvLike } from './env.js';
 import { tenantHoloSphereConfig } from '../tenant/policy.js';
 import { ensureHolonSealed } from '../privacy/audience.js';
 import type { TenantProfile } from '../tenant/profile.js';
+import type { RemoteSigner } from './signers.js';
 
 /**
  * Every append-only lens core writes (kind 1808): the protocol's own logs
@@ -121,6 +122,14 @@ export interface CreateHoloSphereOptions {
   /** Private key as hex string or raw bytes. Resolved by the caller. */
   privateKey?: Uint8Array | string | null;
   /**
+   * A remote signer in place of `privateKey` (org edition: the tenant's
+   * NIP-46 signer through `remoteSignerFromBunker`). The secret key never
+   * enters this process; writes, `_members` ops, logs, AUTH, the vault and
+   * key grants all sign or decrypt through it. Standard-kind projections
+   * are off for such an instance.
+   */
+  signer?: RemoteSigner | null;
+  /**
    * Relay URLs — the wire. An instance without relays is local-only
    * (tests, offline tooling). Resolve with `resolveRelays(env)`.
    */
@@ -202,7 +211,7 @@ export function createHoloSphere(options: CreateHoloSphereOptions): HoloSphere;
 export function createHoloSphere(
   options: CreateHoloSphereOptions
 ): HoloSphere | Promise<HoloSphere> {
-  const { appName, privateKey, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce, tenant } = options;
+  const { appName, privateKey, signer, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, appendLenses, enforce, tenant } = options;
   assertNamespaceAllowed(appName, options.env ?? defaultEnv());
 
   // The tenant profile governs the wire: its relays (an explicit list still
@@ -271,7 +280,8 @@ export function createHoloSphere(
     : {};
   const config: Record<string, unknown> = {
     appName,
-    ...(privateKey !== undefined ? { privateKey } : {}),
+    ...(privateKey !== undefined && !signer ? { privateKey } : {}),
+    ...(signer ? { signer } : {}),
     ...(relays ? { relays } : {}),
     ...(storeCfg ? { store: storeCfg } : {}),
     ...(nostr ? { nostr } : {}),
