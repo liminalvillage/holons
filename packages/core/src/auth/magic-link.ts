@@ -91,7 +91,6 @@ export function safeReturnTo(raw: unknown): string | undefined {
   // Browsers read `\` as `/` and drop tabs and newlines, so `/\evil.com` and
   // `/\t/evil.com` resolve to another origin. Refuse both, then make sure
   // the path really stays on this origin.
-  // eslint-disable-next-line no-control-regex
   if (/[\\\u0000-\u001f\u007f]/.test(raw)) return undefined;
   try {
     if (new URL(raw, 'https://origin.invalid').origin !== 'https://origin.invalid') return undefined;
