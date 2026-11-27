@@ -64,7 +64,6 @@ describe("shared-tier offboarding", () => {
         identity: email,
         target: MEMBER,
         seats,
-      joined,
         joined,
       }),
     ).rejects.toMatchObject({ status: 409 });
@@ -75,7 +74,6 @@ describe("shared-tier offboarding", () => {
         identity: email,
         target: GONE,
         seats,
-      joined,
         joined,
       }),
     ).rejects.toBeInstanceOf(OffboardRefused);
@@ -85,7 +83,6 @@ describe("shared-tier offboarding", () => {
         identity: keyed,
         target: GONE,
         seats,
-      joined,
         joined,
       }),
     ).rejects.toMatchObject({ status: 403 });
@@ -95,7 +92,6 @@ describe("shared-tier offboarding", () => {
         identity: email,
         target: "nope",
         seats,
-      joined,
         joined,
       }),
     ).rejects.toMatchObject({ status: 400 });
