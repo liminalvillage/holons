@@ -14,9 +14,20 @@
 import type { HoloSphere } from 'holosphere';
 import { maySeat } from 'holosphere/capabilities.js';
 import { nextMembersAt } from '../protocol/membership.js';
+import { sync as syncPrivacy } from '../privacy/audience.js';
 import type { RbacRole } from './types.js';
 
 type AuthorityHost = HoloSphere & { _readAuthority?: { invalidate(holon?: string): void } };
+
+/**
+ * A seat change moves the holon's sealed scopes with it: a new member gets
+ * every key this instance manages, a removed one loses them (the same rule
+ * `@holons/core/holons` applies to community rosters). Fire-and-forget — the
+ * seat is done; the keys follow as the relay allows.
+ */
+function afterSeatChange(hs: HoloSphere, holon: string): void {
+  syncPrivacy(hs, holon).catch((e) => console.warn('[org] privacy sync after seat change failed:', (e as Error)?.message));
+}
 
 /** Every seat in a holon → its rank (lowercase keys). */
 export async function seatsOf(hs: HoloSphere, holon: string): Promise<Map<string, RbacRole>> {
@@ -52,6 +63,7 @@ export async function seatKey(hs: HoloSphere, holon: string, pubkey: string, ran
   if (have) await hs.removeMember(holon, key, { at });
   await hs.addMember(holon, key, rank, { at: have ? at + 1 : at });
   (hs as AuthorityHost)._readAuthority?.invalidate?.(holon);
+  afterSeatChange(hs, holon);
   return true;
 }
 
@@ -66,6 +78,7 @@ export async function unseatKey(hs: HoloSphere, holon: string, pubkey: string): 
   if (why) throw new Error(`unseatKey: ${why}`);
   await hs.removeMember(holon, key, { at: await nextMembersAt(hs, holon) });
   (hs as AuthorityHost)._readAuthority?.invalidate?.(holon);
+  afterSeatChange(hs, holon);
   return true;
 }
 
