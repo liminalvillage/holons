@@ -47,7 +47,7 @@ export function rankMayInvite(rank) {
 }
 
 function emptyState() {
-  return { v: 1, joined: {}, left: {}, claims: {}, members: [] };
+  return { v: 1, joined: {}, left: {}, claims: {}, genesis: {}, members: [] };
 }
 
 function readState(path) {
@@ -59,6 +59,7 @@ function readState(path) {
       joined: raw?.joined && typeof raw.joined === 'object' ? raw.joined : {},
       left: raw?.left && typeof raw.left === 'object' ? raw.left : {},
       claims: raw?.claims && typeof raw.claims === 'object' ? raw.claims : {},
+      genesis: raw?.genesis && typeof raw.genesis === 'object' ? raw.genesis : {},
       members: Array.isArray(raw?.members) ? raw.members.map(lower).filter((k) => HEX64.test(k)) : [],
     };
   } catch {
@@ -119,7 +120,7 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
     if (!stateFile) return;
     const t = now();
     for (const [n, c] of Object.entries(state.claims)) if (Number(c?.exp) <= t) delete state.claims[n];
-    const body = { v: 1, relay, updatedAt: t, members: [...members].sort(), joined: state.joined, left: state.left, claims: state.claims };
+    const body = { v: 1, relay, updatedAt: t, members: [...members].sort(), joined: state.joined, left: state.left, claims: state.claims, genesis: state.genesis };
     mkdirSync(dirname(stateFile), { recursive: true });
     const tmp = `${stateFile}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`);
@@ -154,6 +155,40 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
     return true;
   }
 
+  /**
+   * Who founded a holon, as the fold counts it. `buildTimeline` alone takes
+   * the EARLIEST genesis envelope, and `created_at` is the author's to pick:
+   * any member could post a backdated genesis and re-found the organization
+   * (owning it under MEMBER_HOLONS, or dropping every seat out of the
+   * default scope). So the founder is pinned: the first one this relay
+   * recorded (persisted), else the earliest genesis by a bootstrap key, else
+   * (MEMBER_HOLONS only) the earliest genesis seen.
+   */
+  function founderOf(holon, events, boot = staticKeys()) {
+    const pinned = state.genesis[holon];
+    if (pinned && HEX64.test(lower(pinned))) return lower(pinned);
+    const geneses = events
+      .filter((e) => eventToItem(e)?.op === 'genesis')
+      .sort((a, b) => (a.created_at - b.created_at) || (a.id < b.id ? -1 : 1));
+    const byBoot = geneses.find((e) => boot.has(lower(e.pubkey)));
+    if (byBoot) return lower(byBoot.pubkey);
+    if (named && named.has(holon) && geneses.length) return lower(geneses[0].pubkey);
+    return null;
+  }
+
+  /** The founder of a holon this relay knows of (in scope or not), or null. */
+  function genesisOf(holon) {
+    const pinned = state.genesis[holon];
+    if (pinned && HEX64.test(lower(pinned))) return lower(pinned);
+    const m = envelopes.get(holon);
+    if (!m) return null;
+    const events = [...m.values()];
+    const founder = founderOf(holon, events);
+    if (founder) return founder;
+    const g = buildTimeline(events).genesisPub;
+    return g ? lower(g) : null;
+  }
+
   /** Fold every holon in scope into seats, then settle. */
   function fold() {
     const boot = staticKeys();
@@ -161,9 +196,12 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
     const removals = new Map();
     for (const [holon, m] of envelopes) {
       const events = [...m.values()];
-      const tl = buildTimeline(events);
+      const founder = founderOf(holon, events, boot);
+      if (!founder) continue;
+      const tl = buildTimeline(events, founder);
       if (!tl.genesisPub) continue;
       if (named ? !named.has(holon) : !boot.has(lower(tl.genesisPub))) continue;
+      if (!state.genesis[holon]) state.genesis[holon] = founder;
       // When each key was last seated here (the genesis author: its genesis).
       const seatAt = new Map();
       for (const e of events) {
@@ -208,6 +246,8 @@ export function createMembership({ bootstrap, stateFile, relayPubkey, signerPubk
     allow: () => new Set(members),
     isMember: (pk) => members.has(lower(pk)),
     isBootstrap: (pk) => staticKeys().has(lower(pk)),
+    /** The founder (genesis author) the fold counts for `holon`, or null. */
+    genesisOf,
     /** The ranks a key holds across the folded holons. */
     ranksOf: (pk) => [...(folded.get(lower(pk))?.ranks ?? [])],
     /** May this key ask the relay for claims (kind 28935)? */

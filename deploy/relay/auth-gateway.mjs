@@ -62,7 +62,7 @@ import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AUTH_KIND, NIP43_INVITE_KIND, NIP43_JOIN_KIND, NIP43_LEAVE_KIND, guestReadVerdict, isSignerTraffic, loadKeyList, writeVerdict } from './policy.mjs';
 import { createMembership } from './membership.mjs';
-import { generateSecretKey, getPublicKey, signEvent, verifyEvent as hsVerifyEvent } from '../../packages/holosphere/nostr-events.js';
+import { eventToItem, generateSecretKey, getPublicKey, signEvent, verifyEvent as hsVerifyEvent } from '../../packages/holosphere/nostr-events.js';
 import {
   NIP43_ADD_KIND, NIP43_MEMBERS_KIND, NIP43_REMOVE_KIND, REQUEST_WINDOW_SEC,
   isProtected, mintClaim, tagValue, verifyClaim, verifyClaimProof,
@@ -208,10 +208,12 @@ export function startGateway({
       for (const k of added) publishChange(NIP43_ADD_KIND, k);
       for (const k of removed) publishChange(NIP43_REMOVE_KIND, k);
       publishMembers(members);
-      // A key that is no longer a member keeps nothing open here.
+      // A key that is no longer a member keeps nothing open here — including
+      // a connection that authenticated as it and then as another key: the
+      // subscriptions it opened as a member would otherwise keep streaming.
       const gone = new Set(removed);
       for (const [sock, c] of conns) {
-        if (c.pubkey && gone.has(c.pubkey)) {
+        if ([...c.keys].some((k) => gone.has(k))) {
           try { sock.send(JSON.stringify(['NOTICE', 'restricted: this key is no longer a member of this relay'])); } catch { /* closing */ }
           sock.close(4003, 'membership revoked');
         }
@@ -268,6 +270,10 @@ export function startGateway({
     const rec = membership.claim(v.claim.nonce);
     if (!rec) return [false, 'restricted: that is an invalid invite code.'];
     if (rec.usedBy && rec.usedBy !== author) return [false, 'restricted: that invite code has already been used.'];
+    // A claim speaks for the key that asked for it: once that key may no
+    // longer invite (removed, demoted), its unspent claims admit nobody — or
+    // an offboarded manager could come back with codes minted beforehand.
+    if (!rec.usedBy && !membership.mayInvite(rec.by)) return [false, 'restricted: that invite code was withdrawn.'];
     const to = v.claim.to;
     if (to && to !== author && !verifyClaimProof(claim, author, tagValue(evt, 'proof'), to)) {
       return [false, 'restricted: that invite code is for another key.'];
@@ -275,6 +281,25 @@ export function startGateway({
     membership.join(author, v.claim.nonce);
     log('joined', author.slice(0, 8));
     return [true, `info: welcome to ${publicUrl}!`];
+  }
+
+  /**
+   * A `_members` genesis for a holon this relay already knows a founder of
+   * is refused: readers fold the EARLIEST genesis, and `created_at` is the
+   * author's to pick, so a backdated one would re-found the holon.
+   */
+  function genesisVerdict(evt) {
+    if (evt.kind !== 30078 || tagValue(evt, 'l') !== '_members') return '';
+    if (namespace && tagValue(evt, 'n') !== namespace) return '';
+    let item = null;
+    try { item = eventToItem(evt); } catch { item = null; }
+    if (item?.op !== 'genesis') return '';
+    const holon = tagValue(evt, 'h');
+    if (!holon) return '';
+    if (!membership.ready()) return 'restricted: membership is still loading; try again shortly';
+    const founder = membership.genesisOf(holon);
+    if (founder && founder !== lower(evt.pubkey)) return 'blocked: this holon already has a founder';
+    return '';
   }
 
   function leaveVerdict(evt, pubkey) {
@@ -316,7 +341,7 @@ export function startGateway({
 
   wss.on('connection', (client) => {
     const challenge = randomBytes(16).toString('hex');
-    const conn = { pubkey: null, subs: new Map() };
+    const conn = { pubkey: null, keys: new Set(), subs: new Map() };
     conns.set(client, conn);
     const pending = [];
     const up = new WebSocket(upstream);
@@ -341,7 +366,7 @@ export function startGateway({
       switch (type) {
         case 'AUTH': {
           const why = authVerdict(a, { challenge, relayUrl: publicUrl });
-          if (!why) conn.pubkey = lower(a.pubkey);
+          if (!why) { conn.pubkey = lower(a.pubkey); conn.keys.add(conn.pubkey); }
           send(['OK', a?.id ?? '', !why, why]);
           return;
         }
@@ -398,7 +423,7 @@ export function startGateway({
             send(['OK', id, false, conn.pubkey ? 'restricted: this key is not a member of this relay' : 'auth-required: authenticate to publish here']);
             return;
           }
-          const why = writeVerdict(evt, membership.allow(), { signer, relay: relayPubkey });
+          const why = writeVerdict(evt, membership.allow(), { signer, relay: relayPubkey }) || genesisVerdict(evt);
           if (why) { send(['OK', id, false, why]); return; }
           toUp(raw.toString());
           return;
