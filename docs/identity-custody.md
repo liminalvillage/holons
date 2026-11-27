@@ -293,7 +293,10 @@ authenticates (NIP-42) as `SIGNER_PUBKEY`.
 - **Offboarding.** `POST /v1/subjects/suspend {subject}` or `{pubkey}` (core
   `SignerControlClient.suspendPubkey`) revokes every client and refuses new
   ones. `/v1/subjects/resume` undoes it. Removing the seat from `_members`
-  remains the org admin's step; the signer cannot write it.
+  remains the org admin's step; the signer cannot write it. That removal is
+  enough on its own on a NIP-43 tenant relay: the gateway drops the key from
+  its member list and publishes kind 8001, and the signer, which follows
+  8001 from the relay key, revokes every client of that key at once.
 - **Rotation.** `POST /v1/subjects/rotate {subject}` mints a new random key,
   keeps the old one sealed under `previous`, ends the subject's sessions, and
   returns `{ from, to, proof }`. `proof` is a key-rotation proof signed by the

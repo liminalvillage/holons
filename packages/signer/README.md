@@ -99,8 +99,9 @@ limit.
 
 - **Kinds per role.** The table is `@holons/core/auth` `SIGNER_ROLE_KINDS`.
   The default is what Holons writes: 30078, 1808, 13/14/1059 (NIP-17),
-  22242, 24133, 0, 31923, 31925, 30402, 30003, 9021 and 5. Viewers get
-  22242, 24133, 30078, 13, 0 and 5. Override with `SIGNER_ROLE_KINDS` (JSON).
+  22242, 24133, 0, 31923, 31925, 30402, 30003, 9021, 5 and the NIP-43 relay
+  join/leave requests 28934/28936. Viewers get 22242, 24133, 30078, 13, 0, 5,
+  28934 and 28936. Override with `SIGNER_ROLE_KINDS` (JSON).
 - **Rate limits.** `SIGNER_RATE_PER_MIN` per client (default 240) and
   `SIGNER_SUBJECT_RATE_PER_MIN` per subject (default 600).
 - **Grants.** A client key belongs to one subject. Its secret is single-use:
@@ -108,6 +109,13 @@ limit.
   `SIGNER_MAX_CLIENT_TTL_S`, default 7 days), on revoke, on NIP-46 `logout`,
   or when its subject is suspended.
 - **NIP-04 is refused.** NIP-44 only.
+- **NIP-43 offboarding.** The bunker follows the tenant relay's kind-8001
+  "member removed" events (signed by the relay key, NIP-11 `self`). When one
+  names a key the signer holds, every client of that subject is revoked at
+  once, so a removed member's open tabs stop signing. The relay key is read
+  from NIP-11 when the relay lists NIP-43; `SIGNER_RELAY_PUBKEY` pins it, and
+  `SIGNER_RELAY_PUBKEY=off` turns this off. Revoking is not suspending: the
+  person can still sign in, but the relay no longer admits that key.
 
 ## Control API
 
@@ -139,7 +147,9 @@ members:
   `p=<client>`;
 - let a client read kind 24133 events tagged `p=<itself>`.
 
-The bunker authenticates (NIP-42) as `SIGNER_PUBKEY`.
+The bunker authenticates (NIP-42) as `SIGNER_PUBKEY`. `deploy/relay`'s
+NIP-43 gateway implements this contract and always counts `SIGNER_PUBKEY` as
+a member.
 
 ## Run
 

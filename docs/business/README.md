@@ -150,14 +150,51 @@ refuse to start (this fails closed on purpose):
 - [ ] Signer migration: build the subject list, run `holons-signer import`,
       switch the web server, then destroy `NOSTR_DERIVATION_SECRET` (runbook
       in `docs/identity-custody.md`).
-- [ ] Gateway: carry NIP-46 (kind 24133 to/from `SIGNER_PUBKEY`) for client
-      keys that are not members (the relay contract).
-- [ ] Wire offboarding into `/admin`: removing a member should also call the
-      signer's suspend (`suspendPubkey`). Wire per-user rotation: call
-      `/v1/subjects/rotate`, then `reseatRotatedKeyEverywhere` with an
-      owner/admin key.
+- [x] Gateway carries NIP-46 (kind 24133 to/from `SIGNER_PUBKEY`) for client
+      keys that are not members, and NIP-43 membership replaced the
+      hand-edited allow-list (`deploy/relay/`).
+- [x] Offboarding is standard-based: removing a member's `_members` seat
+      makes the gateway drop the key and publish NIP-43 kind 8001; the signer
+      follows 8001 and revokes that key's clients. `suspendPubkey` (refuse new
+      sign-ins too) is still not wired into `/admin` — decide whether removal
+      should also suspend.
+- [ ] Wire per-user rotation: call `/v1/subjects/rotate`, then
+      `reseatRotatedKeyEverywhere` with an owner/admin key, then
+      `privacy.sync`.
 - [ ] Multi-instance signer: a DB `SignerStore` (schema in the signer README)
-      and a shared rate limiter.
+      and a shared rate limiter and nonce cache.
+- [ ] Decide whether the signer should be told the member's real org role
+      (every web authorization uses `member` today).
+- [ ] Hosting: the user asked for DigitalOcean. Nothing is deployed. Notes in
+      `packages/signer/README.md` and `deploy/relay/README.md`: relay and
+      signer on one droplet or two in one VPC, the signer's control API on
+      the VPC address only, its store on an encrypted volume, the KEK in a
+      root-only EnvironmentFile (DigitalOcean has no customer-managed KMS),
+      TLS in front of the gateway, Managed PostgreSQL once a DB store exists.
+- [ ] Docker: the gateway image (repository-root build context, shared
+      `relay-state` volume) has not been built or run.
+
+### Custody and membership: how they fit (integrated on `business`)
+
+- **Keys:** one per user in the tenant NIP-46 signer, envelope-encrypted under
+  a KEK. The browser makes a client key per tab; the web server authorizes it
+  at the signer (HMAC control API) and the tab signs over kind 24133. No user
+  secret reaches the browser.
+- **Relay access:** NIP-42 AUTH for everyone, NIP-43 for membership. Members
+  are the bootstrap list (first owner, relay key, signer) plus the seats of
+  `_members` logs founded by a bootstrap key plus NIP-43 joins. An invite link
+  carries a relay-minted claim targeted at the invite key, so the invitee can
+  join before being seated; the join is spent once a member manager removes
+  the key from `_members`.
+- **Sealing:** org holons are sealed by default. `inviteredemptions` is never
+  sealed, because the invitee writes it before holding the holon key.
+- **Local stack:** `pnpm dev:business` runs exactly this shape: an in-memory
+  mini-relay behind `deploy/relay/auth-gateway.mjs` on :7779, the signer
+  (bunker + control API on :7790, JSON store), and the web app in org edition
+  on :5175. Dev secrets live in `.business-dev/` (gitignored;
+  `BUSINESS_RESET=1` wipes it). The first owner is `BUSINESS_ADMIN_EMAIL`
+  (default `admin@example.test`), provisioned in the signer and listed in the
+  bootstrap file at start.
 
 ### Product and policy decisions
 
@@ -218,5 +255,7 @@ refuse to start (this fails closed on purpose):
   `projectId`), time entries, and approval workflows.
 - **Single shell:** one Business app shell instead of separate web, kiosk and
   admin entry points.
-- **E2E:** browser end-to-end tests of sign-in, invite, admin and the task
-  flows against a throwaway tenant relay.
+- **E2E:** browser end-to-end tests of the invite, admin and task UI flows
+  against a throwaway tenant relay. A scripted smoke covers the same path at
+  the API/relay level (sign-in in a headless browser, then NIP-46, org, task,
+  invite + NIP-43 join, seat, read, removal); it is not in CI yet.
