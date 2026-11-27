@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+//
+// The tenant signer: one key per user subject, held envelope-encrypted; the
+// NIP-46 request handler; and the control operations the web server calls
+// (authorize a session's client key, revoke, suspend, rotate).
+//
+// Who may sign as whom is decided ONLY by client grants: a client pubkey is
+// authorized for exactly one subject by the web server (after it verified
+// the person's sign-in), must connect once with its single-use secret, and
+// stops working when revoked, expired, or its subject is suspended.
+
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
+import { v2 as nip44 } from 'nostr-tools/nip44';
+import {
+  bunkerUrl,
+  keyRotationTemplate,
+  parseSignerSubjectId,
+  isSignerRole,
+  type KeyCustody,
+  type RotatingCustody,
+  type SignerAuthorizeRequest,
+  type SignerAuthorizeResponse,
+  type SignerRevokeRequest,
+} from '@holons/core/auth';
+import { openSecret, rewrap, sealSecret } from './envelope.js';
+import { createRateLimiter, DEFAULT_POLICY, kindAllowed, type SignerPolicy } from './policy.js';
+import type { AuditEntry, ClientGrant, SignerStore, SubjectRecord, SubjectStatus } from './store.js';
+
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** A NIP-46 request (decrypted content of a kind-24133 event). */
+export interface Nip46Request {
+  id: string;
+  method: string;
+  params: string[];
+}
+
+export interface Nip46Response {
+  id: string;
+  result?: string;
+  error?: string;
+}
+
+export interface SignerServiceOptions {
+  store: SignerStore;
+  /** Key-encryption custody (`signerCustodyFromEnv`): wraps every row's data key. */
+  custody: RotatingCustody;
+  /** The bunker's own key (SIGNER_NSEC); its pubkey is SIGNER_PUBKEY. */
+  bunkerSecretKey: Uint8Array;
+  /** Relays the bunker listens on (the tenant relay). */
+  relays: string[];
+  policy?: SignerPolicy;
+  /**
+   * Transitional lazy import: the FROZEN derivation custody
+   * (`NOSTR_DERIVATION_SECRET`). When set, a subject seen for the first
+   * time gets its existing derived key instead of a random one. Leave unset
+   * once `holons-signer import` has run: the secret is then not needed.
+   */
+  importFrom?: KeyCustody | null;
+  /** Milliseconds. */
+  now?: () => number;
+  /** How long an opened key stays in memory, ms (0 = open on every use). Default 5 min. */
+  keyCacheTtlMs?: number;
+}
+
+export interface SignerService {
+  readonly bunkerPubkey: string;
+  readonly relays: readonly string[];
+  ensureSubject(subject: string): Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }>;
+  importSubject(subject: string, privateKeyHex: string): Promise<{ pubkey: string; status: 'imported' | 'unchanged' | 'conflict' }>;
+  lookup(subject: string): Promise<{ pubkey: string; status: SubjectStatus } | null>;
+  authorize(req: SignerAuthorizeRequest): Promise<SignerAuthorizeResponse>;
+  revoke(req: SignerRevokeRequest): Promise<{ revoked: number }>;
+  setStatus(subject: string, status: SubjectStatus): Promise<{ ok: boolean; revoked: number }>;
+  rotate(subject: string): Promise<{ from: string; to: string; proof: Event }>;
+  handle(clientPubkey: string, req: unknown): Promise<Nip46Response | null>;
+  readAudit(opts?: { subject?: string; limit?: number }): Promise<AuditEntry[]>;
+}
+
+const sha256hex = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+
+function sameHash(a: string, b: string): boolean {
+  const x = Buffer.from(a, 'hex');
+  const y = Buffer.from(b, 'hex');
+  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+}
+
+function assertSubject(subject: string): void {
+  if (!parseSignerSubjectId(subject)) throw new Error(`signer: not a custodial subject id: ${subject}`);
+}
+
+export function createSignerService(opts: SignerServiceOptions): SignerService {
+  const { store, custody } = opts;
+  const policy = { ...DEFAULT_POLICY, ...(opts.policy ?? {}) };
+  const now = opts.now ?? Date.now;
+  const nowS = () => Math.floor(now() / 1000);
+  const bunkerPubkey = getPublicKey(opts.bunkerSecretKey);
+  const relays = [...opts.relays];
+  const cacheTtl = opts.keyCacheTtlMs ?? 300_000;
+  const keyCache = new Map<string, { sk: Uint8Array; until: number }>();
+  const perClient = createRateLimiter(policy.perClientPerMinute, now);
+  const perSubject = createRateLimiter(policy.perSubjectPerMinute, now);
+  const creating = new Map<string, Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }>>();
+
+  const audit = (e: Omit<Parameters<SignerStore['appendAudit']>[0], 'at'>) => store.appendAudit({ at: nowS(), ...e });
+
+  function forget(subject: string) {
+    const hit = keyCache.get(subject);
+    if (hit) hit.sk.fill(0);
+    keyCache.delete(subject);
+  }
+
+  async function secretOf(rec: SubjectRecord): Promise<Uint8Array> {
+    const hit = keyCache.get(rec.subject);
+    if (hit && hit.until > now()) return hit.sk;
+    forget(rec.subject);
+    const sk = await openSecret(custody, rec.subject, rec.sealed);
+    if (getPublicKey(sk) !== rec.pubkey) throw new Error('signer: sealed key does not match the row pubkey');
+    // Lazy KEK rotation: a row wrapped by an older generation is re-wrapped now.
+    const re = await rewrap(custody, rec.subject, rec.sealed);
+    if (re) await store.putSubject({ ...rec, sealed: re });
+    if (cacheTtl > 0) keyCache.set(rec.subject, { sk, until: now() + cacheTtl });
+    return sk;
+  }
+
+  async function withSecret<T>(rec: SubjectRecord, fn: (sk: Uint8Array) => T): Promise<T> {
+    const sk = await secretOf(rec);
+    try {
+      return fn(sk);
+    } finally {
+      if (cacheTtl <= 0) sk.fill(0);
+    }
+  }
+
+  async function create(subject: string): Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }> {
+    const existing = await store.getSubject(subject);
+    if (existing) return { pubkey: existing.pubkey, created: false, origin: existing.origin };
+    let sk: Uint8Array;
+    let origin: SubjectRecord['origin'] = 'random';
+    if (opts.importFrom) {
+      sk = hexToBytes((await opts.importFrom.deriveKey(parseSignerSubjectId(subject)!)).privateKey);
+      origin = 'imported';
+    } else {
+      sk = generateSecretKey();
+    }
+    try {
+      const pubkey = getPublicKey(sk);
+      const sealed = await sealSecret(custody, subject, sk);
+      await store.putSubject({ subject, pubkey, sealed, origin, status: 'active', createdAt: nowS() });
+      await audit({ subject, client: '', method: 'create', outcome: 'ok', reason: origin });
+      return { pubkey, created: true, origin };
+    } finally {
+      sk.fill(0);
+    }
+  }
+
+  async function ensureSubject(subject: string) {
+    assertSubject(subject);
+    let p = creating.get(subject);
+    if (!p) {
+      p = create(subject).finally(() => creating.delete(subject));
+      creating.set(subject, p);
+    }
+    return p;
+  }
+
+  async function importSubject(subject: string, privateKeyHex: string) {
+    assertSubject(subject);
+    const hex = String(privateKeyHex).toLowerCase();
+    if (!HEX64.test(hex)) throw new Error('signer: import needs a 64-hex secret key');
+    const sk = hexToBytes(hex);
+    try {
+      const pubkey = getPublicKey(sk);
+      const existing = await store.getSubject(subject);
+      if (existing) return { pubkey: existing.pubkey, status: existing.pubkey === pubkey ? ('unchanged' as const) : ('conflict' as const) };
+      const sealed = await sealSecret(custody, subject, sk);
+      await store.putSubject({ subject, pubkey, sealed, origin: 'imported', status: 'active', createdAt: nowS() });
+      await audit({ subject, client: '', method: 'import', outcome: 'ok' });
+      return { pubkey, status: 'imported' as const };
+    } finally {
+      sk.fill(0);
+    }
+  }
+
+  async function lookup(subject: string) {
+    const rec = await store.getSubject(subject);
+    return rec ? { pubkey: rec.pubkey, status: rec.status } : null;
+  }
+
+  async function authorize(req: SignerAuthorizeRequest): Promise<SignerAuthorizeResponse> {
+    const client = String(req?.clientPubkey ?? '').toLowerCase();
+    if (!HEX64.test(client)) throw new Error('signer: clientPubkey must be 64-hex');
+    if (client === bunkerPubkey) throw new Error('signer: the bunker key cannot be a client');
+    const { pubkey } = await ensureSubject(req.subject);
+    if (client === pubkey) throw new Error('signer: a client key must not be the user key');
+    const rec = (await store.getSubject(req.subject))!;
+    if (rec.status !== 'active') throw new Error('signer: this subject is suspended');
+    const prior = await store.getClient(client);
+    if (prior && prior.subject !== req.subject) throw new Error('signer: this client key belongs to another subject');
+    const role = isSignerRole(req.role) ? req.role : 'member';
+    const cap = nowS() + policy.maxClientTtlS;
+    const expiresAt = Math.min(Number.isFinite(req.expiresAt) && req.expiresAt! > nowS() ? req.expiresAt! : cap, cap);
+    const secret = randomBytes(16).toString('hex');
+    const grant: ClientGrant = {
+      clientPubkey: client,
+      subject: req.subject,
+      role,
+      secretHash: sha256hex(secret),
+      connectedAt: null,
+      createdAt: nowS(),
+      expiresAt,
+      revokedAt: null,
+      ...(req.sessionId ? { sessionId: String(req.sessionId).slice(0, 128) } : {}),
+    };
+    await store.putClient(grant);
+    await audit({ subject: req.subject, client, method: 'authorize', outcome: 'ok', reason: role });
+    return { pubkey, bunker: bunkerUrl({ pubkey: bunkerPubkey, relays, secret }), expiresAt };
+  }
+
+  async function revokeGrant(g: ClientGrant, why: string): Promise<boolean> {
+    if (g.revokedAt) return false;
+    await store.putClient({ ...g, revokedAt: nowS() });
+    await audit({ subject: g.subject, client: g.clientPubkey, method: 'revoke', outcome: 'ok', reason: why });
+    return true;
+  }
+
+  async function revoke(req: SignerRevokeRequest) {
+    assertSubject(req.subject);
+    let revoked = 0;
+    if (req.all) {
+      for (const g of await store.listClients(req.subject)) if (await revokeGrant(g, 'all')) revoked++;
+      forget(req.subject);
+    } else if (req.clientPubkey) {
+      const g = await store.getClient(String(req.clientPubkey).toLowerCase());
+      // A web server may only revoke a client of the subject it names.
+      if (g && g.subject === req.subject && (await revokeGrant(g, 'session'))) revoked++;
+    }
+    return { revoked };
+  }
+
+  async function setStatus(subject: string, status: SubjectStatus) {
+    assertSubject(subject);
+    const rec = await store.getSubject(subject);
+    if (!rec) return { ok: false, revoked: 0 };
+    await store.putSubject({ ...rec, status });
+    await audit({ subject, client: '', method: status === 'suspended' ? 'suspend' : 'resume', outcome: 'ok' });
+    let revoked = 0;
+    if (status === 'suspended') revoked = (await revoke({ subject, all: true })).revoked;
+    return { ok: true, revoked };
+  }
+
+  async function rotate(subject: string) {
+    assertSubject(subject);
+    const rec = await store.getSubject(subject);
+    if (!rec) throw new Error('signer: unknown subject');
+    const nextSk = generateSecretKey();
+    try {
+      const to = getPublicKey(nextSk);
+      const proof = await withSecret(rec, (oldSk) => finalizeEvent(keyRotationTemplate({ newPubkey: to, now: nowS() }), oldSk));
+      const sealed = await sealSecret(custody, subject, nextSk);
+      const previous = [{ pubkey: rec.pubkey, sealed: rec.sealed, retiredAt: nowS() }, ...(rec.previous ?? [])];
+      await store.putSubject({ ...rec, pubkey: to, sealed, origin: 'random', previous });
+      forget(subject);
+      // Sessions were authorized for the old pubkey: they sign in again.
+      await revoke({ subject, all: true });
+      await audit({ subject, client: '', method: 'rotate', outcome: 'ok', eventId: proof.id });
+      return { from: rec.pubkey, to, proof };
+    } finally {
+      nextSk.fill(0);
+    }
+  }
+
+  function parseRequest(raw: unknown): Nip46Request | null {
+    const r = raw as Partial<Nip46Request> | null;
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || r.id.length > 128) return null;
+    if (typeof r.method !== 'string' || !Array.isArray(r.params) || !r.params.every((p) => typeof p === 'string')) return null;
+    return { id: r.id, method: r.method, params: r.params };
+  }
+
+  async function handle(clientPubkey: string, raw: unknown): Promise<Nip46Response | null> {
+    const req = parseRequest(raw);
+    if (!req) return null;
+    const client = String(clientPubkey).toLowerCase();
+    const fail = async (error: string, subject = '', kind?: number): Promise<Nip46Response> => {
+      await audit({ subject, client, method: req.method, kind, outcome: 'denied', reason: error });
+      return { id: req.id, error };
+    };
+    const grant = await store.getClient(client);
+    if (!grant) return fail('unauthorized client');
+    const subject = grant.subject;
+    if (grant.revokedAt) return fail('client revoked', subject);
+    if (grant.expiresAt <= nowS()) return fail('client expired', subject);
+    const rec = await store.getSubject(subject);
+    if (!rec || rec.status !== 'active') return fail('subject suspended', subject);
+
+    if (req.method === 'connect') {
+      if (req.params[0] && req.params[0].toLowerCase() !== bunkerPubkey) return fail('wrong remote signer', subject);
+      // NIP-46: a secret is single-use; a later attempt that reuses it is ignored.
+      if (grant.connectedAt) return fail('secret already used', subject);
+      if (!sameHash(sha256hex(req.params[1] ?? ''), grant.secretHash)) return fail('invalid secret', subject);
+      await store.putClient({ ...grant, connectedAt: nowS() });
+      await audit({ subject, client, method: 'connect', outcome: 'ok' });
+      return { id: req.id, result: 'ack' };
+    }
+    if (!grant.connectedAt) return fail('not connected', subject);
+
+    switch (req.method) {
+      case 'ping':
+        return { id: req.id, result: 'pong' };
+      case 'get_public_key':
+        return { id: req.id, result: rec.pubkey };
+      case 'switch_relays':
+        return { id: req.id, result: JSON.stringify(relays) };
+      case 'logout':
+        await revokeGrant(grant, 'logout');
+        return { id: req.id, result: 'ack' };
+      case 'nip04_encrypt':
+      case 'nip04_decrypt':
+        return fail('nip04 is not supported; use nip44', subject);
+      case 'sign_event': {
+        let t: { kind?: unknown; created_at?: unknown; tags?: unknown; content?: unknown; pubkey?: unknown };
+        try {
+          t = JSON.parse(req.params[0] ?? '');
+        } catch {
+          return fail('malformed event', subject);
+        }
+        const kind = Number(t?.kind);
+        if (!kindAllowed(policy, grant.role, kind)) return fail(`kind ${t?.kind} not allowed for ${grant.role}`, subject, kind);
+        if (t.pubkey !== undefined && String(t.pubkey).toLowerCase() !== rec.pubkey) return fail('pubkey mismatch', subject, kind);
+        const tags = Array.isArray(t.tags) && t.tags.every((x) => Array.isArray(x) && x.every((y) => typeof y === 'string')) ? (t.tags as string[][]) : null;
+        if (!tags || typeof t.content !== 'string' || !Number.isInteger(Number(t.created_at))) return fail('malformed event', subject, kind);
+        if (!perClient.take(client) || !perSubject.take(subject)) return fail('rate limited', subject, kind);
+        const event = await withSecret(rec, (sk) => finalizeEvent({ kind, created_at: Number(t.created_at), tags, content: t.content as string }, sk));
+        await audit({ subject, client, method: 'sign_event', kind, eventId: event.id, outcome: 'ok' });
+        return { id: req.id, result: JSON.stringify(event) };
+      }
+      case 'nip44_encrypt':
+      case 'nip44_decrypt': {
+        const peer = String(req.params[0] ?? '').toLowerCase();
+        if (!HEX64.test(peer) || typeof req.params[1] !== 'string') return fail('malformed params', subject);
+        if (!perClient.take(client) || !perSubject.take(subject)) return fail('rate limited', subject);
+        try {
+          const out = await withSecret(rec, (sk) => {
+            const conv = nip44.utils.getConversationKey(sk, peer);
+            return req.method === 'nip44_encrypt' ? nip44.encrypt(req.params[1], conv) : nip44.decrypt(req.params[1], conv);
+          });
+          await audit({ subject, client, method: req.method, outcome: 'ok' });
+          return { id: req.id, result: out };
+        } catch {
+          await audit({ subject, client, method: req.method, outcome: 'error', reason: 'crypto failure' });
+          return { id: req.id, error: `${req.method} failed` };
+        }
+      }
+      default:
+        return fail(`unsupported method ${req.method}`, subject);
+    }
+  }
+
+  return {
+    bunkerPubkey,
+    relays,
+    ensureSubject,
+    importSubject,
+    lookup,
+    authorize,
+    revoke,
+    setStatus,
+    rotate,
+    handle,
+    readAudit: (o) => store.readAudit(o),
+  };
+}
+
+/** Hex of a fresh bunker key (`holons-signer keygen`). */
+export function newBunkerKeyHex(): string {
+  return bytesToHex(generateSecretKey());
+}

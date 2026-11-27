@@ -1,0 +1,41 @@
+{
+  "name": "@holons/signer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Holons tenant key custody: a NIP-46 remote signer holding one envelope-encrypted key per user subject, with an HMAC-authenticated control API for the web server.",
+  "license": "AGPL-3.0-or-later",
+  "main": "dist/index.js",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "bin": {
+    "holons-signer": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/main.js serve",
+    "dev": "tsx src/main.ts serve",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@holons/core": "workspace:*",
+    "@noble/hashes": "^1.8.0",
+    "nostr-tools": "^2.23.5",
+    "ws": "^8.21.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.17",
+    "@types/ws": "^8.18.1",
+    "holosphere": "workspace:*",
+    "tsx": "^4.21.0",
+    "typescript": "^5.7.3",
+    "vitest": "^4.0.18"
+  }
+}
