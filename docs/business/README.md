@@ -125,6 +125,42 @@ refuse to start (this fails closed on purpose):
   which no longer exist (the roster mirror replaced them). Those imports were
   dropped.
 
+### Shared tier + genesis rule (integrated on `business`, 2026-11-27)
+
+`shared-genesis` and `shared-tenantmode` were merged with `--no-ff`. The only
+conflict was the `@holons/core/tenant` export list, which now exports both
+sides (`parseGenesisAuthorities`, `GENESIS_AUTHORITIES_ENV_KEY`,
+`isSharedTier`, `isSharedTenant`).
+
+- **Genesis rule** (`packages/holosphere/genesis.js`, `GENESIS.md`): readers
+  drop any `_members` genesis by a key that the holon id does not allow, so a
+  backdated genesis on an open relay cannot make a stranger the founder. New
+  org, team and holon ids are self-certifying (`holon_` + salt + a hash of
+  the founder key). Telegram ids trust `HOLONS_GENESIS_AUTHORITIES`, and
+  legacy ids fall back to trust on first use (TOFU) pins.
+- **Shared tier** (`HOLONS_TENANT_RELAY=shared`): an open community relay with
+  no gateway and no NIP-43. Content stays sealed. Offboarding goes through
+  `POST /api/auth/signer/offboard`, which suspends the key at the signer.
+- **Fix found by the integration smoke:** an invitee accepted into a sealed
+  org never got the holon key, because nothing on the org path called
+  `privacy.sync`. `seatKey` and `unseatKey` (`core/org/seats.ts`) now resync
+  after every change, the same rule `@holons/core/holons` applies to rosters.
+- **Smoke (scripted and local only, not in CI).** On the shared tier: the
+  admin signs in by email and signs over NIP-46 (no key in the session
+  payload), creates an org with a self-certifying id, and writes a task that
+  is sealed on the relay. An attacker publishes a backdated genesis and seats
+  itself directly on the relay. Fresh readers with an empty store (the
+  admin's new client, and a stranger) still fold the real founder and
+  members. The attacker is not seated, cannot read and cannot `foundHolon`.
+  The invite goes out with no claim and no NIP-43 traffic. user2 redeems, the
+  admin accepts, and user2 reads the task. The admin removes user2, the
+  offboard call suspends the key, the existing client can no longer sign, and
+  re-authorizing is refused. Offboarding a seated key is refused (403).
+  On the private tier, the founder and attacker steps pass the same way. The
+  attacker writes to the upstream relay directly, because the gateway asks
+  for AUTH. An authenticated bootstrap key's forged genesis is refused by the
+  gateway ("its id names another founder").
+
 ## NEEDS HUMAN (consolidated checklist)
 
 ### Infrastructure and deployment
@@ -229,6 +265,22 @@ refuse to start (this fails closed on purpose):
   bootstrap file at start.
 
 ### Product and policy decisions
+
+- [ ] Genesis rule: set `HOLONS_GENESIS_AUTHORITIES` (and the `VITE_` twin)
+      on every deployment to the full hex of the prod bot keys (current
+      `fe256f08…`, and the former `e0d69040…` if it founded logs). Until
+      then, Telegram-born holons are protected only by TOFU. Do not list a
+      key unless you are sure of it: a Telegram holon founded by an unlisted
+      key loses its founder in every reader.
+- [ ] Genesis rule: a reader that first meets a legacy holon after a
+      backdated genesis is already on a relay takes the attacker's. Decide
+      whether org and shared-tier holons from before the rule need
+      re-founding under self-certifying ids, and confirm that no prod holon
+      has two geneses signed by different keys.
+- [ ] Shared tier: a member removed by any path other than `/admin` (bot, MCP
+      or script) keeps a working signer key until the grant expires
+      (`SIGNER_MAX_CLIENT_TTL_S`, default 7 days). Decide whether a
+      server-side `_members` watcher is wanted.
 
 - [ ] Shared tier: confirm that public metadata (roster and roles, tags,
       kind-1808 logs, member profiles) is acceptable to the customer
