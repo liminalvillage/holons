@@ -50,3 +50,5 @@ export function roleSatisfies(role: RbacRole | null | undefined, action: string,
 export function seatRank(rank: unknown, coarse: WireRole): RbacRole;
 /** May a key of `authorRank` change a seat of `targetRank` (undefined = unseated, null = genesis) to `newRank` (null = remove)? */
 export function maySeat(authorRank: RbacRole | null | undefined, targetRank: RbacRole | null | undefined, newRank: RbacRole | null): boolean;
+/** The genesis rule (genesis.js): may a key found a holon? Every role descends from that founder. */
+export { mayFound, holonIdClass } from './genesis.js';

@@ -52,6 +52,7 @@ docker compose up -d
 | `MEMBERSHIP_FILE` | `./state/membership.json`: written by the gateway, read by the write policy (shared volume) |
 | `MEMBER_HOLONS` | comma list of holon ids whose `_members` logs seat relay members. Default: every holon whose log was founded by a bootstrap key |
 | `HOLONS_NAMESPACE` | only `_members` envelopes with this `n` tag count (set it when several namespaces share the relay) |
+| `HOLONS_GENESIS_AUTHORITIES` | comma list of keys that found Telegram-born holons (the genesis rule, `packages/holosphere/GENESIS.md`). Default none |
 | `CLAIM_TTL_DAYS` | lifetime of a minted claim (30) |
 | `RELAY_NAME` | NIP-11 `name` |
 
@@ -91,7 +92,11 @@ members = bootstrap (bootstrap.txt + relay key + signer)
 - **`_members` fold.** The gateway keeps its own REQ open on strfry for
   every kind-30078 `_members` envelope, verifies each, and folds them with
   holosphere's `buildTimeline` (genesis, as-of-time add/remove, rank
-  checks). Seating someone in the organization (an admin in `/admin`, an
+  checks), after holosphere's genesis rule (`genesis.js` `chooseFounder`)
+  has picked the founder: a self-certifying `holon_` id names its founder,
+  any other id is pinned in the state file on first fold. A genesis the rule
+  refuses, or one for a holon that already has a founder here, is refused
+  at write time too. Seating someone in the organization (an admin in `/admin`, an
   accepted invite) admits them to the relay within a moment; unseating
   removes them and closes their open connections.
 - **Which holons count.** `MEMBER_HOLONS`, else holons founded by a

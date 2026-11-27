@@ -13,7 +13,7 @@
 import type { HoloSphere } from 'holosphere';
 import { isRole, roleSatisfies } from 'holosphere/capabilities.js';
 import { writeAcceptance } from '../holosphere/authority.js';
-import { foundHolon, newHolonId, type RandomBytes } from '../protocol/founding.js';
+import { foundHolon, newHolonIdFor, type RandomBytes } from '../protocol/founding.js';
 import { FEATURES, featureEnabled, parseFeatureOverrides, type FeatureId, type FeatureOverrides } from '../edition/features.js';
 import { ORG_EDITION, ORGANIZATION_FIELD, type Organization, type OrganizationSettings, type RbacRole } from './types.js';
 
@@ -151,7 +151,7 @@ export async function createOrganization(hs: HoloSphere, input: CreateOrganizati
   if (!name) throw new Error('createOrganization: a name is required');
   const slug = input.slug !== undefined ? String(input.slug) : slugify(name);
   if (!isSlug(slug)) throw new Error(`createOrganization: '${slug}' is not a valid slug (lowercase letters, digits, hyphens)`);
-  const id = newHolonId(input.randomBytes);
+  const id = newHolonIdFor(hs, input.randomBytes);
   const { anchor } = await foundHolon(hs, id, { name });
   const now = (input.now ?? Date.now)();
   const org: Organization = {

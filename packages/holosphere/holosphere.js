@@ -21,6 +21,7 @@ import * as HologramOps from './hologram.js';
 import * as ComputeOps from './compute.js';
 import * as Utils from './utils.js';
 import { createStore, createAppendWire, CAPABILITIES_HOLON } from './store/index.js';
+import { mayFound } from './genesis.js';
 import * as LogOps from './log.js';
 import { createSigner, MEMBERSHIP_LENS as MEMBERS_LENS } from './signing.js';
 import { isRole, wireRole } from './capabilities.js';
@@ -110,6 +111,13 @@ class HoloSphere {
             // envelope alone, which is every lens without a standard codec.
             wire: storeCfg.wire,
         });
+        // Who may found which holon (genesis.js): the deployment's Telegram
+        // authorities (bot keys) and where an ignored backdated genesis is
+        // reported. Every `_members` fold this instance runs reads it.
+        this.store.genesisPolicy = {
+            authorities: () => this._genesisAuthorities(),
+            onConflict: typeof cfg.genesis?.onConflict === 'function' ? cfg.genesis.onConflict : null,
+        };
         // Append-only lenses (see log.js): every entry its own record on the
         // log kind, never replaced. Registered up front so the transport's
         // filters and the store's decode know them from the first sync.
@@ -1132,6 +1140,18 @@ class HoloSphere {
         return this._privacy.isPrivate(holon, lens, item);
     }
 
+    /**
+     * The keys that found Telegram-born holons (`config.genesis.authorities`),
+     * plus this instance's own key once any are named — a bot reads its own
+     * founding. Empty: Telegram ids are open (pinned on first use).
+     */
+    _genesisAuthorities() {
+        const named = Array.isArray(this.config?.genesis?.authorities) ? this.config.genesis.authorities : [];
+        const keys = named.map((k) => String(k).trim().toLowerCase()).filter((k) => /^[0-9a-f]{64}$/.test(k));
+        if (keys.length && this.currentPubkey) keys.push(String(this.currentPubkey).toLowerCase());
+        return keys;
+    }
+
     get currentPubkey() {
         return this.client?.publicKey || '';
     }
@@ -1252,16 +1272,26 @@ class HoloSphere {
 
     // -------- Membership (`enforce: 'membership'` holon-authority mode) --------
 
-    setGenesis(holon, pubkey) {
+    /**
+     * Pin who founded an `open`-class holon in this reader's store, over its
+     * trust-on-first-use pin (genesis.js). Ids that name their founder
+     * (personal, self-certifying, Telegram with authorities) ignore pins.
+     */
+    async setGenesis(holon, pubkey) {
         if (!this._signer) throw new Error('setGenesis: signing not enabled');
-        this._signer.pinGenesis(holon, pubkey);
+        await this._awaitBackend();
+        this._signer.pinGenesis(this, holon, pubkey);
     }
 
     /** Found a holon: self-signed genesis making the local key the first ambassador. */
     async foundHolon(holon, opts = {}) {
         if (!this._signer) throw new Error('foundHolon: signing not enabled');
         await this._awaitBackend();
-        this._signer.pinGenesis(holon, this._signer.pubkey);
+        if (!mayFound(String(holon), this._signer.pubkey, { authorities: this._genesisAuthorities() })) {
+            throw new Error(`foundHolon: this key may not found ${holon} (see GENESIS.md)`);
+        }
+        // The founder is the first one this reader knows of, unless it already pinned another.
+        if (!this.store.getGenesisPin(String(holon))) this._signer.pinGenesis(this, holon, this._signer.pubkey);
         await this._signer.signAndStore(this, holon, '_members', { id: 'genesis', op: 'genesis', role: 'admin' }, { at: opts.at });
         this._relaySync(holon, '_members');
         return this._signer.pubkey;

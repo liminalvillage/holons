@@ -18,7 +18,7 @@ describe('two key-founded holons', () => {
   it('federate both ways and resolve their readers to each genesis', async () => {
     const p = testKey(), q = testKey();
     const hs = createHoloSphere({ appName: 'founded-fed-test', privateKey: bytesToHex(p.sk), store: { adapter: 'memory' } });
-    const A = newHolonId(), B = newHolonId();
+    const A = newHolonId(p.pk), B = newHolonId(q.pk);
     await foundHolon(hs, A, { name: 'Orto' });
     await hs.login(bytesToHex(q.sk));
     await foundHolon(hs, B, { name: 'Forno' });

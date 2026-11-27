@@ -15,9 +15,12 @@ import {
   isHolonId,
   isTelegramChatId,
   myHolonRole,
+  foundNewHolon,
   newHolonId,
+  newHolonIdFor,
   removeHolonMember,
 } from './founding.js';
+import { certifies } from 'holosphere/genesis.js';
 import { testKey } from './testing.js';
 
 const founder = testKey();
@@ -29,13 +32,28 @@ function instance(sk = founder.sk) {
 }
 
 describe('holon ids', () => {
-  it('mints prefixed, lowercase ids from the random source', () => {
-    const id = newHolonId(() => new Uint8Array(16).fill(0));
-    expect(id).toBe('holon_aaaaaaaaaaaaaaaa');
+  it('mints prefixed, lowercase, self-certifying ids from the random source', () => {
+    const id = newHolonId(founder.pk, () => new Uint8Array(16).fill(0));
+    expect(id).toMatch(/^holon_aaaaaaaa[a-z2-9]{22}$/);
+    expect(id).toBe(newHolonId(founder.pk, () => new Uint8Array(16).fill(0)));
+    expect(id).not.toBe(newHolonId(alice.pk, () => new Uint8Array(16).fill(0)));
+    expect(certifies(id, founder.pk)).toBe(true);
+    expect(certifies(id, alice.pk)).toBe(false);
     expect(isHolonId(id)).toBe(true);
     expect(isHolonId('hub_aaaaaaaaaaaaaaaa')).toBe(true); // the first founded holons keep their ids
-    expect(isHolonId(newHolonId())).toBe(true);
-    expect(newHolonId()).not.toBe(newHolonId());
+    expect(isHolonId('holon_aaaaaaaaaaaaaaaa')).toBe(true);
+    expect(isHolonId(newHolonId(founder.pk))).toBe(true);
+    expect(newHolonId(founder.pk)).not.toBe(newHolonId(founder.pk));
+    expect(() => newHolonId('')).toThrow(/founding key/);
+  });
+
+  it('mints for the instance key, and refuses to without one', async () => {
+    const hs = instance();
+    expect(certifies(newHolonIdFor(hs), founder.pk)).toBe(true);
+    await hs.close();
+    const anon = createHoloSphere({ appName: 'founding-test', store: { adapter: 'memory' } });
+    expect(() => newHolonIdFor(anon)).toThrow(/sign in/);
+    await anon.close();
   });
 
   it('tells holon ids, Telegram chat ids and the rest apart', () => {
@@ -60,6 +78,9 @@ describe('foundingAuthority', () => {
     expect(foundingAuthority(hs, '235114395')).toEqual({ kind: 'bot' });
     expect(foundingAuthority(hs, 'hub_aaaaaaaaaaaaaaaa')).toEqual({ kind: 'open' });
     expect(foundingAuthority(hs, 'liminal')).toEqual({ kind: 'open' });
+    // A self-certifying id is its committed key's to found, nobody else's.
+    expect(foundingAuthority(hs, newHolonId(founder.pk))).toEqual({ kind: 'open' });
+    expect(foundingAuthority(hs, newHolonId(alice.pk))).toEqual({ kind: 'reserved' });
     await hs.close();
   });
 });
@@ -67,7 +88,7 @@ describe('foundingAuthority', () => {
 describe('foundHolon', () => {
   it('signs the genesis, seats members, declares the key in settings, and is idempotent', async () => {
     const hs = instance();
-    const H = newHolonId();
+    const H = newHolonId(founder.pk);
     const first = await foundHolon(hs, H, {
       name: 'Orto',
       members: [[nip19.npubEncode(alice.pk), 'member'], [bob.pk, 'admin']],
@@ -96,12 +117,23 @@ describe('foundHolon', () => {
     await expect(foundHolon(hs, founder.pk)).rejects.toThrow(/own key/);
     await expect(foundHolon(hs, latLngToCell(41.9, 12.5, 7))).rejects.toThrow(/cell/);
     await expect(foundHolon(hs, '-1001234567890')).rejects.toThrow(/Telegram/);
+    await expect(foundHolon(hs, newHolonId(alice.pk))).rejects.toThrow(/another key/);
+    await hs.close();
+  });
+
+  it('mints and founds in one step', async () => {
+    const hs = instance();
+    const { holon, anchor, founded } = await foundNewHolon(hs, { name: 'Nuovo' });
+    expect(certifies(holon, founder.pk)).toBe(true);
+    expect(anchor).toBe(founder.pk);
+    expect(founded).toBe(true);
+    expect(await holonMembers(hs, holon)).toEqual(new Map([[founder.pk, 'admin']]));
     await hs.close();
   });
 
   it('refuses a holon another key already founded', async () => {
     const hs = instance();
-    const H = newHolonId();
+    const H = newHolonId(founder.pk);
     await foundHolon(hs, H, { name: 'Theirs' });
     await hs.login(bytesToHex(alice.sk));
     expect(foundingAuthority(hs, H)).toEqual({ kind: 'anchored', anchor: founder.pk, own: false });
@@ -113,7 +145,7 @@ describe('foundHolon', () => {
 describe('members by key', () => {
   it('lets an ambassador seat and unseat keys, and nobody else', async () => {
     const hs = instance();
-    const H = newHolonId();
+    const H = newHolonId(founder.pk);
     await foundHolon(hs, H, { members: [[alice.pk, 'member']] });
 
     expect(await addHolonMember(hs, H, nip19.npubEncode(bob.pk))).toBe(bob.pk);

@@ -181,7 +181,10 @@ Core's rule (`createReadAuthority`, `resolveHolonAuthority`):
 
 - a **pubkey holon** is its key, plus the keys that person linked in a `users`
   record they signed themselves;
-- a **founded holon** is its signed `_members` log, folded as-of-time;
+- a **founded holon** is its signed `_members` log, folded as-of-time, from
+  the genesis the genesis rule admits (GENESIS.md: a self-certifying id names
+  its founder, a Telegram id its bot keys, any other id is pinned on first
+  use);
 - an **unfounded holon** is bootstrapped from its own records — only those its
   *anchor* signed: the earliest `settings` envelope that declares a
   `holonPubkey` **and is signed by that key** (the current settings record is
@@ -246,7 +249,7 @@ await sphere.foundHolon(holon);                 // your key becomes genesis amba
 await sphere.addMember(holon, theirPubkey);     // or role 'admin' (the ambassador)
 await sphere.removeMember(holon, theirPubkey);
 await sphere.getMembers(holon);                 // Map(pubkey -> 'admin' | 'member')
-// sphere.setGenesis(holon, pubkey) to pin a trust anchor you were given (else TOFU)
+// await sphere.setGenesis(holon, pubkey) to pin the founder of a legacy id you were given (else TOFU; see GENESIS.md)
 ```
 
 ## Per-author aggregate — signed, filterable collaborative state

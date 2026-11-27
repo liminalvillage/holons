@@ -144,6 +144,12 @@ export class Store {
     getCursor(holon: string | null, lens: string): Cursor | null;
     setCursor(holon: string | null, lens: string, since: number): Cursor;
 
+    /** Who may found which holon (genesis.js), set by the owning HoloSphere. */
+    genesisPolicy: GenesisPolicy | null;
+    /** The founder this reader pinned for an `open`-class holon (trust on first use), or null. */
+    getGenesisPin(holon: string): string | null;
+    setGenesisPin(holon: string, pubkey: string): { pubkey: string; pinnedAt: number };
+
     /** Keep a published event until a relay acknowledges it; returns the ids of unsent older claims at the same replaceable coordinate it evicted. */
     outboxAdd(event: NostrEvent): string[];
     outboxRemove(id: string): boolean;
@@ -164,4 +170,12 @@ export class Store {
 
     exportEvents(opts?: { holon?: string | null; lens?: string; authors?: string[] }): NostrEvent[];
     importEvents(events: NostrEvent[], opts?: { origin?: RecordOrigin }): { received: number; applied: number; rejected: number };
+}
+
+/** A store's genesis policy (see genesis.js). */
+export interface GenesisPolicy {
+    /** Keys that found Telegram-born holons (the deployment's bot keys). */
+    authorities?: Iterable<string> | (() => Iterable<string>);
+    /** Called once per (holon, key) when an earlier-dated genesis by another key is ignored. */
+    onConflict?: (report: { holon: string; founder: string; ignored: string[] }) => void;
 }

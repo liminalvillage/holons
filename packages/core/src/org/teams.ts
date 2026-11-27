@@ -16,7 +16,7 @@
 
 import type { HoloSphere } from 'holosphere';
 import { normalizePubkey } from '../users/keys.js';
-import { foundHolon, newHolonId, type RandomBytes } from '../protocol/founding.js';
+import { foundHolon, newHolonIdFor, type RandomBytes } from '../protocol/founding.js';
 import { assertMay, myRank, readSettings, writeSettingsField } from './organization.js';
 import { seatKey, seatsOf } from './seats.js';
 import { TEAMS_FIELD, type Team, type TeamKind, type TeamNode } from './types.js';
@@ -209,7 +209,7 @@ export async function createTeam(hs: HoloSphere, org: string, input: CreateTeamI
   const lead = input.lead ? normalizePubkey(input.lead) : null;
   if (input.lead && !lead) throw new Error('createTeam: the lead is not a valid key');
 
-  const id = newHolonId(input.randomBytes);
+  const id = newHolonIdFor(hs, input.randomBytes);
   await foundHolon(hs, id, { name });
   await writeSettingsField(hs, id, 'parentOrg', org);
   const me = String(hs.currentPubkey ?? '').toLowerCase();

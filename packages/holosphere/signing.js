@@ -24,6 +24,7 @@ import { isLocked } from './store/sealed.js';
 import { GLOBAL_HOLON } from './store/address.js';
 import { hasClock, foldClaims, clockAddress } from './store/clock.js';
 import { GUARDED_SETTINGS_FIELDS, maySeat, seatRank } from './capabilities.js';
+import { admitMembersLog } from './genesis.js';
 
 const MEMBERSHIP_LENS = '_members'; // signed membership log lens
 
@@ -40,8 +41,10 @@ function freshReport() {
 
 /**
  * Fold a set of signed membership events into an as-of-time authorization
- * oracle. Genesis is the trust anchor (pinned, or TOFU = earliest self-signed
- * `genesis` event). An add/remove op only takes effect if its author was an
+ * oracle. Genesis is the trust anchor (pinned, or the earliest `genesis`
+ * event). Readers never hand this raw relay data: `admitMembersLog`
+ * (genesis.js) first drops every genesis by a key the holon id does not let
+ * found the holon, and every genesis but the pinned founder's. An add/remove op only takes effect if its author was an
  * ambassador at that point in the fold. Revocation is as-of-time: a data event signed
  * before a key was removed stays authorized.
  *
@@ -151,7 +154,6 @@ export function createSigner({
     throw new Error("createSigner: enforce 'authority' needs an authority(holo, holon) hook");
   }
   const report = freshReport();
-  const pinnedGenesis = new Map();
   const perActor = new Set(perActorLenses); // lenses read as per-author aggregates
   const vlog = (...a) => { if (verbose) console.log('[signing]', ...a); };
 
@@ -198,7 +200,10 @@ export function createSigner({
   async function resolveMembership(holo, holon) {
     const events = [];
     for (const id of lensIds(holo, holon, MEMBERSHIP_LENS)) events.push(...envelopes(holo, holon, MEMBERSHIP_LENS, id));
-    return buildTimeline(events, pinnedGenesis.get(holon));
+    // The genesis rule (genesis.js): only the founder the id and this
+    // reader's pin allow anchors the fold.
+    const admitted = admitMembersLog(holo.store, wireHolon(holon), events);
+    return buildTimeline(admitted.events, admitted.founder ?? undefined);
   }
 
   // Authorization predicate for the active mode: federation read-list (default)
@@ -325,7 +330,11 @@ export function createSigner({
     addRelay() {},
     getReport() { return { ...report, byPubkey: { ...report.byPubkey } }; },
     resetReport() { Object.assign(report, freshReport()); },
-    pinGenesis(holon, pub) { pinnedGenesis.set(holon, pub); },
+    /**
+     * Pin a holon's founder in this reader's store (genesis.js). Only an
+     * `open`-class holon takes a pin; for the others the id decides.
+     */
+    pinGenesis(holo, holon, pub) { holo?.store?.setGenesisPin?.(wireHolon(holon), String(pub).toLowerCase()); },
     resolveMembership,
 
     /**

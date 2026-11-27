@@ -94,7 +94,7 @@ export default function createHoloSphere(appName, options = {}) {
 
   // The relays and, for an organisation tenant (HOLONS_EDITION=org…), its
   // profile: own relay, NIP-42 AUTH, sealed by default, nothing public.
-  const { relays, tenant } = tenantFactoryOptions({
+  const { relays, tenant, genesis } = tenantFactoryOptions({
     env: process.env,
     relays: Array.isArray(relaysOption) ? relaysOption : null,
   });
@@ -138,6 +138,9 @@ export default function createHoloSphere(appName, options = {}) {
     privateKey,
     relays,
     ...(tenant ? { tenant } : {}),
+    // The genesis rule's Telegram authorities (HOLONS_GENESIS_AUTHORITIES):
+    // this bot's key belongs on that list everywhere its holons are read.
+    ...(genesis ? { genesis } : {}),
     store,
     // Shifts are NOT carried on the kind-30078 envelope: occurrences, signups
     // and the identity directory are the standard NIP-52 / kind-31926 events

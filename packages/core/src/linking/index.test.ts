@@ -56,7 +56,7 @@ describe('pure: tokens, ids, payloads', () => {
   });
 
   it('a payload fits Telegram and round-trips tokens with _ and -', () => {
-    const holon = newHolonId();
+    const holon = newHolonId(P.pk);
     for (const t of ['A_b-C_d-E_f-G_h-I_j-Kl', linkToken(), '_'.repeat(22), '-'.repeat(22)]) {
       const payload = linkPayload(holon, t);
       expect(payload.length).toBeLessThanOrEqual(64);
@@ -95,7 +95,7 @@ describe('pure: tokens, ids, payloads', () => {
 describe('the handshake, on one shared store', () => {
   it('offer → accept → complete → bridge → unlink, each side signing only its own record', async () => {
     const hs = createHoloSphere({ appName: 'linking-test', privateKey: hex(P), store: { adapter: 'memory' } });
-    const D = newHolonId();
+    const D = newHolonId(P.pk);
     await foundHolon(hs, D, { name: 'Orto' });
     await addHolonMember(hs, D, M.pk, 'member');
 

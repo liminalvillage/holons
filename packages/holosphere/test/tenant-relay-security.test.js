@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { startRelay } from '../spike/mini-relay.js';
 import { buildEvent, generateSecretKey, getPublicKey, signEvent } from '../nostr-events.js';
 import { NIP43_INVITE_KIND } from '../relay-access.js';
+import { mintHolonId } from '../genesis.js';
 import { startGateway } from '../../../deploy/relay/auth-gateway.mjs';
 import { createMembership } from '../../../deploy/relay/membership.mjs';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -124,6 +125,41 @@ describe('membership fold: a backdated genesis does not re-found a holon', () =>
   });
 });
 
+describe('membership fold: the genesis rule decides before any pin', () => {
+  const owner = key(), alice = key(), relay = key();
+
+  test('MEMBER_HOLONS scope, first fold: an earlier genesis by another key never founds a self-certifying holon', () => {
+    const C = mintHolonId(owner.pk);
+    const m = createMembership({ bootstrap: () => new Set(), relayPubkey: relay.pk, holons: [C] });
+    const t = nowSec() - 100;
+    // The forged genesis arrives FIRST and is dated earlier: no pin can help here.
+    m.ingest(membersOp(alice.sk, { op: 'genesis' }, t - 10_000, C));
+    m.ingest(membersOp(alice.sk, { op: 'add', pubkey: alice.pk, role: 'admin' }, t - 9_999, C));
+    m.ingest(membersOp(owner.sk, { op: 'genesis' }, t, C));
+    m.fold();
+    expect(m.genesisOf(C)).toBe(owner.pk);
+    expect(m.isMember(owner.pk)).toBe(true);
+    expect(m.isMember(alice.pk)).toBe(false);
+    expect(m.mayFound(C, alice.pk)).toBe(false);
+    expect(m.mayFound(C, owner.pk)).toBe(true);
+  });
+
+  test('Telegram ids with named authorities: only the bot founds them', () => {
+    const bot = key();
+    const T = '-1001112223334';
+    const m = createMembership({ bootstrap: () => new Set(), relayPubkey: relay.pk, holons: [T], authorities: [bot.pk] });
+    const t = nowSec() - 100;
+    m.ingest(membersOp(alice.sk, { op: 'genesis' }, t - 10_000, T));
+    m.fold();
+    expect(m.genesisOf(T)).toBeNull();
+    expect(m.isMember(alice.pk)).toBe(false);
+    m.ingest(membersOp(bot.sk, { op: 'genesis' }, t, T));
+    m.fold();
+    expect(m.genesisOf(T)).toBe(bot.pk);
+    expect(m.isMember(bot.pk)).toBe(true);
+  });
+});
+
 describe('tenant relay gateway: adversarial members', () => {
   const owner = key(), admin = key(), bob = key(), carol = key(), signer = key(), relayKey = key();
   const servers = [];
@@ -172,6 +208,13 @@ describe('tenant relay gateway: adversarial members', () => {
     // A genesis for a brand-new holon of one's own is still a normal write.
     const own = membersOp(bob.sk, { op: 'genesis' }, nowSec(), 'holon_bobsownteam');
     expect(await b.publish(own)).toMatchObject({ ok: true });
+    // So is one for a self-certifying id minted for bob…
+    expect(await b.publish(membersOp(bob.sk, { op: 'genesis' }, nowSec(), mintHolonId(bob.pk)))).toMatchObject({ ok: true });
+    // …but not for one minted for another key, even one this relay has never seen (genesis.js).
+    const squat = membersOp(bob.sk, { op: 'genesis' }, nowSec() - 86_400, mintHolonId(owner.pk));
+    expect(await b.publish(squat)).toMatchObject({ ok: false, message: expect.stringMatching(/^blocked: this key cannot found/) });
+    // …nor for someone else's personal holon.
+    expect(await b.publish(membersOp(bob.sk, { op: 'genesis' }, nowSec(), carol.pk))).toMatchObject({ ok: false, message: expect.stringMatching(/^blocked:/) });
   }, 20000);
 
   test('claims minted by an inviter who is then removed admit nobody', async () => {

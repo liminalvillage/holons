@@ -29,6 +29,7 @@ resolve it this way. Browsers read the `VITE_`-prefixed keys.
 | `HOLOSPHERE_RELAY_AUTH` | NIP-42: `all` (the `org` default), `none`, or a list of relay URLs |
 | `HOLONS_PUBLISH` | public channels an admin re-enables: `federation`, `h3`, `projections`, `all`, `none` |
 | `HOLONS_TENANT_CONFIG` | the same keys as one JSON object (`{ edition, id, relays, relayAuth, publish }`); env keys win |
+| `HOLONS_GENESIS_AUTHORITIES` | keys that found Telegram-born holons (see "Who founds a holon" below); any edition |
 
 A misconfigured `org` tenant fails to start, with an error saying why: no
 id, no relay of its own, or a relay that is not a `ws://`/`wss://` URL. It
@@ -178,6 +179,44 @@ front of a plain relay: membership fold, NIP-43 join/leave/claims, 13534,
 NIP-46 to the signer), `test/relay-access.test.js`, `test/privacy-holon-scope.test.js`, and the core
 specs in `src/tenant/`, `src/holosphere/factory.test.ts` and
 `src/holons/index.test.ts`.
+
+## Who founds a holon: reader-side genesis pinning
+
+The tenant gateway refuses a `_members` genesis for a holon it already knows
+a founder of. A public relay refuses nothing. This matters for the shared
+tier, where an org runs on the community relay with sealed content. There,
+anyone could publish a backdated genesis for an org holon. A fold that takes
+the earliest genesis would then make that stranger the owner: they could
+seat keys, mint invites and receive the holon key. So the rule is also
+applied on the **reader** side, by every reader, from the holon id
+(`packages/holosphere/genesis.js`; full text in
+`packages/holosphere/GENESIS.md`):
+
+| Id | Founder |
+| --- | --- |
+| self-certifying `holon_` + 30 symbols | the key the id commits to (a salt plus a hash of the founder's pubkey with it). Every holon `createHolon`, `createOrganization` and `createTeam` mint is one |
+| a 64-hex pubkey (personal holon) | that key |
+| a Telegram chat id | the bot keys in `HOLONS_GENESIS_AUTHORITIES`; trust on first use when none are named |
+| anything else (legacy `holon_`/`hub_`, slugs) | any key, pinned in the reader's local store the first time it folds the holon (trust on first use) |
+
+A genesis by any other key is ignored whatever its `created_at`. On a pinned
+holon, one dated earlier than the pinned founder's is reported once
+(`genesis.onConflict`, default `console.warn`). Holosphere's fold, core's
+read enforcement (`readMembersLog`, `resolveHolonAuthority`,
+`writeAcceptance`), the privacy layer, the capability table (`mayFound`) and
+the gateway's membership fold (`deploy/relay/membership.mjs`, whose
+persisted pins are the same rule's) all use this one function. The gateway
+also refuses at write time a genesis the id forbids, even for a holon it has
+never seen. Holons that exist today keep their ids and read as before. No
+data migrates.
+
+What remains: a reader that first meets a **legacy** holon after a backdated
+genesis is already on the relay cannot tell which one is real. An operator
+pins the known founder (`setGenesis`), or the holon moves to a
+self-certifying id. Telegram holons are only protected by trust on first use
+until the deployment names its bot keys. Org holons created by this edition
+have self-certifying ids, so on the shared tier neither of these applies to
+them.
 
 ## Not yet (follow-ups)
 

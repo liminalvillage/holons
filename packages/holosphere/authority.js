@@ -9,28 +9,37 @@
 // and is signed by that very key (self-consistent, first-seen). The current
 // settings record is never consulted for this: it is last-writer-wins, so
 // whoever writes last would otherwise pick who receives the holon's keys.
+//
+// Both the genesis and the settings anchor must be by a key the genesis rule
+// lets found the holon (genesis.js): a self-certifying id names its founder,
+// a Telegram id its bot keys, and an open id is pinned on first use. Every
+// `_members` read here goes through `admitMembersLog`, so a backdated
+// genesis by another key never reaches a fold.
 
 import { eventToItem } from './nostr-events.js';
 import { buildTimeline, GUARDED_SETTINGS_FIELDS, SETTINGS_LENS } from './signing.js';
+import { admitMembersLog, genesisPolicyOf, isPubkeyHolon, mayFound } from './genesis.js';
 
 export const MEMBERS_LENS = '_members';
-export { GUARDED_SETTINGS_FIELDS, SETTINGS_LENS };
-const HEX64 = /^[0-9a-f]{64}$/i;
-
-/** Is this holon id a pubkey (a personal holon)? */
-export function isPubkeyHolon(holon) {
-    return typeof holon === 'string' && HEX64.test(holon);
-}
+export { GUARDED_SETTINGS_FIELDS, SETTINGS_LENS, isPubkeyHolon };
 
 const oldestFirst = (a, b) => (a.created_at - b.created_at) || (a.id < b.id ? -1 : 1);
 const newestFirst = (a, b) => (b.created_at - a.created_at) || (a.id < b.id ? 1 : -1);
 
-/** Every signed `_members` envelope the store holds for a holon. */
-export function membersEvents(store, holon) {
+/** Every signed `_members` envelope the store holds for a holon, as stored (forensics; folds use `membersEvents`). */
+export function rawMembersEvents(store, holon) {
     const h = String(holon);
     const out = [];
     for (const id of store.listEventIds(h, MEMBERS_LENS)) out.push(...store.getEvents(h, MEMBERS_LENS, id));
     return out;
+}
+
+/**
+ * The signed `_members` envelopes a reader folds for a holon: every op, and
+ * only the genesis of the founder the genesis rule names (genesis.js).
+ */
+export function membersEvents(store, holon) {
+    return admitMembersLog(store, String(holon), rawMembersEvents(store, holon)).events;
 }
 
 /** The as-of-time membership fold of a holon's `_members` log. */
@@ -51,10 +60,12 @@ export function membersGenesis(store, holon) {
 export function settingsAnchor(store, holon) {
     const h = String(holon);
     const events = store.getEvents(h, SETTINGS_LENS, h).slice().sort(oldestFirst);
+    const policy = genesisPolicyOf(store);
+    const authorities = typeof policy?.authorities === 'function' ? policy.authorities() : policy?.authorities;
     for (const e of events) {
         const item = eventToItem(e);
         const declared = item && typeof item.holonPubkey === 'string' ? item.holonPubkey.toLowerCase() : null;
-        if (declared && declared === String(e.pubkey).toLowerCase()) return declared;
+        if (declared && declared === String(e.pubkey).toLowerCase() && mayFound(h, declared, { authorities })) return declared;
     }
     return null;
 }
@@ -99,4 +110,4 @@ export function isAcceptedSender(store, holon, sender) {
     return membersTimeline(store, h).isAuthorizedAt(s, Number.MAX_SAFE_INTEGER);
 }
 
-export default { isPubkeyHolon, membersEvents, membersTimeline, membersGenesis, settingsAnchor, holonAnchor, itemByAuthor, itemsByAuthor, isAcceptedSender };
+export default { isPubkeyHolon, rawMembersEvents, membersEvents, membersTimeline, membersGenesis, settingsAnchor, holonAnchor, itemByAuthor, itemsByAuthor, isAcceptedSender };

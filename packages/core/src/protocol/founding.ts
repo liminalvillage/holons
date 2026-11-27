@@ -19,13 +19,17 @@
  *   - a Telegram chat id is the bot's to found (a person founding it from a
  *     screen would lock the bot out as ambassador);
  *   - a holon someone already anchored is theirs;
- *   - anything else is open — the first signed genesis wins, so a holon minted
- *     here (`newHolonId`) is founded in the same breath it is created.
+ *   - a self-certifying id (`newHolonId`) is its committed key's to found,
+ *     and every reader ignores a genesis by any other key (holosphere/genesis.js);
+ *   - anything else is open — the first signed genesis a reader sees is the
+ *     one it pins, so a holon minted here is founded in the same breath it is
+ *     created.
  */
 
 import type { HoloSphere } from 'holosphere';
 import { isValidCell } from 'h3-js';
 import { holonAnchor, isPubkeyHolon } from 'holosphere/authority.js';
+import { certifies, isCertifiedHolonId, isTelegramHolon, mintHolonId } from 'holosphere/genesis.js';
 import { normalizePubkey } from '../users/keys.js';
 import { nextMembersAt } from './membership.js';
 import type { Role } from './types.js';
@@ -37,32 +41,34 @@ export const HOLON_ID_PREFIX = 'holon_';
  * Still recognised everywhere an id is checked; nothing new is minted with it.
  */
 export const LEGACY_HOLON_ID_PREFIX = 'hub_';
-// 32 unambiguous lowercase symbols: 16 of them carry 80 bits, and `& 31`
-// draws each one without bias.
-const ID_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
-const ID_LENGTH = 16;
-/** A key-founded holon id: `holon_…`, or the legacy `hub_…`. */
+/**
+ * A key-founded holon id: `holon_…`, or the legacy `hub_…`. The ones minted
+ * now are self-certifying (`holon_` + 30 symbols, see `newHolonId`); the
+ * first ones (16 random symbols) are still recognised.
+ */
 export const HOLON_ID_RE = /^(holon|hub)_[a-z0-9]{12,32}$/;
-const TELEGRAM_ID_RE = /^-?\d{1,20}$/;
 const HEX64 = /^[0-9a-f]{64}$/i;
 
 /** Random bytes; injectable so specs can pin an id. */
 export type RandomBytes = (n: number) => Uint8Array;
 
-function defaultRandomBytes(n: number): Uint8Array {
-  const buf = new Uint8Array(n);
-  const c = (globalThis as { crypto?: { getRandomValues?: (b: Uint8Array) => Uint8Array } }).crypto;
-  if (!c?.getRandomValues) throw new Error('No secure random source available');
-  c.getRandomValues(buf);
-  return buf;
+/**
+ * Mint the id of a holon that is not a Telegram chat, for the key that will
+ * found it. The id is SELF-CERTIFYING (holosphere/genesis.js): it commits to
+ * `founder`, so every reader ignores a `_members` genesis by any other key,
+ * however early it is dated — on a relay anyone can write to, too.
+ */
+export function newHolonId(founder: string, randomBytes?: RandomBytes): string {
+  const pub = String(founder ?? '').toLowerCase();
+  if (!HEX64.test(pub)) throw new Error('newHolonId: the founding key (64-hex pubkey) is required');
+  return mintHolonId(pub, randomBytes);
 }
 
-/** Mint the id of a holon that is not a Telegram chat. */
-export function newHolonId(randomBytes: RandomBytes = defaultRandomBytes): string {
-  const bytes = randomBytes(ID_LENGTH);
-  let out = HOLON_ID_PREFIX;
-  for (let i = 0; i < ID_LENGTH; i++) out += ID_ALPHABET[bytes[i] & 31];
-  return out;
+/** Mint a self-certifying id for this instance's own key (the key `foundHolon` will found it with). */
+export function newHolonIdFor(hs: HoloSphere, randomBytes?: RandomBytes): string {
+  const me = String(hs.currentPubkey ?? '').toLowerCase();
+  if (!me || !hs.signingEnabled) throw new Error('foundHolon: sign in with a key first');
+  return newHolonId(me, randomBytes);
 }
 
 /** Is this an id `newHolonId` could have minted — or one of the first, `hub_`-prefixed ones (shape only)? */
@@ -72,7 +78,7 @@ export function isHolonId(value: unknown): value is string {
 
 /** A Telegram chat id (a user's, or a group's negative one): the bot's holon. */
 export function isTelegramChatId(holon: unknown): boolean {
-  return typeof holon === 'string' && TELEGRAM_ID_RE.test(holon.trim());
+  return isTelegramHolon(holon);
 }
 
 export type FoundingAuthority =
@@ -84,6 +90,8 @@ export type FoundingAuthority =
   | { kind: 'cell' }
   /** A Telegram chat: its bot founds it. */
   | { kind: 'bot' }
+  /** A self-certifying id minted for another key: only that key founds it. */
+  | { kind: 'reserved' }
   /** Nothing signed yet, and a person's key may found it. */
   | { kind: 'open' };
 
@@ -105,6 +113,7 @@ export function foundingAuthority(hs: HoloSphere, holon: string): FoundingAuthor
   const anchor = holonAnchor(host.store, h);
   if (anchor) return { kind: 'anchored', anchor, own: anchor === String(hs.currentPubkey ?? '').toLowerCase() };
   if (isTelegramChatId(h)) return { kind: 'bot' };
+  if (isCertifiedHolonId(h) && !certifies(h, String(hs.currentPubkey ?? '').toLowerCase())) return { kind: 'reserved' };
   return { kind: 'open' };
 }
 
@@ -142,6 +151,7 @@ function anchorError(auth: FoundingAuthority): string {
     case 'cell': return 'A cell aggregates many holons: nobody founds it.';
     case 'bot': return 'This holon was born in Telegram: its bot founds it.';
     case 'anchored': return 'Another key already speaks for this holon.';
+    case 'reserved': return 'This holon id was minted for another key: only that key can found it.';
     default: return 'This holon cannot be founded.';
   }
 }
@@ -198,6 +208,12 @@ export async function foundHolon(hs: HoloSphere, holon: string, opts: FoundHolon
 
   (hs as AuthorityHost)._readAuthority?.invalidate?.(h);
   return { holon: h, anchor: me, founded, added };
+}
+
+/** Mint a self-certifying id for this instance's key and found it (`foundHolon`) in one step. */
+export async function foundNewHolon(hs: HoloSphere, opts: FoundHolonOptions & { randomBytes?: RandomBytes } = {}): Promise<FoundHolonResult> {
+  const { randomBytes, ...rest } = opts;
+  return foundHolon(hs, newHolonIdFor(hs, randomBytes), rest);
 }
 
 /** The holon's current members (pubkey → role), from its signed log. */

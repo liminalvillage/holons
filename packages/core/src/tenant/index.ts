@@ -30,8 +30,10 @@ export {
   type TenantPublication,
 } from './profile.js';
 export {
+  GENESIS_AUTHORITIES_ENV_KEY,
   assertPublicationAllowed,
   isOrgEdition,
+  parseGenesisAuthorities,
   publicationAllowed,
   tenantFactoryOptions,
   tenantHoloSphereConfig,
