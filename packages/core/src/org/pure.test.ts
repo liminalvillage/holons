@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { bytesToHex } from '@noble/hashes/utils';
-import { buildMemberDirectory } from './members.js';
+import { buildMemberDirectory, whyNotOffboard } from './members.js';
 import { isOrganization, isSlug, organizationOf, orgModules, slugify, toggleableOverrides } from './organization.js';
 import { grantableRoles, mayGrant, mayInOrg, mayInTeam, orgSeatForTeamRole, teamRank } from './rbac.js';
 import { buildTeamTree, flattenTeamTree, reportingChain, reportsTo, teamDescendants, teamPath, teamsOf, wouldCreateCycle } from './teams.js';
@@ -198,5 +198,20 @@ describe('invite tokens', () => {
     expect(m.text).toContain('2027-01-02');
     expect(m.html).toContain('Acme &lt;Coop&gt;');
     expect(m.html).toContain('Hi &quot;you&quot;');
+  });
+});
+
+describe('whyNotOffboard (shared-tier signer offboarding)', () => {
+  const seats = new Map<string, RbacRole>([['a'.repeat(64), 'admin'], ['b'.repeat(64), 'member'], ['c'.repeat(64), 'manager']]);
+  const gone = 'd'.repeat(64);
+  it('lets a steward offboard a key that no longer holds a seat', () => {
+    expect(whyNotOffboard(seats, 'a'.repeat(64), gone)).toBeNull();
+    expect(whyNotOffboard(seats, 'C'.repeat(64), gone)).toBeNull();
+  });
+  it('refuses a plain member, a stranger, a still-seated target and self', () => {
+    expect(whyNotOffboard(seats, 'b'.repeat(64), gone)).toMatch(/Only an owner/);
+    expect(whyNotOffboard(seats, 'e'.repeat(64), gone)).toMatch(/Only an owner/);
+    expect(whyNotOffboard(seats, 'a'.repeat(64), 'b'.repeat(64))).toMatch(/still holds a seat/);
+    expect(whyNotOffboard(seats, 'a'.repeat(64), 'a'.repeat(64))).toMatch(/own key/);
   });
 });

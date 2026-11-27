@@ -16,6 +16,10 @@
 //   SIGNER_RELAY_PUBKEY        the tenant relay's key (NIP-11 `self`) whose NIP-43 8001
 //                              removals revoke that member's clients; default:
 //                              discovered from NIP-11; `off` disables
+//   SIGNER_TENANT_RELAY        `shared` (or HOLONS_TENANT_RELAY=shared): the bunker rides a shared
+//                              community relay with no NIP-43 gateway, so the removal follower
+//                              is OFF and offboarding is the control API (`suspend` by pubkey,
+//                              called by the web admin flow). Default `private`.
 //   SIGNER_LAZY_IMPORT=1       transitional: derive unknown subjects from NOSTR_DERIVATION_SECRET
 
 import { decode as nip19decode } from 'nostr-tools/nip19';
@@ -106,8 +110,16 @@ export function signerConfigFromEnv(env: EnvLike, clients: CustodyClients = {}):
     },
     keyCacheTtlMs: num(env.SIGNER_KEY_CACHE_TTL_S, 300) * 1000,
     importFrom,
-    relayPubkey: relayPubkeyFrom(env.SIGNER_RELAY_PUBKEY),
+    relayPubkey: isSharedTier(env) ? null : relayPubkeyFrom(env.SIGNER_RELAY_PUBKEY),
   };
+}
+
+/** Is the signer on a shared community relay (no NIP-43 gateway to follow)? */
+export function isSharedTier(env: EnvLike): boolean {
+  const v = String(env.SIGNER_TENANT_RELAY || env.HOLONS_TENANT_RELAY || '').trim().toLowerCase();
+  if (!v || ['private', 'own', 'dedicated'].includes(v)) return false;
+  if (['shared', 'community', 'public'].includes(v)) return true;
+  throw new Error(`SIGNER_TENANT_RELAY: unknown relay mode "${v}" (private | shared)`);
 }
 
 function relayPubkeyFrom(v: string | undefined): string | null | undefined {

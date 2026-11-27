@@ -26,6 +26,7 @@ resolve it this way. Browsers read the `VITE_`-prefixed keys.
 | `HOLONS_EDITION` | `community` (default) or `org` |
 | `HOLONS_TENANT` | tenant slug (`a-z0-9-`); required for `org` |
 | `HOLOSPHERE_RELAYS` | the relay set; **required** for `org`, which never falls back to the public relays |
+| `HOLONS_TENANT_RELAY` | `private` (default for `org`) or `shared`: see "The shared tier" below |
 | `HOLOSPHERE_RELAY_AUTH` | NIP-42: `all` (the `org` default), `none`, or a list of relay URLs |
 | `HOLONS_PUBLISH` | public channels an admin re-enables: `federation`, `h3`, `projections`, `all`, `none` |
 | `HOLONS_TENANT_CONFIG` | the same keys as one JSON object (`{ edition, id, relays, relayAuth, publish }`); env keys win |
@@ -71,6 +72,44 @@ question; the holosphere enforces it through `config.publication`.
   the holon when the writing key may `privacy.lock` it (any seated member).
 - A write that still finds no scope (the key is not a member) **throws**.
   Plaintext never goes out silently. Tombstones and `local` writes are exempt.
+
+## The shared tier
+
+`HOLONS_TENANT_RELAY=shared` keeps everything `org` means except the relay:
+the tenant uses the configured community relays (`HOLOSPHERE_RELAYS`, or the
+public defaults) instead of its own.
+
+| Layer | Shared tier |
+| --- | --- |
+| Record content | sealed by default under the holon key (NIP-44); a write that cannot be sealed is refused |
+| Federation, H3, public projections | off unless `HOLONS_PUBLISH` enables them |
+| NIP-42 | answered when the relay challenges, never required |
+| NIP-43 | skipped (`nostr.nip43 = false`): no join, no claim request, no leave |
+| Signer | NIP-46 over the shared relay; the signer's NIP-43 removal follower is off (`HOLONS_TENANT_RELAY=shared` or `SIGNER_TENANT_RELAY=shared`) |
+| Offboarding | admin flow: after `removeFromOrg`, the web admin calls `POST /api/auth/signer/offboard`; the server re-checks that the caller is an owner/admin/manager of the org (from its `_members` fold) and that the key is unseated, then `suspendPubkey` |
+| Invites | no relay claim; the invitee redeems over the open relay, an admin seats them |
+| Where it is visible | `/api/auth/config` -> `tenant` (`tier`, `disclosure`); the admin page shows the panel |
+
+Threat model for a shared tenant (adversary reads the shared relay):
+
+| Adversary | What they get |
+| --- | --- |
+| Anyone on the internet, relay operator, other tenants | **Metadata**: for every kind-30078 record the `h` (holon), `l` (lens), `d` (holon/lens/item id), `n` tags, the signing pubkey and timestamps; the never-private lenses in clear (`settings`, `_members` with roles, `_vault` wrapped keys, `users` profiles, `federation`, kind-1808 logs); NIP-29 group state, join requests and gift-wrap recipients; sizes and timing. They can also write to the relay, but a stranger's records are not accepted by the holon's read authority. |
+| The same adversary | **No content** of sealed lenses; no member signing keys (they stay in the signer). |
+| Public Nostr clients | nothing projected unless `HOLONS_PUBLISH` enables it |
+| A removed member | as on the private tier (what they read; forward-only revocation), plus: their signer key is suspended by the admin flow. Without that call their open tabs keep signing until the grant expires (`SIGNER_MAX_CLIENT_TTL_S`), because no relay-side removal exists |
+| A current member | everything in their holons, as on the private tier |
+| Relay write availability | the shared relay may rate-limit, drop or reorder; local-first stores and the outbox absorb it; a relay that rejects large events or whole kinds can break sync |
+
+What the customer must be told: the content is encrypted, **the organisation
+graph is not hidden** (who is in it, who wrote when, which lenses exist).
+Organisations that cannot accept that use the private tier. The statement
+lives in one place, `@holons/core/tenant` `sharedTierDisclosure`, and is
+mirrored in `legal/business/security-overview.md`.
+
+Not covered on the shared tier: relay-side access control (anyone can read
+the metadata), per-tenant relay rate limits, and the removal-event path for
+the signer.
 
 ## Threat model
 

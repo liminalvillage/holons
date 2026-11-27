@@ -229,6 +229,9 @@ export function createRelayTransport(holo, {
   // NIP-43: a ticket `{ claim, proof? }` to join the relays `auth` names on
   // first connect (see relay-access.js).
   claim = null,
+  // `false` skips NIP-43 entirely (a shared community relay has no gateway):
+  // no join on connect, no claim requests, no leave.
+  nip43 = true,
 } = {}) {
   if (!relays.length) throw new Error('relay-transport: at least one relay is required');
   if (!privateKey && !remoteSigner) throw new Error('relay-transport: a privateKey is required');
@@ -326,6 +329,7 @@ export function createRelayTransport(holo, {
   /** The relays of the set we authenticate to that speak NIP-43, with their documents. */
   async function accessRelays() {
     const out = [];
+    if (nip43 === false) return out;
     for (const url of relays) {
       if (!authsTo(url)) continue;
       const info = await relayInfo(url);

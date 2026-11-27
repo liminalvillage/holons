@@ -16,10 +16,17 @@
 //                        refused), and every public fan-out — federation,
 //                        H3 scalespace, standard-kind projections — OFF until
 //                        an admin enables it in the tenant config.
+//   org + relayMode      `private` (default): as above. `shared`: the SHARED
+//   'shared'             tier — the tenant rides the configured community
+//                        relays (HOLOSPHERE_RELAYS or the public defaults);
+//                        every privatizable lens is still sealed, fan-outs
+//                        still off, NIP-42 answered when asked, NIP-43 never
+//                        used. Tags, pubkeys, timestamps and the never-private
+//                        lenses stay visible on that relay.
 //
 // See docs/business/tenant-isolation.md for the threat model.
 
-import { parseRelayList, resolveRelays } from '../holosphere/relays.js';
+import { DEFAULT_RELAYS, parseRelayList, resolveRelays } from '../holosphere/relays.js';
 import { EDITIONS, parseEdition as parseEditionId, type Edition } from '../edition/features.js';
 
 // One edition vocabulary: the edition domain owns it, the tenant applies it.
@@ -40,12 +47,23 @@ export interface TenantPublication {
   projections: boolean;
 }
 
+/**
+ * Where an org tenant's records live. `private`: the tenant's own members-only
+ * relay. `shared`: the public community relays, content sealed. The community
+ * edition is `shared` by nature (it has no relay of its own).
+ */
+export type RelayMode = 'private' | 'shared';
+
+export const RELAY_MODES: readonly RelayMode[] = Object.freeze(['private', 'shared']);
+
 /** A resolved tenant profile — what `createHoloSphere({ tenant })` applies. */
 export interface TenantProfile {
   edition: Edition;
   /** A short tenant slug (`acme`), or null for the community deployment. */
   id: string | null;
-  /** The relay set — the tenant's own for `org`. */
+  /** `private` (own relay) or `shared` (community relays, sealed); community is `shared`. */
+  relayMode: RelayMode;
+  /** The relay set — the tenant's own for `org`, the community relays for the shared tier. */
   relays: string[];
   /** NIP-42: authenticate to every relay (`true`), to these URLs, or to none (`false`). */
   relayAuth: boolean | string[];
@@ -63,6 +81,8 @@ export interface TenantConfig {
   id?: string | null;
   relays?: string | readonly string[];
   relayAuth?: boolean | string | readonly string[];
+  /** `private` (default) or `shared` (org only). */
+  relayMode?: RelayMode | string;
   /** Channels an admin enabled (org) — or a full on/off map. */
   publish?: readonly (PublicationChannel | string)[] | Partial<TenantPublication>;
 }
@@ -73,6 +93,7 @@ export const TENANT_ENV_KEYS = Object.freeze({
   id: 'HOLONS_TENANT',
   relays: 'HOLOSPHERE_RELAYS',
   relayAuth: 'HOLOSPHERE_RELAY_AUTH',
+  relayMode: 'HOLONS_TENANT_RELAY',
   publish: 'HOLONS_PUBLISH',
   config: 'HOLONS_TENANT_CONFIG',
 });
@@ -99,6 +120,15 @@ function parseEdition(raw: unknown): Edition {
   const e = parseEditionId(v);
   if (e) return e;
   throw new Error(`tenant: unknown edition '${String(raw)}' (expected ${EDITIONS.join(' | ')})`);
+}
+
+/** `private` | `own` | `dedicated` → private; `shared` | `community` | `public` → shared; empty → the default. */
+export function parseRelayMode(raw: unknown): RelayMode | null {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (!v) return null;
+  if (['private', 'own', 'dedicated'].includes(v)) return 'private';
+  if (['shared', 'community', 'public'].includes(v)) return 'shared';
+  throw new Error(`tenant: unknown relay mode '${String(raw)}' (expected ${RELAY_MODES.join(' | ')})`);
 }
 
 function parseRelayAuth(raw: unknown, edition: Edition): boolean | string[] {
@@ -173,12 +203,18 @@ export function resolveTenant(input: ResolveTenantInput = {}): TenantProfile {
   if (id !== null && !TENANT_ID.test(id)) throw new Error(`tenant: id '${String(rawId)}' must be a slug (a-z, 0-9, -)`);
   if (edition === 'org' && !id) throw new Error(`tenant: an organisation tenant needs an id (${TENANT_ENV_KEYS.id})`);
 
+  // The tier only means something for an org tenant; the community edition
+  // is on the shared relays by nature. An unknown value is an error even there.
+  const mode = parseRelayMode(pick('relayMode', config.relayMode));
+  const relayMode: RelayMode = edition === 'org' ? mode ?? 'private' : 'shared';
+
   const rawRelays = pick('relays', config.relays) as string | readonly string[] | undefined;
-  const relays = resolveRelays(rawRelays ?? null, { edition });
+  // Shared tier: no relay of its own to name, so the public defaults apply.
+  const relays = resolveRelays(rawRelays ?? null, { edition, ...(edition === 'org' && relayMode === 'shared' ? { defaults: DEFAULT_RELAYS } : {}) });
   const relayAuth = parseRelayAuth(pick('relayAuth', config.relayAuth), edition);
   const publication = parsePublish(pick('publish', config.publish), edition === 'org' ? ORG_PUBLICATION : COMMUNITY_PUBLICATION);
 
-  return { edition, id, relays, relayAuth, sealByDefault: edition === 'org', publication };
+  return { edition, id, relayMode, relays, relayAuth, sealByDefault: edition === 'org', publication };
 }
 
 /** The community profile with the default relays — what an unconfigured deployment runs. */

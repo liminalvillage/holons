@@ -11,14 +11,44 @@ change together:
   never receives one.
 - **Access:** members hold a role from owner down to viewer, can be grouped in
   teams, and join through invites.
-- **Data:** the deployment uses its own relay, which requires NIP-42 login
-  (AUTH). Data is sealed by default and nothing is published to the public
-  network.
+- **Data:** sealed by default, and nothing is published to the public
+  network. Where it lives depends on the tier: the tenant's own relay with
+  NIP-42 login (**private**, the default), or the public community relays
+  (**shared**). See "Two tiers" below.
 
 The community edition is the default and behaves exactly as before.
 
 Status: the work is integrated on branch `business`. It has not been deployed
 or pushed, and nothing has been written to the production relays.
+
+## Two tiers
+
+An `org` tenant picks where its records live with `HOLONS_TENANT_RELAY`
+(`VITE_HOLONS_TENANT_RELAY` in browsers; `relayMode` in the tenant config).
+
+| | **Private** (default) | **Shared** |
+| --- | --- | --- |
+| Setting | `HOLONS_TENANT_RELAY=private` (or unset) | `HOLONS_TENANT_RELAY=shared` |
+| Relay | the tenant's own members-only relay (`deploy/relay/`), required in `HOLOSPHERE_RELAYS` | the community relays: `HOLOSPHERE_RELAYS`, or `relay.holons.io` and `relay.commonshub.dev` when unset |
+| Who can read the relay | members only (NIP-42 AUTH + NIP-43 membership) | anyone on the internet |
+| Record content | sealed (NIP-44, holon key); unsealable writes refused | the same: sealed, unsealable writes refused |
+| Metadata (tags, pubkeys, timestamps, never-private lenses such as `users`, `_members`, `_vault`, kind-1808 logs) | visible to the relay operator and members | **visible to everyone who can reach the relay** |
+| Federation, H3, public projections | off until `HOLONS_PUBLISH` | off until `HOLONS_PUBLISH` |
+| NIP-42 AUTH | on; required by the relay | answered when the relay asks, never required |
+| NIP-43 (join, claims, removal events) | yes (gateway) | not used |
+| Signer (NIP-46, kind 24133) | over the tenant relay; non-members may reach only the signer | over the shared relay; same keys, same policy |
+| Offboarding | remove the `_members` seat; the gateway drops the key and the signer follows the NIP-43 removal | remove the seat; the web admin then asks the signer to suspend the key (`POST /api/auth/signer/offboard`) |
+| Invites | carry a NIP-43 relay claim | carry no claim; the invitee redeems over the open relay |
+| Disclosure in the admin UI | none | a panel listing what is encrypted and what is public |
+| Local dev | `pnpm dev:business` | `BUSINESS_TIER=shared pnpm dev:business` |
+
+The shared tier is cheaper to run (no relay to operate) and is **not
+private at the metadata level**: the shared relay shows which holon and lens
+a record belongs to, who signed it and when, the member roster and roles, and
+the protocol logs. That is accepted for this tier and must be disclosed to
+the customer; `/api/auth/config` carries a `tenant` object with `tier` and the
+disclosure text (`@holons/core/tenant` `sharedTierDisclosure`), and the admin
+page shows it. Threat model: [`tenant-isolation.md`](./tenant-isolation.md).
 
 ## Enabling it
 
@@ -37,7 +67,8 @@ refuse to start (this fails closed on purpose):
 
 - `HOLONS_TENANT=<slug>`: the tenant id.
 - `HOLOSPHERE_RELAYS=wss://…`: the tenant's own relay. There is no fallback to
-  the public relays.
+  the public relays (private tier). With `HOLONS_TENANT_RELAY=shared` this key
+  is optional and the community relays are the default.
 - Optional: `HOLOSPHERE_RELAY_AUTH` (defaults to AUTH on every relay),
   `HOLONS_PUBLISH=federation,h3,projections` (each is off by default), and
   `HOLONS_TENANT_CONFIG` (JSON).
@@ -155,9 +186,10 @@ refuse to start (this fails closed on purpose):
       hand-edited allow-list (`deploy/relay/`).
 - [x] Offboarding is standard-based: removing a member's `_members` seat
       makes the gateway drop the key and publish NIP-43 kind 8001; the signer
-      follows 8001 and revokes that key's clients. `suspendPubkey` (refuse new
-      sign-ins too) is still not wired into `/admin` — decide whether removal
-      should also suspend.
+      follows 8001 and revokes that key's clients. On the shared tier the web
+      admin calls `POST /api/auth/signer/offboard` after a removal, which
+      suspends the key (refuses new sign-ins too). The private tier still
+      only revokes clients; decide whether removal should also suspend.
 - [ ] Wire per-user rotation: call `/v1/subjects/rotate`, then
       `reseatRotatedKeyEverywhere` with an owner/admin key, then
       `privacy.sync`.
@@ -197,6 +229,11 @@ refuse to start (this fails closed on purpose):
   bootstrap file at start.
 
 ### Product and policy decisions
+
+- [ ] Shared tier: confirm that public metadata (roster and roles, tags,
+      kind-1808 logs, member profiles) is acceptable to the customer
+      segment, and get counsel's wording for the Terms and DPA. Decide which
+      community relays a shared tenant may use and who operates them.
 
 - [ ] `HOLONS_EDITION=org` implies tenant isolation (own relay and
       `HOLONS_TENANT`). Confirm this coupling, or give vocabulary-only use its

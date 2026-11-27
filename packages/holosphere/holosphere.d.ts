@@ -524,6 +524,8 @@ interface HoloSphereConfig {
     authSigner?: (template: { kind: number; created_at: number; tags: string[][]; content: string }) => Promise<NostrEvent> | NostrEvent;
     /** NIP-43: a ticket to join the relays `auth` names on first connect (see relay-access.js). */
     claim?: RelayTicket | null;
+    /** `false` skips NIP-43 altogether (a shared relay has no gateway): no join, no claim request. Default on. */
+    nip43?: boolean;
   };
   /** @deprecated ignored — the relay is the wire. */
   backend?: string;

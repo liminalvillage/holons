@@ -110,6 +110,24 @@ export async function setTeamRole(hs: HoloSphere, team: string, pubkey: string, 
 }
 
 /**
+ * May this caller have the tenant signer stop `target` — a key that was
+ * just removed from `org`? The shared tier has no relay-side NIP-43 removal to
+ * follow, so the web server asks the signer itself, after checking the one
+ * thing the signer cannot: that the caller still ranks to unseat people
+ * (owner, admin or manager) and that the target no longer holds a seat.
+ * Returns why not, or null.
+ */
+export function whyNotOffboard(orgSeats: ReadonlyMap<string, RbacRole>, caller: string, target: string): string | null {
+  const me = String(caller).toLowerCase();
+  const key = String(target).toLowerCase();
+  if (me === key) return 'You cannot offboard your own key here.';
+  const rank = orgSeats.get(me);
+  if (!rank || !['owner', 'admin', 'manager'].includes(rank)) return 'Only an owner, admin or manager can offboard a member.';
+  if (orgSeats.has(key)) return 'That key still holds a seat: remove it from the organization first.';
+  return null;
+}
+
+/**
  * Remove a person from the organization: unseat them from every team and
  * then from the organization itself. Their past writes keep counting (as-of-
  * time membership); nothing they sign from now on does. Returns the holons

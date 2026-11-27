@@ -193,6 +193,7 @@ class HoloSphere {
             authSigner: cfg.nostr?.authSigner,
             // NIP-43: join those relays with this ticket on first connect.
             claim: cfg.nostr?.claim,
+            nip43: cfg.nostr?.nip43,
         });
         // Subscriptions taken before the wire was up hold their watch now.
         for (const w of this._relayWatches.values()) {

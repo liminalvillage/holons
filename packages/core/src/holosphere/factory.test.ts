@@ -83,6 +83,16 @@ describe('createHoloSphere: tenant profile', () => {
     expect(hs.privacy.requiresSeal('-1', 'quests')).toBe(true);
   });
 
+  it('shared tier: NIP-43 off, AUTH on, sealing on; private keeps NIP-43 and community leaves it alone', () => {
+    const shared = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLONS_TENANT_RELAY: 'shared' } });
+    const cfg = cfgOf(createHoloSphere({ appName: APP, store: { adapter: 'memory' }, relays: [], tenant: shared }));
+    expect(cfg.nostr?.nip43).toBe(false);
+    expect(cfg.nostr?.auth).toBe(true);
+    expect(cfg.privacy?.sealByDefault).toBe(true);
+    const priv = cfgOf(createHoloSphere({ appName: APP, store: { adapter: 'memory' }, relays: [], tenant: ORG }));
+    expect(priv.nostr?.nip43).toBeUndefined();
+  });
+
   it("the tenant's relays are the default; an explicit nostr.auth wins", async () => {
     // A closed local port: the transport starts and fails fast, nothing leaves the machine.
     const local = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'ws://127.0.0.1:9' } });
