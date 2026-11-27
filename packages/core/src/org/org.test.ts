@@ -158,6 +158,22 @@ describe('invites', () => {
     expect((await acceptRedemptions(h, org.id, () => 4_000)).accepted).toEqual([]);
   });
 
+  it('a member cannot squat a redemption id to block the invitee', async () => {
+    const h = instance();
+    const org = await createOrganization(h, { name: 'Acme' });
+    await setOrgRole(h, org.id, worker.pk, 'member');
+    const created = await createInvite(h, org.id, { email: 'new@example.com', role: 'member', baseUrl: 'https://app.example', now: () => 1_000 });
+    const parsed = parseInviteLink(created.link!)!;
+    await as(h, stranger);
+    await redeemInvite(h, { ...parsed, now: () => 2_000 });
+    // A seated member writes a bogus redemption under the invitee's id, dated first.
+    await as(h, worker);
+    await h.put(org.id, 'inviteredemptions', { id: `${parsed.inviteId}:${stranger.pk}`, inviteId: parsed.inviteId, pubkey: stranger.pk, proof: '00'.repeat(64), at: 0 });
+    await as(h, owner);
+    const res = await acceptRedemptions(h, org.id, () => 3_000);
+    expect(res.accepted.map((i) => i.acceptedBy)).toEqual([stranger.pk]);
+  });
+
   it('rides a NIP-43 relay claim: minted for the invite key, joined with the token proof before redeeming', async () => {
     const h = instance();
     const org = await createOrganization(h, { name: 'Acme' });

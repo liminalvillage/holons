@@ -41,6 +41,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { generateSecretKey } from 'nostr-tools/pure';
 import { signClaimProof, type RelayTicket } from 'holosphere/relay-access.js';
+import { eventToItem } from 'holosphere/nostr-events.js';
 import { normalizeEmail } from '../auth/magic-link.js';
 import type { EmailMessage, EmailTransport } from '../notifications/email.js';
 import { normalizePubkey } from '../users/keys.js';
@@ -400,19 +401,38 @@ export async function redeemInvite(hs: HoloSphere, input: RedeemInput): Promise<
 }
 
 type PendingHost = HoloSphere & { getPending?: (holon: string, lens: string) => Promise<unknown[]> };
+type StoreHost = { store?: { listEventIds(holon: string, lens: string): string[]; getEvents(holon: string, lens: string, id: string): Array<{ content: string }> } };
 
-/** Every redemption written to the organization: counted and held (a not-yet-seated key's write is held). */
+/**
+ * Every redemption written to the organization: counted and held (a
+ * not-yet-seated key's write is held). Several may share an id — anyone
+ * seated can write a record under the invitee's id — so each distinct claim
+ * is kept and `acceptRedemptions` seats the first one whose proof verifies.
+ */
 export async function readRedemptions(hs: HoloSphere, org: string): Promise<InviteRedemption[]> {
   const out = new Map<string, InviteRedemption>();
   const add = (raw: unknown) => {
     const r = raw as Partial<InviteRedemption> | null;
     if (!r || typeof r.id !== 'string' || typeof r.inviteId !== 'string' || typeof r.pubkey !== 'string' || typeof r.proof !== 'string') return;
-    if (!out.has(r.id)) out.set(r.id, { id: r.id, inviteId: r.inviteId, pubkey: r.pubkey.toLowerCase(), proof: r.proof, at: Number(r.at) || 0, ...(r.name ? { name: String(r.name) } : {}) });
+    const k = `${r.id}|${r.pubkey.toLowerCase()}|${r.proof}`;
+    if (!out.has(k)) out.set(k, { id: r.id, inviteId: r.inviteId, pubkey: r.pubkey.toLowerCase(), proof: r.proof, at: Number(r.at) || 0, ...(r.name ? { name: String(r.name) } : {}) });
   };
   for (const r of ((await hs.getAll(org, REDEMPTIONS_LENS)) ?? []) as unknown[]) add(r);
   const host = hs as PendingHost;
   if (typeof host.getPending === 'function') {
     try { for (const r of await host.getPending(org, REDEMPTIONS_LENS)) add(r); } catch { /* signing off: everything was in getAll */ }
+  }
+  // An enforced read shows one claim per address and prefers a seated
+  // author's, so a member could hide the invitee's redemption behind a bogus
+  // one written under the same id. Every author's envelope counts here: the
+  // proof, not the writer, decides (whyNotRedeemable).
+  const store = (hs as StoreHost).store;
+  if (store && typeof store.listEventIds === 'function') {
+    try {
+      for (const id of store.listEventIds(org, REDEMPTIONS_LENS)) {
+        for (const e of store.getEvents(org, REDEMPTIONS_LENS, id)) add(eventToItem(e));
+      }
+    } catch { /* a store without envelopes: the views above are all there is */ }
   }
   return [...out.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
 }
