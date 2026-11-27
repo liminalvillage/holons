@@ -5,7 +5,8 @@
 // admin removed a member from the organization, suspend that key at the
 // tenant signer (the private tier does this by following the relay's NIP-43
 // removal; a shared relay has none). The caller must be a signed-in owner,
-// admin or manager of `org` and the key must no longer hold a seat — checked
+// admin or manager of `org`, the key must have joined `org` by its own
+// signature and must no longer hold a seat — checked
 // against the organization's `_members` fold, never the request body.
 
 import { json } from "@sveltejs/kit";
@@ -13,7 +14,7 @@ import type { RequestHandler } from "./$types";
 import { env } from "$env/dynamic/private";
 import type { HoloSphere } from "holosphere";
 import { createHoloSphere, resolveEnforce } from "@holons/core/holosphere";
-import { seatsOf } from "@holons/core/org";
+import { joinedKeysOf, seatsOf } from "@holons/core/org";
 import { resolveTenant, tenantFactoryOptions } from "@holons/core/tenant";
 import { authContext } from "$lib/server/auth/context";
 import { readSession, SESSION_COOKIE } from "$lib/server/auth/session";
@@ -66,6 +67,10 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
         await hs.resyncSubscriptions().catch(() => {});
         return seatsOf(hs, org);
       },
+      // Only a key that joined this organization by its own signature: a
+      // steward of any other org (even one founded a minute ago) cannot
+      // stage a seat for a victim and suspend it.
+      joined: () => joinedKeysOf(getReader(), org),
     });
     return json(out, { headers: { "cache-control": "no-store" } });
   } catch (err) {

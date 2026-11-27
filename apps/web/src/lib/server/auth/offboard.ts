@@ -32,6 +32,8 @@ export interface OffboardInput {
   target: unknown;
   /** The organization's current seats (folded from its `_members` log). */
   seats: () => Promise<ReadonlyMap<string, RbacRole>>;
+  /** The keys that joined the organization by their own signature (core `joinedKeysOf`). */
+  joined: () => Promise<ReadonlySet<string>>;
 }
 
 export async function offboardSignerKey(
@@ -49,7 +51,12 @@ export async function offboardSignerKey(
       403,
     );
   const caller = (await input.signer.ensure(signerSubjectId(subject))).pubkey;
-  const why = whyNotOffboard(await input.seats(), caller, target);
+  const why = whyNotOffboard(
+    await input.seats(),
+    caller,
+    target,
+    await input.joined(),
+  );
   if (why)
     throw new OffboardRefused(why, /still holds a seat/.test(why) ? 409 : 403);
   return input.signer.suspendPubkey(target);

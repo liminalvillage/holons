@@ -35,6 +35,7 @@ const keyed: SessionIdentity = {
   pubkey: ADMIN,
   provider: "nostr",
 };
+const joined = async () => new Set<string>([GONE, MEMBER]);
 const seats = async () =>
   new Map<string, RbacRole>([
     [ADMIN, "admin"],
@@ -49,6 +50,7 @@ describe("shared-tier offboarding", () => {
       identity: email,
       target: GONE.toUpperCase(),
       seats,
+      joined,
     });
     expect(out).toEqual({ ok: true, revoked: 2 });
     expect(suspended).toEqual([GONE]);
@@ -62,6 +64,8 @@ describe("shared-tier offboarding", () => {
         identity: email,
         target: MEMBER,
         seats,
+      joined,
+        joined,
       }),
     ).rejects.toMatchObject({ status: 409 });
     const m = fakeSigner(MEMBER);
@@ -71,6 +75,8 @@ describe("shared-tier offboarding", () => {
         identity: email,
         target: GONE,
         seats,
+      joined,
+        joined,
       }),
     ).rejects.toBeInstanceOf(OffboardRefused);
     await expect(
@@ -79,6 +85,8 @@ describe("shared-tier offboarding", () => {
         identity: keyed,
         target: GONE,
         seats,
+      joined,
+        joined,
       }),
     ).rejects.toMatchObject({ status: 403 });
     await expect(
@@ -87,8 +95,24 @@ describe("shared-tier offboarding", () => {
         identity: email,
         target: "nope",
         seats,
+      joined,
+        joined,
       }),
     ).rejects.toMatchObject({ status: 400 });
     expect(a.suspended.length + m.suspended.length).toBe(0);
+  });
+
+  it("refuses a key that never joined the organization (a staged seat in the caller's own org)", async () => {
+    const a = fakeSigner(ADMIN);
+    await expect(
+      offboardSignerKey({
+        signer: a.signer,
+        identity: email,
+        target: "e".repeat(64),
+        seats,
+        joined,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(a.suspended).toEqual([]);
   });
 });

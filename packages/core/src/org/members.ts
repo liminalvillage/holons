@@ -14,11 +14,14 @@
 
 import type { HoloSphere } from 'holosphere';
 import { isRole } from 'holosphere/capabilities.js';
+import { buildTimeline } from 'holosphere/signing.js';
+import { eventToItem } from 'holosphere/nostr-events.js';
+import { readMembersLog } from '../protocol/membership.js';
 import { normalizePubkey } from '../users/keys.js';
 import { isSteward } from './rbac.js';
 import { seatKey, seatsOf, unseatKey } from './seats.js';
 import { readTeams } from './teams.js';
-import type { OrgMember, RbacRole } from './types.js';
+import { REDEMPTIONS_LENS, type OrgMember, type RbacRole } from './types.js';
 
 const STRENGTH: Record<RbacRole, number> = { owner: 0, admin: 1, manager: 2, member: 3, guest: 4, viewer: 5 };
 
@@ -110,20 +113,57 @@ export async function setTeamRole(hs: HoloSphere, team: string, pubkey: string, 
 }
 
 /**
+ * The keys that JOINED `org` by their own signature and held a seat there at
+ * some point: the only keys an offboarding may name. An `add` op needs no
+ * consent from the key it seats, so a steward of any organization — one they
+ * founded a minute ago — could otherwise stage "seated, then removed" for any
+ * victim and have the tenant signer suspend that key deployment-wide. A key
+ * joins by signing in the organization: its invite redemption (signed by the
+ * invitee's own key), or a `_members` op that counted (a steward's).
+ */
+export async function joinedKeysOf(hs: HoloSphere, org: string): Promise<Set<string>> {
+  const lower = (v: unknown) => String(v ?? '').toLowerCase();
+  // Pull the log (and the redemptions) before folding them.
+  await hs.getMemberRanks(org);
+  const events = await readMembersLog(hs, org);
+  const tl = buildTimeline(events);
+  const seated = new Set<string>();
+  const signed = new Set<string>();
+  if (tl.genesisPub) seated.add(lower(tl.genesisPub));
+  for (const e of events) {
+    const it = eventToItem(e) as { op?: string; pubkey?: string } | null;
+    if (!it) continue;
+    const author = lower(e.pubkey);
+    if (it.op === 'add' && typeof it.pubkey === 'string' && tl.rankAt(lower(it.pubkey), e.created_at)) seated.add(lower(it.pubkey));
+    if (tl.rankAt(author, e.created_at)) signed.add(author);
+  }
+  try { await hs.getAll(org, REDEMPTIONS_LENS); } catch { /* the store's envelopes below are what counts */ }
+  const store = (hs as unknown as { store?: { listEventIds(h: string, l: string): string[]; getEvents(h: string, l: string, id: string): Array<{ pubkey: string; content: string }> } }).store;
+  for (const id of store?.listEventIds(org, REDEMPTIONS_LENS) ?? []) {
+    for (const e of store!.getEvents(org, REDEMPTIONS_LENS, id)) {
+      const it = eventToItem(e as never) as { pubkey?: string } | null;
+      if (it && lower(it.pubkey) === lower(e.pubkey)) signed.add(lower(e.pubkey));
+    }
+  }
+  return new Set([...seated].filter((k) => signed.has(k)));
+}
+
+/**
  * May this caller have the tenant signer stop `target` — a key that was
  * just removed from `org`? The shared tier has no relay-side NIP-43 removal to
- * follow, so the web server asks the signer itself, after checking the one
- * thing the signer cannot: that the caller still ranks to unseat people
- * (owner, admin or manager) and that the target no longer holds a seat.
- * Returns why not, or null.
+ * follow, so the web server asks the signer itself, after checking what the
+ * signer cannot: that the caller still ranks to unseat people (owner, admin
+ * or manager), that the target JOINED this organization (`joinedKeysOf`) and
+ * that it no longer holds a seat. Returns why not, or null.
  */
-export function whyNotOffboard(orgSeats: ReadonlyMap<string, RbacRole>, caller: string, target: string): string | null {
+export function whyNotOffboard(orgSeats: ReadonlyMap<string, RbacRole>, caller: string, target: string, joined: ReadonlySet<string>): string | null {
   const me = String(caller).toLowerCase();
   const key = String(target).toLowerCase();
   if (me === key) return 'You cannot offboard your own key here.';
   const rank = orgSeats.get(me);
   if (!rank || !['owner', 'admin', 'manager'].includes(rank)) return 'Only an owner, admin or manager can offboard a member.';
   if (orgSeats.has(key)) return 'That key still holds a seat: remove it from the organization first.';
+  if (!joined.has(key)) return 'That key never joined this organization: there is nobody here to offboard.';
   return null;
 }
 
