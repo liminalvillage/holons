@@ -116,6 +116,15 @@ class HoloSphere {
         // reported. Every `_members` fold this instance runs reads it.
         this.store.genesisPolicy = {
             authorities: () => this._genesisAuthorities(),
+            // Trust on first use only on a COMPLETE view: a reader that folds a
+            // holon before its `_members` pull finished (a live event, another
+            // relay, a backfill still walking back from the newest page) would
+            // otherwise pin whoever it happened to see first, for good.
+            mayPin: (holon) => {
+                const t = this._relayTransport;
+                if (t) return t.isSynced(holon, MEMBERS_LENS);
+                return !(this._relays?.length);
+            },
             onConflict: typeof cfg.genesis?.onConflict === 'function' ? cfg.genesis.onConflict : null,
         };
         // Append-only lenses (see log.js): every entry its own record on the

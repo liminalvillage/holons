@@ -39,7 +39,7 @@ every new holon this way: `createHolon`, `createOrganization`, `createTeam`,
 now requires the founding key.
 
 **Trust on first use (TOFU) for `open` ids.** The first time a reader folds
-such a holon, it records the founder in its local store
+such a holon with its `_members` log fully pulled, it records the founder in its local store
 (`store.getGenesisPin` / `setGenesisPin`; the pin is kept in the cursors
 table, so every adapter persists it). After that:
 
@@ -97,10 +97,12 @@ TOFU, which is the behaviour before this rule. Name the bot keys
   is out of band: pin the known founder (`setGenesis`), or move the holon to a
   self-certifying id. Readers that folded it before the attack are safe,
   and so is the tenant gateway (its pins persist).
-- **A reader's first fold of a partially synced log** pins whichever founder
-  it saw first. A later, earlier-dated genesis by another key is then
-  reported rather than adopted. In practice an `open` holon has a single
-  genesis.
+- **A reader's first fold of a partially synced log** does NOT pin: the pin
+  is recorded only once this reader's pull of the holon's `_members` log has
+  completed (`genesisPolicy.mayPin`, the relay transport's `isSynced`). Until
+  then the fold names the earliest founder it holds, and remembers nothing —
+  so a stranger's genesis that reaches a reader first (a live event, another
+  relay, the newest page of a backfill) cannot become its permanent founder.
 - **Telegram ids without named authorities** are only TOFU-protected.
 - **Unfounded holons** still bootstrap from the earliest self-signed
   `settings.holonPubkey`. That declaration is backdatable for `open` ids, and

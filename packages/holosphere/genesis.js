@@ -225,7 +225,8 @@ export function admitGenesis(events, founder, decode = parseContent) {
 
 /**
  * The genesis policy a store carries: the Telegram authorities, the reader's
- * pins (persisted in the store), and where conflicts are reported. A store
+ * pins (persisted in the store), whether a pin may be taken now (`mayPin`:
+ * the holon's `_members` log is fully pulled), and where conflicts are reported. A store
  * without one has no authorities, and pins in memory only.
  */
 export function genesisPolicyOf(store) {
@@ -244,7 +245,11 @@ export function admitMembersLog(store, holon, events, decode = parseContent) {
     const authorities = typeof policy?.authorities === 'function' ? policy.authorities() : policy?.authorities;
     const pinned = store?.getGenesisPin?.(h) ?? null;
     const res = chooseFounder(h, events, { authorities, pinned, decode });
-    if (res.pin && res.founder) store?.setGenesisPin?.(h, res.founder);
+    // A pin is recorded only once the reader holds the whole log (`mayPin`);
+    // before that the fold still names the earliest founder it sees, but
+    // nothing is remembered.
+    const complete = typeof policy?.mayPin === 'function' ? !!policy.mayPin(h) : true;
+    if (res.pin && res.founder && complete) store?.setGenesisPin?.(h, res.founder);
     if (res.conflicts.length) {
         let seen = warned.get(store ?? warned);
         if (!seen) { seen = new Set(); warned.set(store ?? warned, seen); }

@@ -242,6 +242,35 @@ describe('genesis rule: a backdated genesis on an open relay', () => {
     expect((await readerView(forgetful, H)).genesis).toBe(bot.pk);
   }, 30000);
 
+  test('a legacy id: a fold before the reader pulled the log never pins (no TOFU on a partial view)', async () => {
+    const founder = key(), attacker = key(), accomplice = key();
+    const H = 'holon_legacyrace2345';
+    const fs = make(founder.sk);
+    await fs.ready();
+    await fs.foundHolon(H);
+    await fs.put(H, 'tasks', { id: 'real', title: 'real' });
+
+    // A stranger's genesis dated NOW (not even backdated) reaches a reader
+    // first — by a live subscription, another relay, or a page of a backfill
+    // still walking back — and something folds the holon before the pull of
+    // its `_members` log finished.
+    const reader = make(key().sk);
+    await reader.ready();
+    const g = membersOp(attacker.sk, { op: 'genesis', role: 'admin' }, nowSec() + 5, H);
+    const add = membersOp(attacker.sk, { op: 'add', pubkey: accomplice.pk, role: 'admin' }, nowSec() + 6, H);
+    await publish([g, add]);
+    reader.store.apply(g);
+    reader.store.apply(add);
+    membersTimeline(reader.store, H);
+    expect(reader.store.getGenesisPin(H)).toBeNull();
+
+    // Once the log is pulled, the earliest founder is the one pinned.
+    const view = await readerView(reader, H);
+    expect(view.genesis).toBe(founder.pk);
+    expect(view.members.has(accomplice.pk)).toBe(false);
+    expect(reader.store.getGenesisPin(H)).toBe(founder.pk);
+  }, 30000);
+
   test('a legacy id: a reader that folded it first keeps its founder, and hears of the attempt once', async () => {
     const founder = key(), member = key(), attacker = key(), accomplice = key();
     const H = 'holon_legacyopen2345';

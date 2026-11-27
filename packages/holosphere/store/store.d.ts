@@ -178,4 +178,6 @@ export interface GenesisPolicy {
     authorities?: Iterable<string> | (() => Iterable<string>);
     /** Called once per (holon, key) when an earlier-dated genesis by another key is ignored. */
     onConflict?: (report: { holon: string; founder: string; ignored: string[] }) => void;
+    /** May a trust-on-first-use pin be recorded for this holon now (its `_members` log fully pulled)? Default: yes. */
+    mayPin?: (holon: string) => boolean;
 }
