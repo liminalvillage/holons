@@ -13,6 +13,9 @@
 //   SIGNER_ROLE_KINDS          JSON {role: [kinds]} overrides
 //   SIGNER_RATE_PER_MIN, SIGNER_SUBJECT_RATE_PER_MIN, SIGNER_MAX_CLIENT_TTL_S
 //   SIGNER_KEY_CACHE_TTL_S     seconds an opened key stays in memory (default 300, 0 = never)
+//   SIGNER_RELAY_PUBKEY        the tenant relay's key (NIP-11 `self`) whose NIP-43 8001
+//                              removals revoke that member's clients; default:
+//                              discovered from NIP-11; `off` disables
 //   SIGNER_LAZY_IMPORT=1       transitional: derive unknown subjects from NOSTR_DERIVATION_SECRET
 
 import { decode as nip19decode } from 'nostr-tools/nip19';
@@ -38,6 +41,8 @@ export interface SignerConfig {
   policy: SignerPolicy;
   keyCacheTtlMs: number;
   importFrom: KeyCustody | null;
+  /** NIP-43 offboarding source: undefined = discover (NIP-11), null = off. */
+  relayPubkey?: string | null;
 }
 
 export function parseSecretKey(input: string): Uint8Array {
@@ -101,5 +106,14 @@ export function signerConfigFromEnv(env: EnvLike, clients: CustodyClients = {}):
     },
     keyCacheTtlMs: num(env.SIGNER_KEY_CACHE_TTL_S, 300) * 1000,
     importFrom,
+    relayPubkey: relayPubkeyFrom(env.SIGNER_RELAY_PUBKEY),
   };
+}
+
+function relayPubkeyFrom(v: string | undefined): string | null | undefined {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (['off', 'false', '0', 'no'].includes(s)) return null;
+  if (!/^[0-9a-f]{64}$/.test(s)) throw new Error('SIGNER_RELAY_PUBKEY must be the relay key (64 hex) or "off"');
+  return s;
 }

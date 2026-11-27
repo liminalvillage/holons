@@ -19,12 +19,39 @@ export interface BunkerOptions {
   relays?: string[];
   /** Answer NIP-42 challenges as the bunker key (default true). */
   auth?: boolean;
+  /**
+   * NIP-43 offboarding: the tenant relay's own key (NIP-11 `self`). When the
+   * relay publishes kind 8001 (member removed) for a key, every client
+   * authorized for that key's subject is revoked, so a removed member's open
+   * tabs stop signing at once. `undefined` = discover it from each relay's
+   * NIP-11 document (when it lists NIP-43); `null` = off.
+   */
+  relayPubkey?: string | null;
   log?: (msg: string) => void;
 }
 
 export interface Bunker {
   readonly pubkey: string;
   close(): Promise<void>;
+}
+
+/** NIP-43 member-removed event (relay-signed). */
+const NIP43_REMOVE_KIND = 8001;
+
+/** A relay's own key from its NIP-11 document, when it speaks NIP-43; else null. */
+async function nip43RelayKey(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url.replace(/^ws/, 'http'), {
+      headers: { accept: 'application/nostr+json' },
+      signal: AbortSignal.timeout(3000),
+    });
+    const info = (await res.json()) as { self?: unknown; supported_nips?: unknown };
+    const self = typeof info.self === 'string' ? info.self.toLowerCase() : '';
+    const nips = Array.isArray(info.supported_nips) ? info.supported_nips.map(Number) : [];
+    return /^[0-9a-f]{64}$/.test(self) && nips.includes(43) ? self : null;
+  } catch {
+    return null;
+  }
 }
 
 let wsReady: Promise<void> | null = null;
@@ -95,9 +122,34 @@ export async function startBunker(opts: BunkerOptions): Promise<Bunker> {
   );
   log(`listening as ${pubkey} on ${relays.join(', ')}`);
 
+  // NIP-43 offboarding: a relay-signed 8001 removal revokes that key's clients.
+  const relayKeys = opts.relayPubkey === null ? [] : opts.relayPubkey ? [opts.relayPubkey.toLowerCase()]
+    : (await Promise.all(relays.map(nip43RelayKey))).filter((k): k is string => !!k);
+  const offboard = relayKeys.length
+    ? pool.subscribe(
+        relays,
+        { kinds: [NIP43_REMOVE_KIND], authors: [...new Set(relayKeys)], since: Math.floor(Date.now() / 1000) },
+        {
+          onevent: (e) => {
+            const removed = e.tags.find((t) => t[0] === 'p')?.[1]?.toLowerCase();
+            if (!removed || !/^[0-9a-f]{64}$/.test(removed)) return;
+            void (async () => {
+              const subject = await service.subjectOf(removed);
+              if (!subject) return;
+              const { revoked } = await service.revoke({ subject, all: true });
+              log(`relay removed ${removed.slice(0, 12)}…: ${revoked} client(s) revoked`);
+            })().catch((err) => log(`offboarding failed: ${err?.message ?? err}`));
+          },
+          ...(onauth ? { onauth } : {}),
+        },
+      )
+    : null;
+  if (offboard) log(`following NIP-43 removals from relay key(s) ${relayKeys.map((k) => k.slice(0, 12) + '…').join(', ')}`);
+
   return {
     pubkey,
     async close() {
+      offboard?.close();
       sub.close();
       pool.close(relays);
     },

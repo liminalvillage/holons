@@ -33,7 +33,7 @@ export async function startSigner(cfg: SignerConfig, opts: { store?: SignerStore
     keyCacheTtlMs: cfg.keyCacheTtlMs,
   });
   if (cfg.importFrom) log('SIGNER_LAZY_IMPORT is on: unknown subjects get their derived (legacy) key — turn it off after the import');
-  const bunker = await startBunker({ service, bunkerSecretKey: cfg.bunkerSecretKey, relays: cfg.relays, log });
+  const bunker = await startBunker({ service, bunkerSecretKey: cfg.bunkerSecretKey, relays: cfg.relays, relayPubkey: cfg.relayPubkey, log });
   const http = await startControlServer({ service, secret: cfg.apiSecret, port: cfg.httpPort, host: cfg.httpHost, log });
   const addr = http.address();
   const port = typeof addr === 'object' && addr ? addr.port : cfg.httpPort;
