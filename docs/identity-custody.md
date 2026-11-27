@@ -4,6 +4,18 @@ How people sign in to the web app, how their signing key is held, and how
 sessions end. Rules live in `@holons/core/auth`. The web server
 (`apps/web/src/lib/server/auth/`) wires them to env, HTTP and cookies.
 
+There are two custody modes, chosen by the auth policy (`keyCustody`):
+
+| Mode | Default for | Where the user key lives | What the browser holds |
+| --- | --- | --- | --- |
+| `derived` | community | derived on the web server from `NOSTR_DERIVATION_SECRET` | the user's key, sent by the session API |
+| `signer` | org (`HOLONS_EDITION=org`) | the tenant NIP-46 signer (`packages/signer`), sealed at rest | a throwaway client key that the signer authorized for this session |
+
+`AUTH_KEY_CUSTODY=derived|signer` overrides the default. The community
+edition behaves exactly as before. The
+[org-edition custody](#org-edition-custody-the-tenant-nip-46-signer) section
+below covers signer mode.
+
 ## Sign-in methods
 
 | Method | Who holds the key | Subject | Route |
@@ -169,7 +181,166 @@ To override: `AUTH_METHODS` (an explicit allow-list such as
 `AUTH_EMAIL_DOMAINS` (`acme.coop,acme.it`, which restricts email and OIDC
 sign-in to the org's own domains).
 
-Hiding the nsec in the UI is a product rule, not a hard security boundary.
-In custodial mode the browser still receives the derived key so it can sign.
-Keeping the key off the client entirely needs server-side signing, which is
-future work.
+In the community edition (derived custody), hiding the nsec in the UI is a
+product rule, not a security boundary: the browser receives the derived key
+so it can sign. In the org edition the key never reaches the browser; see the
+next section.
+
+## Org-edition custody: the tenant NIP-46 signer
+
+The org edition sets `keyCustody: 'signer'`. Each user's key lives in the
+tenant's signer (`@holons/signer`, see `packages/signer/README.md`). Browsers
+sign through it with [NIP-46](https://github.com/nostr-protocol/nips/blob/master/46.md)
+(kind 24133, NIP-44 encrypted) over the tenant relay.
+
+### Flow
+
+1. The person signs in by email or OIDC. The web server verifies the sign-in
+   and sets the session cookie, exactly as in derived mode.
+2. `GET /api/auth/session` calls the signer's `ensure` for the subject
+   (`email:<addr>`, `oidc:<iss|sub>`, `telegram:<id>`). The response carries
+   `identity.pubkey` and `signer.pubkey` (`SIGNER_PUBKEY`). It carries **no
+   `nostrPrivateKey`**.
+3. The browser generates a client key for this tab and keeps it in
+   `sessionStorage`, never in `localStorage`. It sends the pubkey to
+   `POST /api/auth/signer`.
+4. The web server calls the signer's `/v1/authorize`. The call is
+   HMAC-signed with `SIGNER_API_SECRET` and carries a timestamp, a single-use
+   nonce and the body hash. It authorizes exactly that client key for exactly
+   this subject, until the session's absolute end. The answer is a
+   `bunker://<SIGNER_PUBKEY>?relay=…&secret=…` URL whose secret works once.
+5. The browser connects with nostr-tools `BunkerSigner` (core
+   `remoteSignerFromBunker`, which checks that the signer answers for the
+   session's pubkey). It builds HoloSphere with `signer` instead of
+   `privateKey`. Every write, `_members` op, log entry, NIP-42 AUTH, vault
+   seal and key grant is then signed or encrypted in the signer.
+6. Logout: `DELETE /api/auth/session?client=<pubkey>` revokes that client in
+   the signer. `?scope=all` (logout everywhere) revokes every client of the
+   subject. The tab then deletes its client key.
+
+On the client, HoloSphere takes any async
+`{ pubkey, signEvent, nip44Encrypt, nip44Decrypt }`
+(`packages/holosphere/remote-signer.js`). Self-sealed vault records are
+NIP-44 to one's own pubkey, so a remote `nip44_encrypt(self)` produces the
+same records as a local key, and both kinds of device read each other's
+vault. NIP-17 seals are signed remotely; the gift wrap uses a throwaway key,
+as NIP-59 requires. Standard-kind projections are off for a remote-signer
+instance (they are off in the org edition anyway).
+
+### What the signer enforces
+
+- **Grants.** A client key belongs to one subject. Its `connect` secret is
+  single-use. A grant ends at its expiry (capped at 7 days), on revoke, on
+  NIP-46 `logout`, or when the subject is suspended.
+- **Kinds per role** (`SIGNER_ROLE_KINDS` in core). The default is exactly
+  what Holons writes: 30078, 1808, 13/14/1059, 22242, 24133, 0,
+  31923/31925, 30402, 30003, 9021 and 5. Anything else is refused. Viewers
+  get less.
+- **Rate limits** per client key and per subject.
+- **Audit.** An append-only, hash-chained log of every operation: subject,
+  client, method, kind, event id and time, never content. Check it with
+  `holons-signer verify-audit`.
+- **NIP-44 only.** NIP-04 is refused.
+
+### Keys at rest
+
+Each user key is sealed with AES-256-GCM under a per-row data key. The data
+key is sealed under a KEK from core's `KeyCustody.wrappingKey(row)`: the same
+MAC oracles as before (env secret, AWS KMS `GenerateMac`, Cloud KMS
+`MacSign`), under a separate domain prefix (`holons-signer-kek-v1`), so a KEK
+can never equal a user key. The row id is the AAD of both layers. The signer
+reads only its own keys (`SIGNER_KEY_CUSTODY`, `SIGNER_KEK_SECRET`,
+`SIGNER_KMS_KEY_ID`). After migration it does not need
+`NOSTR_DERIVATION_SECRET`, and neither does the web server.
+
+KEK rotation: set the new `SIGNER_KEK_SECRET` and list the old one in
+`SIGNER_KEK_SECRET_PREVIOUS`. Each row is re-wrapped on its next use, and no
+user key changes.
+
+### Threat model
+
+| Event | Derived custody (community) | Signer custody (org) |
+| --- | --- | --- |
+| `NOSTR_DERIVATION_SECRET` leaks | every custodial identity, past and future | nothing, once migrated and the secret is destroyed |
+| Web server compromised | every key it derives on request | it can authorize new client keys for subjects while it is compromised (it holds `SIGNER_API_SECRET`), but it cannot extract keys; every signature lands in the audit log |
+| Browser or device compromised | the user's key, forever | a client key: bounded kinds, rate-limited, revocable, expires with the session |
+| Signer state file or DB leaks | n/a | ciphertext only; useless without the KEK |
+| KEK leaks (env) | n/a | combined with the state file, every key. Use a KMS so the KEK is recomputed in the HSM per row |
+| Member offboarded | their browser keeps the key | `suspend` revokes every client and refuses new ones; `_members` removal stops their writes counting |
+| Rotation | everyone at once | per user (`/v1/subjects/rotate`) |
+
+Residual risks:
+
+- The bunker key (`SIGNER_NSEC`) only encrypts the NIP-46 transport. A leak
+  exposes request content in transit to someone who also sees the relay
+  traffic; it cannot sign as users. Rotate it by changing `SIGNER_PUBKEY` on
+  the web server and the gateway together.
+- A process memory dump of the signer exposes keys opened in the last
+  `SIGNER_KEY_CACHE_TTL_S` (default 300; 0 opens on every use).
+- Rate limiting and nonces are per instance. A multi-instance signer needs a
+  shared `SignerStore` (DB) and a shared limiter.
+
+### Relay contract
+
+The tenant relay (gateway workstream) must accept kind 24133 tagged
+`p=<SIGNER_PUBKEY>` from authenticated connections, including fresh client
+keys that are not seated members. It must accept kind 24133 authored by
+`SIGNER_PUBKEY`, and let a client read 24133 tagged `p=<itself>`. The bunker
+authenticates (NIP-42) as `SIGNER_PUBKEY`.
+
+### Offboarding and per-user rotation
+
+- **Offboarding.** `POST /v1/subjects/suspend {subject}` or `{pubkey}` (core
+  `SignerControlClient.suspendPubkey`) revokes every client and refuses new
+  ones. `/v1/subjects/resume` undoes it. Removing the seat from `_members`
+  remains the org admin's step; the signer cannot write it.
+- **Rotation.** `POST /v1/subjects/rotate {subject}` mints a new random key,
+  keeps the old one sealed under `previous`, ends the subject's sessions, and
+  returns `{ from, to, proof }`. `proof` is a key-rotation proof signed by the
+  old key (`keyRotationTemplate`, tag `holons-key-rotation`, `p` = successor).
+  An owner, an admin or the org's server key then runs `@holons/core/org`
+  `reseatRotatedKeyEverywhere(hs, holons, proof)`. In each holon where the
+  old key holds a seat, this seats the new key at the same rank and removes
+  the old seat. A founder stays the anchor; the successor is added as owner.
+  Membership is as-of-time, so the old key's history keeps counting. Then
+  `privacy.sync` re-grants the holon keys to the new key. Records sealed only
+  to the old key's own vault (personal locks) need a re-lock by the new key.
+  Not automated yet: calling the re-seat from the admin UI when a rotation
+  happens.
+
+### Migration runbook (derived → signer)
+
+Existing npubs must not change. The signer imports each subject's derived key
+**once**, using the FROZEN messages (`telegram:<id>`,
+`holons-identity-v1:email:<addr>`, `holons-identity-v1:oidc:<iss|sub>`).
+
+1. **Prepare the signer.** Run `holons-signer keygen` to get `SIGNER_NSEC`
+   and `SIGNER_PUBKEY`. Choose the KEK (`SIGNER_KEK_SECRET`, or a KMS HMAC
+   key). Generate `SIGNER_API_SECRET` (`openssl rand -hex 32`). Give the
+   relay gateway `SIGNER_PUBKEY` (see the relay contract above).
+2. **List the subjects.** Write one per line (`telegram:…`, `email:…`,
+   `oidc:<iss|sub>`): from the session store, the auth logs, the org's
+   invites, and the Telegram ids of the members.
+3. **Import.** Run
+   `NOSTR_DERIVATION_SECRET=… holons-signer import subjects.txt`. Re-running
+   it is safe (`unchanged`). A subject that already holds a different key is
+   reported as a `conflict` and left alone.
+4. **Catch stragglers** (optional, time-boxed). Run `SIGNER_LAZY_IMPORT=1`
+   with `NOSTR_DERIVATION_SECRET`: a subject the list missed gets its derived
+   key on first sign-in instead of a random one. Turn it off afterwards. From
+   then on, new subjects get random keys.
+5. **Switch the web server.** Set `AUTH_KEY_CUSTODY=signer` (the org
+   default), `SIGNER_URL` (private), `SIGNER_API_SECRET` and
+   `SIGNER_PUBKEY`. Remove `NOSTR_DERIVATION_SECRET` from the web server.
+   Sign in and check that `identity.pubkey` equals the old npub.
+6. **Destroy the derivation secret.** Delete it from every org deployment's
+   env and secret store, once the kiosk, the bot and the shift/flow routes no
+   longer read it there (see the NEEDS HUMAN list in
+   `docs/business/README.md`). Until then the leak risk of the derived
+   identities remains.
+7. **Verify.** `holons-signer verify-audit` should report an intact chain.
+   The audit should show `import` entries for every subject and `sign_event`
+   entries after sign-ins.
+
+Do not rotate the KEK and run the import in the same window. Back up the
+signer's store (it holds ciphertext only) before and after the import.

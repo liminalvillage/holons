@@ -44,6 +44,19 @@ HOLOSPHERE_RELAYS=wss://relay.acme.example
 # VITE_ twins for the web app and the kiosk
 ```
 
+## NIP-46 signer traffic
+
+The org edition's key custody is a NIP-46 signer (`packages/signer`). Its
+bunker pubkey is **`SIGNER_PUBKEY`**. Browsers talk to it with throwaway
+client keys that are not seated members, so the relay must carry:
+
+- kind 24133 tagged `p=<SIGNER_PUBKEY>`, from any authenticated connection;
+- kind 24133 authored by `SIGNER_PUBKEY` (tagged `p=<client>`);
+- REQs for kind 24133 tagged `p=<the authenticated key>`.
+
+The signer authenticates (NIP-42) as `SIGNER_PUBKEY`. This rule belongs to
+the gateway and the allow-list job.
+
 ## Membership
 
 - To seat a key, add it to `allowlist.txt`. To unseat one, remove it. Both
