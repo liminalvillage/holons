@@ -30,7 +30,7 @@ describe('signer subject ids', () => {
 
 describe('kind policy', () => {
   it('lets members sign what Holons writes and narrows viewers', () => {
-    for (const k of [30078, 1808, 13, 22242, 24133, 0, 31923, 31925, 30402, 30003, 9021, 5]) {
+    for (const k of [30078, 1808, 13, 22242, 24133, 0, 31923, 31925, 30402, 30003, 9021, 5, 28934, 28936]) {
       expect(SIGNER_DEFAULT_KINDS).toContain(k);
     }
     expect(signerKindsFor('member')).toBe(SIGNER_DEFAULT_KINDS);

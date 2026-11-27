@@ -57,10 +57,11 @@ export function parseSignerSubjectId(id: string): CustodialSubject | null {
  *   key grants; the 1059 wrap is signed by a throwaway key, 14 is an
  *   unsigned rumor, both listed for clients that ask), 22242 NIP-42 AUTH,
  *   24133 NIP-46, 0 profiles, 31923/31925 NIP-52, 30402 listings,
- *   30003 sets, 9021 join requests, 5 deletions.
+ *   30003 sets, 9021 join requests, 5 deletions, 28934/28936 NIP-43 relay
+ *   join and leave requests.
  */
 export const SIGNER_DEFAULT_KINDS: readonly number[] = [
-  30078, 1808, 1059, 13, 14, 22242, 24133, 0, 31923, 31925, 30402, 30003, 9021, 5,
+  30078, 1808, 1059, 13, 14, 22242, 24133, 0, 31923, 31925, 30402, 30003, 9021, 5, 28934, 28936,
 ];
 
 /** Roles a client may be authorized under (the org RBAC ladder). */
@@ -78,7 +79,7 @@ export const SIGNER_ROLE_KINDS: Readonly<Record<SignerRole, readonly number[]>> 
   manager: SIGNER_DEFAULT_KINDS,
   member: SIGNER_DEFAULT_KINDS,
   guest: SIGNER_DEFAULT_KINDS,
-  viewer: [22242, 24133, 30078, 13, 0, 5],
+  viewer: [22242, 24133, 30078, 13, 0, 5, 28934, 28936],
 };
 
 export function isSignerRole(r: unknown): r is SignerRole {
