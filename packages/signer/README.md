@@ -116,6 +116,13 @@ limit.
   from NIP-11 when the relay lists NIP-43; `SIGNER_RELAY_PUBKEY` pins it, and
   `SIGNER_RELAY_PUBKEY=off` turns this off. Revoking is not suspending: the
   person can still sign in, but the relay no longer admits that key.
+- **Shared tier.** `SIGNER_TENANT_RELAY=shared` (or `HOLONS_TENANT_RELAY=shared`)
+  runs the bunker on a shared community relay: there is no gateway, so the
+  removal follower is off whatever `SIGNER_RELAY_PUBKEY` says. Offboarding is
+  then the control API: the web admin calls `POST /api/auth/signer/offboard`
+  after removing a seat, and the web server suspends the key
+  (`/v1/subjects/suspend {pubkey}`) once it has checked the caller's rank and
+  that the key is unseated.
 
 ## Control API
 

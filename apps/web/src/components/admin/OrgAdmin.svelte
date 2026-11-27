@@ -45,6 +45,7 @@
     type Team,
     type TeamKind,
   } from "@holons/core/org";
+  import type { TenantPublicInfo } from "@holons/core/tenant";
 
   interface Props {
     holonId: string;
@@ -67,6 +68,18 @@
   let error = $state("");
   let notice = $state("");
   let busy = $state(false);
+
+  // The relay tier (from /api/auth/config). On the shared tier the admin is
+  // told, in plain words, what is encrypted and what the relay can see.
+  let tenant = $state<TenantPublicInfo | null>(null);
+  async function loadTenant() {
+    try {
+      const res = await fetch("/api/auth/config");
+      if (res.ok) tenant = ((await res.json()) as { tenant?: TenantPublicInfo | null }).tenant ?? null;
+    } catch {
+      tenant = null;
+    }
+  }
 
   let org = $state<Organization | null>(null);
   let rank = $state<RbacRole | null>(null);
@@ -142,7 +155,10 @@
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    loadTenant();
+    return load();
+  });
 
   const found = () =>
     act(async () => {
@@ -160,6 +176,19 @@
     act(async () => {
       const left = await removeFromOrg(holosphere, holonId, key);
       if (left.length) throw new Error(`Removed, except from: ${left.map(teamName).join(", ")}`);
+      // Shared relay: no relay-side removal reaches the signer, so ask it
+      // here to stop this key (the server re-checks our rank and the seat).
+      if (tenant?.tier === "shared") {
+        const res = await fetch("/api/auth/signer/offboard", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ org: holonId, pubkey: key }),
+        });
+        if (!res.ok) {
+          const why = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.status;
+          throw new Error(`Removed from the organization, but the signer could not stop their key: ${why}`);
+        }
+      }
     }, "Removed.");
   };
 
@@ -243,6 +272,17 @@
         <button class:active={tab === t.id} aria-pressed={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
       {/each}
     </nav>
+
+    {#if tenant?.disclosure}
+      <section class="card disclosure" aria-label="Shared relay disclosure">
+        <h2>Shared relay: what is encrypted, what is public</h2>
+        <p class="muted">{tenant.disclosure.summary}</p>
+        <h3>Encrypted</h3>
+        <ul>{#each tenant.disclosure.encrypted as line (line)}<li>{line}</li>{/each}</ul>
+        <h3>Visible on the shared relay</h3>
+        <ul>{#each tenant.disclosure.visible as line (line)}<li>{line}</li>{/each}</ul>
+      </section>
+    {/if}
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if notice}<p class="notice" role="status">{notice}</p>{/if}

@@ -20,8 +20,15 @@ export interface TenantHoloSphereConfig {
   sealByDefault: boolean;
   /** `publication` (holosphere fan-out policy). */
   publication: { federation: boolean; h3: boolean };
+  /** NIP-43 relay access; false on the shared tier (no gateway to join). */
+  nip43: boolean;
   /** False → the factory drops standard-kind projections and their reverse sync. */
   projections: boolean;
+}
+
+/** Is this profile an org tenant on the shared (community) relays? */
+export function isSharedTier(tenant: TenantProfile): boolean {
+  return tenant.edition === 'org' && tenant.relayMode === 'shared';
 }
 
 /** Translate a profile into the HoloSphere config keys it governs. */
@@ -32,6 +39,7 @@ export function tenantHoloSphereConfig(tenant: TenantProfile): TenantHoloSphereC
     sealByDefault: tenant.sealByDefault,
     publication: { federation: tenant.publication.federation, h3: tenant.publication.h3 },
     projections: tenant.publication.projections,
+    nip43: !isSharedTier(tenant),
   };
 }
 
@@ -52,6 +60,11 @@ export function isOrgEdition(hs: HoloSphere | null | undefined): boolean {
 /** Is a public fan-out channel on for this instance? */
 export function publicationAllowed(hs: HoloSphere | null | undefined, channel: PublicationChannel): boolean {
   return tenantOf(hs).publication[channel] !== false;
+}
+
+/** Is this instance an org tenant on the shared relays (sealed content, public metadata)? */
+export function isSharedTenant(hs: HoloSphere | null | undefined): boolean {
+  return isSharedTier(tenantOf(hs));
 }
 
 /** Throw when a channel is off — the guard every federating write runs first. */

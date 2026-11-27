@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { HoloSphere } from 'holosphere';
 import { resolveTenant } from './profile.js';
 import { DEFAULT_RELAYS } from '../holosphere/relays.js';
-import { assertPublicationAllowed, isOrgEdition, publicationAllowed, tenantFactoryOptions, tenantHoloSphereConfig, tenantOf } from './policy.js';
+import { assertPublicationAllowed, isOrgEdition, isSharedTenant, publicationAllowed, tenantFactoryOptions, tenantHoloSphereConfig, tenantOf } from './policy.js';
 
 const org = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'wss://relay.acme.example', HOLONS_PUBLISH: 'h3' } });
 const hsWith = (tenant?: unknown) => ({ config: tenant ? { tenant } : {} }) as unknown as HoloSphere;
@@ -33,7 +33,24 @@ describe('tenant policy', () => {
       sealByDefault: true,
       publication: { federation: false, h3: true },
       projections: false,
+      nip43: true,
     });
+  });
+
+  it('the shared tier: community relays, AUTH when asked, NIP-43 off, still sealed and closed', () => {
+    const shared = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLONS_TENANT_RELAY: 'shared' } });
+    expect(isSharedTenant(hsWith(shared))).toBe(true);
+    expect(isSharedTenant(hsWith(org))).toBe(false);
+    expect(isSharedTenant(hsWith())).toBe(false);
+    expect(tenantHoloSphereConfig(shared)).toEqual({
+      relays: [...DEFAULT_RELAYS],
+      auth: true,
+      sealByDefault: true,
+      publication: { federation: false, h3: false },
+      projections: false,
+      nip43: false,
+    });
+    expect(tenantFactoryOptions({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLONS_TENANT_RELAY: 'shared' } }).tenant?.relayMode).toBe('shared');
   });
 });
 

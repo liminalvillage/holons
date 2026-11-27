@@ -51,7 +51,7 @@ export {
 export { grantableRoles, isSteward, mayGrant, mayInOrg, mayInTeam, orgSeatForTeamRole, teamRank } from './rbac.js';
 export { seatKey, seatsOf, unseatKey, whyNotSeat } from './seats.js';
 export { reseatRotatedKey, reseatRotatedKeyEverywhere, type ReseatResult } from './rotation.js';
-export { buildMemberDirectory, listOrgMembers, removeFromOrg, setOrgRole, setTeamRole, syncTeamStewards, teamSeatsOf } from './members.js';
+export { buildMemberDirectory, listOrgMembers, removeFromOrg, setOrgRole, setTeamRole, syncTeamStewards, teamSeatsOf, whyNotOffboard } from './members.js';
 export {
   acceptRedemptions,
   createInvite,

@@ -117,6 +117,8 @@ export interface HoloSphereNostrOptions {
    * first connect, before any read or write.
    */
   claim?: { claim: string; proof?: string } | null;
+  /** `false` skips NIP-43 (a shared-relay tenant has no gateway); a tenant profile sets it. */
+  nip43?: boolean;
 }
 
 /**
@@ -228,6 +230,8 @@ export function createHoloSphere(
   if (t) {
     nostr = { ...(options.nostr ?? {}) };
     if (nostr.auth === undefined) nostr.auth = t.auth;
+    // No gateway on a shared relay: never join, never ask for claims.
+    if (nostr.nip43 === undefined && !t.nip43) nostr.nip43 = false;
     if (!t.projections) {
       nostr.projections = [];
       nostr.reverseSync = false;

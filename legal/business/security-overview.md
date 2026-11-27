@@ -30,11 +30,32 @@ points to the workstream that will close it (see [README](./README.md)).
 - **Local-first resilience.** Event-sourced local store with outbox and
   per-field clocks, so clients keep working through relay outages.
 
+## Hosting tiers (draft note, needs counsel)
+
+A Business tenant runs on one of two tiers. The customer must be told which,
+and what each exposes:
+
+- **Private relay (default).** The tenant's own members-only relay (NIP-42
+  login, membership-gated). Record content is NIP-44 sealed. Metadata is
+  visible to the relay operator and the tenant's members, not to the public.
+- **Shared relay.** The tenant uses the public community relays. Record
+  content is NIP-44 sealed under the tenant's holon key and members sign
+  through the tenant's NIP-46 signer, so the relay never holds content or
+  user keys. **Metadata is public to anyone who can reach the relay**: which
+  holon and lens a record belongs to, its id, the signing public keys and
+  timestamps, the member roster and roles, member profiles, governance logs,
+  group names and traffic patterns. Federation and public projections are
+  off unless the tenant enables them. Offboarding revokes the person's
+  signing key at the signer; it does not erase what they already read or the
+  ciphertext on the relay. `[[VERIFY: wording with counsel; the Terms of
+  Service and DPA must carry the same statement, and the shared relays'
+  operator and hosting country are listed in subprocessors.md]]`
+
 ## Known gaps (do not represent otherwise)
 
 | Gap | Effect | Closes with |
 | --- | --- | --- |
-| No tenant isolation: shared relays, namespace-only separation, public tags | Confidentiality cannot be promised to a tenant | `[[DEPENDS: ISOLATION]]` |
+| No tenant isolation: shared relays, namespace-only separation, public tags | Confidentiality cannot be promised to a tenant | `[[DEPENDS: ISOLATION]]`; the private tier closes it at the relay, the shared tier only for content (metadata stays public) |
 | Per-user keys derived from one server secret with a frozen derivation; no rotation | Leak of the secret impersonates every derived user | `[[DEPENDS: IDENTITY]]` (KMS, rotation) |
 | 30-day sliding sessions, no denylist, no SCIM, no managed offboarding | A departed employee's access is not reliably cut off | `[[DEPENDS: IDENTITY]]` |
 | Two application roles (admin, member) | No least-privilege roles | RBAC workstream |

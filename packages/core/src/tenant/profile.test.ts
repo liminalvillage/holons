@@ -11,6 +11,7 @@ describe('resolveTenant', () => {
     expect(resolveTenant()).toEqual({
       edition: 'community',
       id: null,
+      relayMode: 'shared',
       relays: [...DEFAULT_RELAYS],
       relayAuth: false,
       sealByDefault: false,
@@ -30,11 +31,42 @@ describe('resolveTenant', () => {
     expect(resolveTenant({ env: ORG_ENV })).toEqual({
       edition: 'org',
       id: 'acme',
+      relayMode: 'private',
       relays: ['wss://relay.acme.example'],
       relayAuth: true,
       sealByDefault: true,
       publication: { federation: false, h3: false, projections: false },
     });
+  });
+
+  it('relay mode: private is the org default; shared rides the community relays, sealed and closed', () => {
+    expect(resolveTenant({ env: { ...ORG_ENV, HOLONS_TENANT_RELAY: 'private' } }).relayMode).toBe('private');
+    const t = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLONS_TENANT_RELAY: 'shared' } });
+    expect(t).toEqual({
+      edition: 'org',
+      id: 'acme',
+      relayMode: 'shared',
+      relays: [...DEFAULT_RELAYS],
+      relayAuth: true,
+      sealByDefault: true,
+      publication: { federation: false, h3: false, projections: false },
+    });
+  });
+
+  it('shared: configured community relays are used; nothing public unless enabled; Vite twin and config key', () => {
+    const t = resolveTenant({ env: { ...ORG_ENV, HOLONS_TENANT_RELAY: 'shared', HOLONS_PUBLISH: 'h3' } });
+    expect(t.relays).toEqual(['wss://relay.acme.example']);
+    expect(t.publication).toEqual({ federation: false, h3: true, projections: false });
+    const vite = resolveTenant({ prefix: 'VITE_', env: { VITE_HOLONS_EDITION: 'org', VITE_HOLONS_TENANT: 'acme', VITE_HOLONS_TENANT_RELAY: 'shared' } });
+    expect(vite.relayMode).toBe('shared');
+    expect(resolveTenant({ config: { edition: 'org', id: 'acme', relayMode: 'shared' } }).relayMode).toBe('shared');
+  });
+
+  it('shared still validates relay URLs, rejects an unknown mode, and is moot for community', () => {
+    expect(() => resolveTenant({ env: { ...ORG_ENV, HOLONS_TENANT_RELAY: 'shared', HOLOSPHERE_RELAYS: 'https://nope' } })).toThrow(/ws:\/\/ or wss:\/\//);
+    expect(() => resolveTenant({ env: { ...ORG_ENV, HOLONS_TENANT_RELAY: 'hybrid' } })).toThrow(/unknown relay mode/);
+    expect(resolveTenant({ env: { HOLONS_TENANT_RELAY: 'private' } }).relayMode).toBe('shared');
+    expect(resolveTenant({ env: { HOLONS_TENANT_RELAY: 'private' } }).edition).toBe('community');
   });
 
   it('an admin enables channels one by one', () => {

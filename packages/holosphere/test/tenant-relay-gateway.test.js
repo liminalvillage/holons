@@ -348,6 +348,18 @@ describe('tenant relay gateway (NIP-42 + NIP-43 in front of a plain relay)', () 
     expect(stolen).toEqual([{ relay: gw.url, ok: false, message: 'restricted: that invite code has already been used.' }]);
   }, 30000);
 
+  test('nip43: false (shared tier) skips NIP-43 entirely even on a relay that advertises it', async () => {
+    const ownerHs = make(gw.url, owner.sk, { nip43: false });
+    const invite = key();
+    expect(await ownerHs.requestRelayClaim({ to: invite.pk })).toBeNull();
+    const newcomer = key();
+    const n = make(gw.url, newcomer.sk, { nip43: false, claim: { claim: 'h43.whatever' } });
+    expect(await n.joinRelays({ claim: 'h43.whatever' })).toEqual([]);
+    await n.get('org', 'quests', 'q1').catch(() => null);
+    expect(gw.membership.isMember(newcomer.pk)).toBe(false);
+    expect(upstream.events().some((e) => e.kind === 28934 && e.pubkey === newcomer.pk)).toBe(false);
+  }, 30000);
+
   test('invalid, expired, foreign and unminted claims are restricted; only an inviting rank mints', async () => {
     const c = await client(gw.url);
     const k = key();
