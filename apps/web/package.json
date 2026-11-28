@@ -33,6 +33,7 @@
   },
   "devDependencies": {
     "@sveltejs/adapter-netlify": "^4.4.2",
+    "@sveltejs/adapter-node": "^5.5.8",
     "@sveltejs/kit": "^2.59.1",
     "@sveltejs/vite-plugin-svelte": "^5.0.1",
     "@tsconfig/svelte": "^5.0.4",
