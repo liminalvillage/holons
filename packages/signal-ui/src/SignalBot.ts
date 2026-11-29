@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+/**
+ * Signal bot lifecycle: build the services (the shared chat-bot pieces from
+ * `@holons/chat-ui` with Signal's key rule and transport), read the groups,
+ * open the receive stream, re-read rosters on a timer.
+ */
+import {
+  GroupHistories,
+  HolosphereChatBindings,
+  MembershipSync,
+  SandboxAgent,
+  coreMembershipOps,
+  createInProcessToolSource,
+  createTranscriber,
+  hostInboundImage,
+  type Log,
+  type ToolSource,
+} from '@holons/chat-ui';
+import { createBotHoloSphere } from '@holons/chat-ui/runtime';
+import { deriveSignalNostrKey } from '@holons/core/auth';
+import { createHolon } from '@holons/core/holons';
+import { signerFromSecretKey } from '@holons/core/holosphere';
+import { resolveMediaServers } from '@holons/core/media';
+import type { SignalConfig } from './config.js';
+import { SignalReceiver } from './transport/receiver.js';
+import { SignalRestClient } from './transport/rest.js';
+import { SignalGroupDirectory } from './ui/groupDirectory.js';
+import { PROVIDER, SignalUI } from './ui/SignalUI.js';
+
+export class SignalBot {
+  private receiver: SignalReceiver | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private tools: ToolSource | null = null;
+
+  constructor(
+    private readonly config: SignalConfig,
+    private readonly log: Log
+  ) {}
+
+  async init(): Promise<void> {
+    const { config, log } = this;
+    if (!process.env.ANTHROPIC_API_KEY)
+      throw new Error(
+        'ANTHROPIC_API_KEY is not set — the bot cannot understand messages.'
+      );
+    if (!config.derivationSecret)
+      throw new Error(
+        'NOSTR_DERIVATION_SECRET is not set — Signal members cannot get holon keys.'
+      );
+    if (!config.number)
+      throw new Error(
+        'SIGNAL_NUMBER is not set — the registered/linked account the REST API serves.'
+      );
+    const secret = config.derivationSecret;
+
+    const bot = await createBotHoloSphere(config.appName, PROVIDER);
+    const signer = signerFromSecretKey(bot.privateKey);
+    const servers = resolveMediaServers(config.mediaServers);
+    const histories = new GroupHistories();
+    this.tools = await createInProcessToolSource({
+      holosphere: bot.hs,
+      signerSecret: bot.privateKey,
+      name: 'holons-signal-ui',
+    });
+    log.info('Holons tools ready', { count: this.tools.tools.length });
+    const api = new SignalRestClient(config.apiUrl, config.number);
+    const directory = new SignalGroupDirectory(api, log);
+    const ui = new SignalUI({
+      number: config.number,
+      botAci: config.botAci,
+      admins: config.admins,
+      requireMention: config.requireMention,
+      autoCreate: config.autoCreate,
+      autoJoin: config.autoJoin,
+      api,
+      directory,
+      bindings: new HolosphereChatBindings(bot.hs, PROVIDER, log),
+      histories,
+      membership: new MembershipSync(
+        await coreMembershipOps(bot.hs),
+        aci => deriveSignalNostrKey(aci, secret).publicKey,
+        log
+      ),
+      agent: new SandboxAgent({
+        source: this.tools,
+        histories,
+        surface: 'Signal',
+        emphasis: false,
+        model: config.model,
+        timeZone: config.timeZone,
+        dashboardUrl: config.dashboardUrl,
+        log,
+      }),
+      createHolon: async name =>
+        (await createHolon(bot.hs, signer, { appName: config.appName, name }))
+          .holon,
+      transcriber: await createTranscriber(
+        config.stt,
+        process.env.OPENAI_API_KEY
+      ),
+      hostImage: config.pictures
+        ? bytes => hostInboundImage(bytes, { signer, servers })
+        : undefined,
+      media: { servers },
+      log,
+    });
+
+    await ui.start();
+    this.receiver = new SignalReceiver({
+      baseUrl: config.apiUrl,
+      number: config.number,
+      onFrame: frame => ui.onFrame(frame),
+      log,
+    });
+    this.receiver.start();
+    this.timer = setInterval(
+      () =>
+        void ui
+          .syncGroups(true)
+          .catch(err =>
+            log.warn('Group refresh failed', { error: String(err) })
+          ),
+      config.groupRefreshMs
+    );
+    log.info('Signal bot started');
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.receiver?.stop();
+    await this.tools?.close();
+  }
+}
