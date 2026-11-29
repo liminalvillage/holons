@@ -13,7 +13,9 @@ import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nost
 import { v2 as nip44 } from 'nostr-tools/nip44';
 import { hexToBytes } from '@noble/hashes/utils';
 import { parseBunkerUrl, type BunkerPointerLike } from '../auth/signer.js';
-import { deriveIdentityProviderKey, deriveShiftCoordinatorKey, deriveTelegramNostrKey } from '../auth/derive.js';
+import type { KeyCustody, ServiceKeyName } from '../auth/custody.js';
+import { createCustodyKeys } from '../auth/custody-keys.js';
+import type { DerivedNostrKey } from '../auth/derive.js';
 
 /** The unsigned shape every builder in core produces. */
 export interface SignableTemplate {
@@ -126,74 +128,69 @@ export async function remoteSignerFromBunker(opts: BunkerConnectOptions): Promis
 
 /**
  * Signers for every identity a server-side surface can act as: each member's
- * derived key and the service-level identity provider (kind-31926 author).
- * All methods return null when `derivationSecret` is absent — callers treat
+ * custodial key and the two service keys — the identity provider (kind-31926
+ * author) and the shift coordinator (kind-31923 author).
+ *
+ * The keys come from the deployment's `KeyCustody` (env secret or a KMS — see
+ * `@holons/core/auth` `custodyFromEnv`), so resolving one is async; the
+ * `NostrSigner` it resolves to signs synchronously. Each key is asked for
+ * once per context.
+ *
+ * Every method resolves to null when there is no custody — callers treat
  * that as "signing unavailable", the same degradation the projection layer
- * uses when the secret is unset.
+ * uses. A custody that FAILS (a KMS outage) rejects instead: "no key" and
+ * "could not reach the key" must not look alike, or a member-signed entry
+ * would silently become one the holon key signs on their behalf.
  */
 export interface IdentityContext {
-  memberSigner(telegramId: string | number): NostrSigner | null;
-  memberPubkey(telegramId: string | number): string | null;
-  providerSigner(): NostrSigner | null;
-  providerPubkey(): string | null;
+  memberSigner(telegramId: string | number): Promise<NostrSigner | null>;
+  memberPubkey(telegramId: string | number): Promise<string | null>;
+  providerSigner(): Promise<NostrSigner | null>;
+  providerPubkey(): Promise<string | null>;
   /** The shift coordinator (kind-31923 author) this deployment publishes as. */
-  coordinatorSigner(): NostrSigner | null;
-  coordinatorPubkey(): string | null;
+  coordinatorSigner(): Promise<NostrSigner | null>;
+  coordinatorPubkey(): Promise<string | null>;
 }
 
-export function createIdentityContext(
-  opts: { derivationSecret?: string | null } = {},
-): IdentityContext {
-  const secret = (opts.derivationSecret ?? '').trim();
-  const members = new Map<string, NostrSigner | null>();
-  let provider: NostrSigner | null | undefined;
+export function createIdentityContext(opts: { custody?: KeyCustody | null } = {}): IdentityContext {
+  const keys = opts.custody ? createCustodyKeys(opts.custody) : null;
+  // One signer per identity, so `memberSigner(7) === memberSigner('7')`.
+  // A rejected lookup is dropped (and `keys` forgets it too): the next call
+  // asks the custody again.
+  const signers = new Map<string, Promise<NostrSigner>>();
 
-  function memberSigner(telegramId: string | number): NostrSigner | null {
-    if (!secret) return null;
-    const id = String(telegramId);
-    let signer = members.get(id);
-    if (signer === undefined) {
-      try {
-        signer = signerFromSecretKey(deriveTelegramNostrKey(id, secret).privateKey);
-      } catch {
-        signer = null;
-      }
-      members.set(id, signer);
+  function signerFor(label: string, derive: () => Promise<DerivedNostrKey>): Promise<NostrSigner> {
+    let signer = signers.get(label);
+    if (!signer) {
+      signer = derive().then((key) => signerFromSecretKey(key.privateKey));
+      signers.set(label, signer);
+      signer.catch(() => {
+        if (signers.get(label) === signer) signers.delete(label);
+      });
     }
     return signer;
   }
 
-  function providerSigner(): NostrSigner | null {
-    if (!secret) return null;
-    if (provider === undefined) {
-      try {
-        provider = signerFromSecretKey(deriveIdentityProviderKey(secret).privateKey);
-      } catch {
-        provider = null;
-      }
-    }
-    return provider;
+  async function memberSigner(telegramId: string | number): Promise<NostrSigner | null> {
+    const id = telegramId === null || telegramId === undefined ? '' : String(telegramId);
+    if (!keys || !id.trim()) return null;
+    return signerFor(`member:${id}`, () => keys.memberKey(id));
   }
 
-  let coordinator: NostrSigner | null | undefined;
-  function coordinatorSigner(): NostrSigner | null {
-    if (!secret) return null;
-    if (coordinator === undefined) {
-      try {
-        coordinator = signerFromSecretKey(deriveShiftCoordinatorKey(secret).privateKey);
-      } catch {
-        coordinator = null;
-      }
-    }
-    return coordinator;
+  async function serviceSigner(name: ServiceKeyName): Promise<NostrSigner | null> {
+    if (!keys) return null;
+    return signerFor(`service:${name}`, () => keys.serviceKey(name));
   }
+
+  const providerSigner = () => serviceSigner('identity-provider');
+  const coordinatorSigner = () => serviceSigner('shift-coordinator');
 
   return {
     memberSigner,
-    memberPubkey: (telegramId) => memberSigner(telegramId)?.pubkey ?? null,
+    memberPubkey: async (telegramId) => (await memberSigner(telegramId))?.pubkey ?? null,
     providerSigner,
-    providerPubkey: () => providerSigner()?.pubkey ?? null,
+    providerPubkey: async () => (await providerSigner())?.pubkey ?? null,
     coordinatorSigner,
-    coordinatorPubkey: () => coordinatorSigner()?.pubkey ?? null,
+    coordinatorPubkey: async () => (await coordinatorSigner())?.pubkey ?? null,
   };
 }

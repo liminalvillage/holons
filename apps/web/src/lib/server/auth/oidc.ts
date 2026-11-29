@@ -7,23 +7,13 @@
 // domains) live in @holons/core/auth — this file only moves bytes.
 //
 // Telegram's OIDC quirks (non-standard `id` claim, literal "+" in scope)
-// stay in ../telegramAuth.ts; it reuses the PKCE helpers from here.
+// live in @holons/auth-server, which also owns the PKCE helpers.
 
-import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { OidcProviderConfig } from "@holons/core/auth";
 
-/** Generate a PKCE verifier and its S256 challenge. */
-export function generatePkce(): { verifier: string; challenge: string } {
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  return { verifier, challenge };
-}
-
-/** Opaque random value (state / nonce) bound to the browser via a cookie. */
-export function generateState(): string {
-  return randomBytes(16).toString("base64url");
-}
+// PKCE helpers are shared with the Telegram flow.
+export { generatePkce, generateState } from "@holons/auth-server";
 
 export interface OidcDiscovery {
   authorization_endpoint: string;

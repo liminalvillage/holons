@@ -25,10 +25,7 @@ import {
   groupStateHash,
   wrapDirectMessage,
 } from '@holons/core/nostr';
-import {
-  deriveIdentityProviderKey,
-  deriveTelegramNostrKey,
-} from '@holons/core/auth';
+import { botKeys } from './custody.js';
 import { createLinkedKeysResolver, linkedKeysOf } from '@holons/core/users';
 import { syncMembersLog } from '@holons/core/protocol';
 import { approvedJoinKeys } from '@holons/core/holons';
@@ -185,33 +182,22 @@ export default function createHoloSphere(appName, options = {}) {
  * @returns {{projections: object[], signerFor?: Function}}
  */
 function buildProjectionOptions(appName, privateKey, lenses) {
-  const secret = (process.env.NOSTR_DERIVATION_SECRET || '').trim();
-  const signerFor = secret
-    ? id => {
-        try {
-          return deriveTelegramNostrKey(id, secret).privateKey;
-        } catch {
-          return null;
-        }
-      }
+  // Member and provider keys come from the bot's custody (./custody.js).
+  // holosphere's projector signs inside a synchronous write, so it is handed
+  // key lookups that answer at once.
+  const keys = botKeys();
+  const signerFor = keys
+    ? id => keys.memberKey(id)?.privateKey ?? null
     : undefined;
-  const pubkeyFor = secret
-    ? id => {
-        try {
-          return deriveTelegramNostrKey(id, secret).publicKey;
-        } catch {
-          return undefined;
-        }
-      }
-    : undefined;
+  const pubkeyFor = keys ? id => keys.memberPubkey(id) ?? undefined : undefined;
   // Service-level identity provider: signs kind-31926 attestation companions
-  // (Elinor's Telegram↔npub directory). Same secret → same provider key on
+  // (Elinor's Telegram↔npub directory). Same custody → same provider key on
   // every surface, so republishes replace instead of duplicating.
   let providerKey = null;
   let providerPubkey;
-  if (secret) {
+  if (keys) {
     try {
-      const provider = deriveIdentityProviderKey(secret);
+      const provider = keys.providerKey();
       providerKey = provider.privateKey;
       providerPubkey = provider.publicKey;
     } catch {
@@ -221,7 +207,7 @@ function buildProjectionOptions(appName, privateKey, lenses) {
   const holonPubkey = getPublicKey(
     Uint8Array.from(Buffer.from(privateKey, 'hex'))
   );
-  const trust = createTrustCache(holonPubkey, secret);
+  const trust = createTrustCache(holonPubkey, keys);
   // A member's linked keys (personal-holon `users` record) for the kind-31926
   // attestation companion; `invalidateLinkedKeys` after /key link|unlink.
   linkedKeys = createLinkedKeysResolver({
@@ -283,11 +269,11 @@ function buildProjectionOptions(appName, privateKey, lenses) {
  * to anyone).
  *
  * @param {string} holonPubkey
- * @param {string} secret NOSTR_DERIVATION_SECRET ('' = none)
+ * @param {import('./custody.js').BotKeys | null} keys the bot's keys (null = none)
  */
 export function createTrustCache(
   holonPubkey,
-  secret,
+  keys,
   ttlMs = 5 * 60 * 1000,
   { ctx = null, publish = null } = {}
 ) {
@@ -295,7 +281,7 @@ export function createTrustCache(
   const perHolon = new Map(); // holon -> { at, list }
   let providerPubkey = null;
   try {
-    if (secret) providerPubkey = deriveIdentityProviderKey(secret).publicKey;
+    if (keys) providerPubkey = keys.providerKey().publicKey;
   } catch {
     providerPubkey = null;
   }
@@ -331,7 +317,7 @@ export function createTrustCache(
     // that has not caught up yet) reads it as empty — that is "unknown", not
     // "nobody": the signed log must never be pruned from such a read.
     let rosterKnown = false;
-    if (secret) {
+    if (keys) {
       let users = [];
       try {
         users = (await hs.getAll(String(holon), 'users')) || [];
@@ -348,7 +334,7 @@ export function createTrustCache(
         if (/^[0-9a-f]{64}$/i.test(String(u.id))) continue;
         memberIds.push(u.id);
         try {
-          const pk = deriveTelegramNostrKey(u.id, secret).publicKey;
+          const pk = keys.memberPubkey(u.id);
           byPubkey.set(pk, u.id);
           list.add(pk);
           derived.add(pk);
@@ -444,17 +430,14 @@ export function createTrustCache(
     memberKeys = []
   ) {
     const hs = projectionHost.instance;
-    if (!secret || !hs || !hs.signingEnabled) return;
+    if (!keys || !hs || !hs.signingEnabled) return;
     const desired = new Map();
     for (const k of keys) if (k !== holonPubkey) desired.set(k, 'member');
     const ambassadorId =
       settings?.admin != null ? String(settings.admin).trim() : '';
     if (ambassadorId) {
       try {
-        desired.set(
-          deriveTelegramNostrKey(ambassadorId, secret).publicKey,
-          'admin'
-        );
+        desired.set(keys.memberPubkey(ambassadorId), 'admin');
       } catch {
         /* no ambassador key */
       }
@@ -590,13 +573,13 @@ export function invalidateLinkedKeys(userId) {
 export async function notifyNostr(userId, text, subject = 'Holons') {
   const hs = projectionHost.instance;
   const n = projectionHost.notifier;
-  if (!hs || !n?.secret || typeof hs.publishNostrEvents !== 'function')
+  if (!hs || !n?.keys || typeof hs.publishNostrEvents !== 'function')
     return false;
   if (userId == null || !/^\d+$/.test(String(userId))) return false;
   if (typeof hs.nostrRelays === 'function' && !hs.nostrRelays().length)
     return false;
   try {
-    const { publicKey } = deriveTelegramNostrKey(userId, n.secret);
+    const publicKey = n.keys.memberPubkey(userId);
     hs.publishNostrEvents(
       wrapDirectMessage(n.holonSk, publicKey, text, subject)
     );

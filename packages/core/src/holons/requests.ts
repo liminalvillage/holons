@@ -25,7 +25,6 @@
 
 import type { HoloSphere } from 'holosphere';
 import { eventToItem } from 'holosphere/nostr-events.js';
-import { deriveTelegramNostrKey } from '../auth/derive.js';
 import { resolveHolonAuthority } from '../holosphere/authority.js';
 import { may } from '../holosphere/capabilities.js';
 import { cleanName, isPlaceholderName, shortId } from '../identity/ids.js';
@@ -162,23 +161,26 @@ export interface Applicant {
 }
 
 export interface DescribeApplicantOptions {
-  /** `NOSTR_DERIVATION_SECRET`: without it a Telegram claim stays unproven. */
-  secret?: string;
+  /**
+   * The pubkey this deployment's custody gives a Telegram id (`createCustodyKeys`
+   * `memberPubkey`). Without it a Telegram claim stays unproven.
+   */
+  memberPubkey?: (telegramId: string) => Promise<string | null> | string | null;
 }
 
 /**
  * Name an applicant and prove their Telegram claim. The proof needs no
- * trust in the request: a Telegram login's key is derived from the id with
- * the server's secret, so `derive(id) === the key that signed` holds only
- * for that Telegram user.
+ * trust in the request: a Telegram login's key comes from the id through
+ * the server's key custody, so `memberPubkey(id) === the key that signed`
+ * holds only for that Telegram user.
  */
 export async function describeApplicant(hs: HoloSphere, request: JoinRequest, opts: DescribeApplicantOptions = {}): Promise<Applicant> {
   let telegram: Applicant['telegram'];
   if (request.telegramId) {
     let verified = false;
-    if (opts.secret) {
+    if (opts.memberPubkey) {
       try {
-        verified = deriveTelegramNostrKey(request.telegramId, opts.secret).publicKey === request.pubkey;
+        verified = (await opts.memberPubkey(request.telegramId)) === request.pubkey;
       } catch {
         verified = false;
       }

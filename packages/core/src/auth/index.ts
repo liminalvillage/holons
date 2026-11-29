@@ -70,6 +70,7 @@ export {
   CUSTODIAL_PROVIDERS,
   custodialDerivationMessage,
   deriveCustodialKey,
+  deriveCustodialKeySync,
   createMacCustody,
   createSecretCustody,
   createAwsKmsCustody,
@@ -79,9 +80,14 @@ export {
   custodyFromEnv,
   signerCustodyFromEnv,
   KEK_DERIVATION_PREFIX,
+  SERVICE_KEY_NAMES,
   type CustodialProvider,
   type CustodialSubject,
+  type ServiceKeyName,
+  type ServiceSubject,
+  type KeySubject,
   type MacFn,
+  type SyncMacFn,
   type KeyCustody,
   type RotatingCustody,
   type KeyRotationPlan,
@@ -90,6 +96,8 @@ export {
   type CustodyClients,
   type EnvLike,
 } from './custody.js';
+
+export { createCustodyKeys, type CustodyKeys, type CustodyKeysOptions } from './custody-keys.js';
 
 export {
   COMMUNITY_SESSION_POLICY,
@@ -129,6 +137,8 @@ export {
   type OidcIdentity,
   type OidcClaimsVerdict,
 } from './oidc.js';
+
+export { parseDevTelegramUser, type DevTelegramUser } from './dev-login.js';
 
 export {
   LOGIN_METHODS,

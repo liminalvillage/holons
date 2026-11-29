@@ -11,7 +11,8 @@ There are two custody modes, chosen by the auth policy (`keyCustody`):
 | `derived` | community | derived on the web server from `NOSTR_DERIVATION_SECRET` | the user's key, sent by the session API |
 | `signer` | org (`HOLONS_EDITION=org`) | the tenant NIP-46 signer (`packages/signer`), sealed at rest | a throwaway client key that the signer authorized for this session |
 
-`AUTH_KEY_CUSTODY=derived|signer` overrides the default. The community
+`KEY_CUSTODY` overrides the default: `signer`, or a derivation adapter
+(`env`, `aws-kms`, `gcp-kms`) to derive here. The community
 edition behaves exactly as before. The
 [org-edition custody](#org-edition-custody-the-tenant-nip-46-signer) section
 below covers signer mode.
@@ -44,7 +45,7 @@ Mail goes through core's minimal `EmailTransport` (`{ send(message) }`):
 
 | `EMAIL_TRANSPORT` | Behaviour |
 | --- | --- |
-| unset | no email sign-in |
+| unset | inferred: `smtp` when `SMTP_HOST` is set, else `webhook` when `EMAIL_WEBHOOK_URL` is set, else no email sign-in |
 | `console` | logs the message (dev only; refused in production builds) |
 | `webhook` | POSTs `{to, subject, text, html}` as JSON to `EMAIL_WEBHOOK_URL` (https) with `Authorization: Bearer EMAIL_WEBHOOK_TOKEN` |
 
@@ -80,6 +81,13 @@ Every custodial sign-in ends in one rule:
 - `holons-identity-v1:email:<address>`
 - `holons-identity-v1:oidc:<iss|sub>`
 
+The same custody key also produces the deployment's two service keys:
+
+- `holons-identity-v1:service:identity-provider`: the author of kind-31926
+  identity attestations.
+- `holons-identity-v1:service:shift-coordinator`: the author of kind-31923
+  shift occurrences, which deployments pin as `SHIFTS_COORDINATOR_PUBKEY`.
+
 The custody key lives behind `KeyCustody`, selected by `KEY_CUSTODY`:
 
 | `KEY_CUSTODY` | Where the MAC key lives | Needs |
@@ -92,6 +100,7 @@ Core ships no cloud SDK. A deployment that selects a KMS adapter registers
 its client once at server start:
 
 ```ts
+// web: "$lib/server/auth/context" · kiosk: "$lib/server/telegramAuth"
 import { registerKmsClients } from "$lib/server/auth/context";
 import { KMSClient, GenerateMacCommand } from "@aws-sdk/client-kms";
 
@@ -110,6 +119,54 @@ to the current `NOSTR_DERIVATION_SECRET` UTF-8 bytes into the KMS HMAC key
 (both AWS and GCP support imported HMAC keys). Then delete the env secret.
 Otherwise the move is a rotation.
 
+## One key path
+
+`custodyFromEnv` (`@holons/core/auth`) is the only code that reads
+`NOSTR_DERIVATION_SECRET`. Every surface asks the custody layer for a key and
+none derives one itself, so `KEY_CUSTODY` means the same thing everywhere:
+
+| Surface | How it gets keys | `env` | `aws-kms` / `gcp-kms` | `signer` |
+| --- | --- | --- | --- | --- |
+| Web (`apps/web`) | `authContext()` from `@holons/auth-server` | yes | yes, with a registered client | yes |
+| Kiosk (`apps/kiosk`) | the same context, `$lib/server/telegramAuth` | yes | yes, with a registered client | refused |
+| wequest (`apps/wequest`) | the same context; it hands out no keys | n/a | n/a | n/a |
+| Bot (`packages/telegram-ui`) | `src/custody.js` `botKeys()` | yes | refused for now | refused |
+
+"Refused" means the surface logs the reason, turns member signing off and
+answers that keys are not configured. It never falls back to the secret.
+
+- The kiosk and the bot sign RSVPs, votes and claims as members on the
+  server. The NIP-46 signer has no "sign as this member" call, so signer
+  custody is for the web only.
+- The bot's projection signer runs inside a synchronous holosphere write and
+  cannot wait for a KMS. It uses `deriveKeySync`, which only the env-secret
+  custody has. Lifting this needs an async projector in `packages/holosphere`.
+- With no custody the bot and kiosk keep working without member keys: a
+  Telegram login is a profile only, and entries a member would have signed
+  are signed by the holon (or device) key on their behalf.
+
+Core helpers: `createCustodyKeys(custody)` gives `memberKey(telegramId)`,
+`memberPubkey(telegramId)` and `serviceKey(name)`, each derived once per
+process; `createIdentityContext({ custody })` (`@holons/core/holosphere`)
+wraps them as signers.
+
+Two things keep this true:
+
+- `packages/core/src/auth/custody-parity.test.ts` proves the custody path
+  gives byte for byte the keys the old secret-taking functions gave,
+  including the counter retry. `packages/core/src/auth/one-key-path.test.ts`
+  fails if any other file reads the secret or calls those functions.
+- Before a deploy, check the real secret:
+  `node --env-file=.env scripts/check-custody-parity.mjs [telegramId …]`.
+  It prints only `true`/`false`. The custody trims the secret; a secret
+  stored with surrounding whitespace is the one case where a key could move,
+  and the script checks for it.
+
+Moving a deployment from `env` to a KMS with new key material changes every
+key above, service keys included. Treat it as the rotation below, and
+re-pin `SHIFTS_COORDINATOR_PUBKEY`. Importing the current secret as KMS key
+material changes nothing.
+
 ## Rotation path
 
 Rotating the custody key changes every custodial user's pubkey, and with it
@@ -118,8 +175,8 @@ migration, not a config flip.
 
 1. Put the new key in place (`NOSTR_DERIVATION_SECRET` or a KMS key) and list
    the old secret(s) in `NOSTR_DERIVATION_SECRET_PREVIOUS`, comma-separated,
-   newest first. Set `NOSTR_DERIVATION_KEY_ID` to label the generation
-   (default `env:v1`).
+   newest first. The current generation is labelled `env:v1`, the old ones
+   `env:previous-1`, `env:previous-2`, …
 2. `custodyFromEnv` returns a `RotatingCustody`. The session response then
    carries `rotation: { keyId, previous: [{keyId, publicKey}] }` for any
    subject whose key changed. `planKeyRotation` returns the same plan; it
@@ -159,8 +216,8 @@ Tokens minted before these claims existed still work.
 To override: `AUTH_SESSION_IDLE_TTL_S` and `AUTH_SESSION_MAX_AGE_S` (0 means
 no cap).
 
-The revocation store is `AUTH_SESSION_STORE=memory` (default, per process) or
-`file` with `AUTH_SESSION_STORE_PATH`, which suits a single long-running node.
+The revocation store is in memory (default, per process), or a file when
+`AUTH_SESSION_STORE_PATH` is set, which suits a single long-running node.
 Serverless or multi-instance deployments need a shared store (Redis or a DB
 table) behind core's `SessionRevocationStore`. Until then, logout-everywhere
 and magic-link single use hold only within one instance.
@@ -336,7 +393,7 @@ Existing npubs must not change. The signer imports each subject's derived key
    with `NOSTR_DERIVATION_SECRET`: a subject the list missed gets its derived
    key on first sign-in instead of a random one. Turn it off afterwards. From
    then on, new subjects get random keys.
-5. **Switch the web server.** Set `AUTH_KEY_CUSTODY=signer` (the org
+5. **Switch the web server.** Set `KEY_CUSTODY=signer` (the org
    default), `SIGNER_URL` (private), `SIGNER_API_SECRET` and
    `SIGNER_PUBKEY`. Remove `NOSTR_DERIVATION_SECRET` from the web server.
    Sign in and check that `identity.pubkey` equals the old npub.

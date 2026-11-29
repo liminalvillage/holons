@@ -34,11 +34,7 @@ import {
   createClaude,
   toAIError,
 } from "@holons/core/ai";
-import {
-  verifySession,
-  authConfig,
-  SESSION_COOKIE,
-} from "$lib/server/telegramAuth";
+import { verifySession, SESSION_COOKIE } from "$lib/server/telegramAuth";
 
 /** Whether this deploy can break tasks down server-side. Public, leaks nothing. */
 export const GET: RequestHandler = async () => {
@@ -54,10 +50,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
   }
 
   if (import.meta.env.PROD) {
-    const profile = await verifySession(
-      cookies.get(SESSION_COOKIE),
-      authConfig().jwtSecret,
-    );
+    const profile = await verifySession(cookies.get(SESSION_COOKIE));
     if (!profile) {
       return json({ error: "Sign in to use AI breakdown." }, { status: 401 });
     }

@@ -37,11 +37,11 @@ import {
   settleJoinRequest,
   watchAllJoinRequests,
 } from '@holons/core/holons';
-import { deriveTelegramNostrKey } from '@holons/core/auth';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { holonMembers, isTelegramChatId } from '@holons/core/protocol';
 import { toNpub } from '@holons/core/nostr';
 import { holonSigner } from './createHoloSphere.js';
+import { botKeys } from './custody.js';
 import HolonOnboarding from './HolonOnboarding.js';
 import { isAdmin as isChatAdmin } from './utilities.js';
 import { holonText } from '../utils/holonNoun.js';
@@ -102,11 +102,7 @@ export default class JoinRequests {
     this.bot = bot;
     this.db = db;
     this.settings = settings;
-    this.secret = (
-      options.derivationSecret ??
-      process.env.NOSTR_DERIVATION_SECRET ??
-      ''
-    ).trim();
+    this.keys = botKeys(options.derivationSecret);
     this.signer = options.signer ?? null;
     this.enabled =
       options.enabled ??
@@ -203,7 +199,7 @@ export default class JoinRequests {
     }
 
     const who = await describeApplicant(this.db, request, {
-      secret: this.secret,
+      memberPubkey: this.keys?.memberPubkey,
     });
     // An unproven claim is no identity at all: the person is their key.
     const tgId = who.telegram?.verified ? who.telegram.id : null;
@@ -321,7 +317,7 @@ export default class JoinRequests {
   async askFromTelegram(ctx, holon) {
     const language = await this.language(holon);
     const from = ctx.from;
-    if (!from?.id || !this.secret || !isTelegramGroup(holon)) {
+    if (!from?.id || !this.keys || !isTelegramGroup(holon)) {
       await ctx.reply(
         translated(
           language,
@@ -331,7 +327,7 @@ export default class JoinRequests {
       );
       return 'refused';
     }
-    const key = deriveTelegramNostrKey(String(from.id), this.secret);
+    const key = this.keys.memberKey(String(from.id));
     const event = requestToJoin(
       this.db,
       holon,

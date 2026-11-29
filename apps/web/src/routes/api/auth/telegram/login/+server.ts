@@ -8,7 +8,7 @@
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { isMethodAllowed, safeReturnTo } from "@holons/core/auth";
-import { buildAuthorizationUrl } from "$lib/server/telegramAuth";
+import { buildAuthorizationUrl } from "@holons/auth-server";
 import { generatePkce, generateState } from "$lib/server/auth/oidc";
 import { transientCookieOptions } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";

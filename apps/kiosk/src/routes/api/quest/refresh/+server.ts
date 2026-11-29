@@ -21,11 +21,7 @@
 import { json, error } from "@sveltejs/kit";
 import { env } from "$env/dynamic/private";
 import type { RequestHandler } from "./$types";
-import {
-  authConfig,
-  verifySession,
-  SESSION_COOKIE,
-} from "$lib/server/telegramAuth";
+import { verifySession, SESSION_COOKIE } from "$lib/server/telegramAuth";
 import { mayAskQuestRefresh } from "@holons/core/tasks";
 
 /** Bot HTTP base — server-only; defaults to the production bot host. */
@@ -38,10 +34,7 @@ function botApiUrl(): string {
 }
 
 export const POST: RequestHandler = async ({ request, cookies }) => {
-  const profile = await verifySession(
-    cookies.get(SESSION_COOKIE),
-    authConfig().jwtSecret,
-  );
+  const profile = await verifySession(cookies.get(SESSION_COOKIE));
   if (!profile) throw error(401, "Not authenticated");
 
   let body: { chatId?: unknown; questId?: unknown };

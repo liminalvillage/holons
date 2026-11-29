@@ -17,11 +17,8 @@ import {
   readMembersLog,
 } from '@holons/core/protocol';
 import { attestationsFrom, SHIFT_IDENTITY_LENS } from '@holons/core/shifts';
-import {
-  deriveIdentityProviderKey,
-  deriveTelegramNostrKey,
-} from '@holons/core/auth';
 import { linkedKeysOf } from '@holons/core/users';
+import { botKeys } from './custody.js';
 import {
   createNameResolver,
   normalizeId,
@@ -50,9 +47,9 @@ export function nameResolver(db) {
  * @param {object} db HoloSphere (the holon key)
  * @param {string} holon
  * @param {string} lens the append-only lens to fold
- * @param {{ secret?: string }} [options]
+ * @param {{ keys?: import('./custody.js').BotKeys | null }} [options] the bot's keys
  */
-export async function readLogContext(db, holon, lens, { secret = '' } = {}) {
+export async function readLogContext(db, holon, lens, { keys = null } = {}) {
   const h = String(holon);
   const [entries, policyEntries, settings, users, dir] = await Promise.all([
     db.getLog(h, lens),
@@ -70,9 +67,9 @@ export async function readLogContext(db, holon, lens, { secret = '' } = {}) {
   // provider readers trust.
   const extraKeyToParty = [];
   const providers = [];
-  if (secret) {
+  if (keys) {
     try {
-      providers.push(deriveIdentityProviderKey(secret).publicKey);
+      providers.push(keys.providerKey().publicKey);
     } catch {
       /* no provider key */
     }
@@ -86,12 +83,9 @@ export async function readLogContext(db, holon, lens, { secret = '' } = {}) {
   );
   (users || []).forEach((u, i) => {
     if (!u || u.id === undefined || u.id === null) return;
-    if (secret) {
+    if (keys) {
       try {
-        extraKeyToParty.push([
-          deriveTelegramNostrKey(u.id, secret).publicKey,
-          String(u.id),
-        ]);
+        extraKeyToParty.push([keys.memberPubkey(u.id), String(u.id)]);
       } catch {
         /* skip */
       }
@@ -121,7 +115,7 @@ export async function readLogContext(db, holon, lens, { secret = '' } = {}) {
  * Sign an entry as the member (derived key) and add it to the log; without
  * a derivation secret the holon key signs on the member's behalf.
  * @param {object} db
- * @param {{ memberSigner: (id: string) => any }} identity
+ * @param {import('@holons/core/holosphere').IdentityContext} identity
  * @param {string} userId
  * @param {string} holon
  * @param {string} lens
@@ -137,7 +131,7 @@ export async function appendAsMember(
   appendable,
   { at } = {}
 ) {
-  const signer = identity.memberSigner(userId);
+  const signer = await identity.memberSigner(userId);
   const created_at = at ?? Math.floor(Date.now() / 1000);
   if (signer) {
     const event = signer.sign(
@@ -166,13 +160,9 @@ export async function appendAsMember(
  * A record with no name is shown in the short form (`#id`), never bare.
  * @param {object} db
  * @param {string} holon
- * @param {{ secret?: string }} [options] NOSTR_DERIVATION_SECRET (default: the env)
+ * @param {{ keys?: import('./custody.js').BotKeys | null }} [options] the bot's keys (default: from the env)
  */
-export async function memberNames(
-  db,
-  holon,
-  { secret = process.env.NOSTR_DERIVATION_SECRET ?? '' } = {}
-) {
+export async function memberNames(db, holon, { keys = botKeys() } = {}) {
   const map = new Map();
   let users = [];
   try {
@@ -195,15 +185,9 @@ export async function memberNames(
         : own;
     const label = withHandle || shortId(id);
     map.set(id, label);
-    const keys = [...linkedKeysOf(u)];
-    if (secret && /^\d+$/.test(id)) {
-      try {
-        keys.push(deriveTelegramNostrKey(id, secret).publicKey);
-      } catch {
-        /* unparsable id */
-      }
-    }
-    for (const k of keys) if (k && !map.has(k)) map.set(k, label);
+    const held = [...linkedKeysOf(u)];
+    if (keys && /^\d+$/.test(id)) held.push(keys.memberPubkey(id));
+    for (const k of held) if (k && !map.has(k)) map.set(k, label);
   }
   return map;
 }

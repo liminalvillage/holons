@@ -11,7 +11,7 @@
 
 import { signerSubjectId, type SignerControlClient } from "@holons/core/auth";
 import { whyNotOffboard, type RbacRole } from "@holons/core/org";
-import { custodialSubjectOf } from "./custodial";
+import { custodialSubjectOf } from "@holons/auth-server";
 import type { SessionIdentity } from "./session";
 
 const HEX64 = /^[0-9a-f]{64}$/;

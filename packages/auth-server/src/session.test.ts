@@ -18,7 +18,7 @@ import {
   verifySessionIdentity,
   type SessionContext,
   type SessionIdentity,
-} from "./session";
+} from "./session.js";
 
 const JWT_SECRET = "a".repeat(48);
 const T0 = 1_800_000_000;
@@ -27,6 +27,8 @@ function ctx(over: Partial<SessionContext> = {}): SessionContext & {
   at: (t: number) => SessionContext;
 } {
   const base: SessionContext = {
+    issuer: "holons",
+    audience: "holons-web",
     jwtSecret: JWT_SECRET,
     policy: COMMUNITY_SESSION_POLICY,
     store: createMemoryRevocationStore(),
@@ -116,7 +118,7 @@ describe("lifetimes", () => {
     const c = ctx();
     const { token, expiresAt } = await mintSession(tg, c);
     expect(expiresAt).toBe(T0 + COMMUNITY_SESSION_POLICY.idleTtlS);
-    expect(sessionCookieOptions(true, expiresAt, T0).maxAge).toBe(
+    expect(sessionCookieOptions(true, expiresAt, { now: T0 }).maxAge).toBe(
       COMMUNITY_SESSION_POLICY.idleTtlS,
     );
     expect(await readSession(token, c.at(expiresAt + 1))).toBeNull();

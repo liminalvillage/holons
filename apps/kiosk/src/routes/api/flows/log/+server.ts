@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Log entries (fund claims, votes, policy) for Telegram-logged-in kiosk
-// users, signed UNDER THE USER'S OWN derived key — the same `deriveTelegramNostrKey(telegramId,
-// secret)` identity the bot and the web sign with, so the entry counts as
+// users, signed UNDER THE USER'S OWN member key — the key the deployment's
+// custody gives their Telegram id, the same identity the bot and the web sign
+// with, so the entry counts as
 // theirs when every reader folds the `flow_claims` log. The kiosk is a shared
 // screen, so the key never leaves this server: the browser proves who it is
 // with the session cookie and says what it wants to record; derivation and
@@ -25,7 +26,6 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { env } from "$env/dynamic/private";
-import { createIdentityContext } from "@holons/core/holosphere";
 import {
   POLICY_LENS,
   isAttestation,
@@ -47,9 +47,10 @@ import {
 } from "@holons/core/governance";
 import { resolveAppName } from "$lib/config";
 import {
-  authConfig,
   verifySessionIdentity,
   SESSION_COOKIE,
+  authContext,
+  custodyProblem,
 } from "$lib/server/telegramAuth";
 
 const LENSES = new Set<string>([
@@ -60,35 +61,25 @@ const LENSES = new Set<string>([
 ]);
 
 async function telegramId(cookie: string | undefined): Promise<string | null> {
-  const identity = await verifySessionIdentity(cookie, authConfig().jwtSecret);
+  const identity = await verifySessionIdentity(cookie);
   return identity?.kind === "telegram" ? String(identity.profile.id) : null;
 }
 
 export const GET: RequestHandler = async ({ cookies }) => {
-  const secret = (env.NOSTR_DERIVATION_SECRET || "").trim();
-  if (!secret) {
-    return json(
-      { error: "NOSTR_DERIVATION_SECRET is not configured" },
-      { status: 501 },
-    );
-  }
+  const auth = authContext();
+  if (!auth.custody)
+    return json({ error: custodyProblem(auth) }, { status: 501 });
   const id = await telegramId(cookies.get(SESSION_COOKIE));
   if (!id) return json({ error: "Not a Telegram session" }, { status: 401 });
-  const pubkey = createIdentityContext({
-    derivationSecret: secret,
-  }).memberPubkey(id);
+  const pubkey = await auth.identity.memberPubkey(id);
   if (!pubkey) return json({ error: "Key derivation failed" }, { status: 500 });
   return json({ pubkey, party: id });
 };
 
 export const POST: RequestHandler = async ({ request, cookies }) => {
-  const secret = (env.NOSTR_DERIVATION_SECRET || "").trim();
-  if (!secret) {
-    return json(
-      { error: "NOSTR_DERIVATION_SECRET is not configured" },
-      { status: 501 },
-    );
-  }
+  const auth = authContext();
+  if (!auth.custody)
+    return json({ error: custodyProblem(auth) }, { status: 501 });
   const id = await telegramId(cookies.get(SESSION_COOKIE));
   if (!id) return json({ error: "Not a Telegram session" }, { status: 401 });
 
@@ -161,9 +152,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       ? (body.refs as Record<string, string | string[]>)
       : undefined;
 
-  const signer = createIdentityContext({
-    derivationSecret: secret,
-  }).memberSigner(id);
+  const signer = await auth.identity.memberSigner(id);
   if (!signer) return json({ error: "Key derivation failed" }, { status: 500 });
   const event = signer.sign(
     logTemplate({

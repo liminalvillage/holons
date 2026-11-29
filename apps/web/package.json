@@ -66,6 +66,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
     "@fortawesome/fontawesome-free": "^7.2.0",
+    "@holons/auth-server": "workspace:*",
     "@holons/core": "workspace:*",
     "@mapbox/search-js-web": "^1.0.0-beta.21",
     "@noble/curves": "^1.9.7",

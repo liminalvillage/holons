@@ -7,7 +7,7 @@ import {
   COMMUNITY_SESSION_POLICY,
   type SignerControlClient,
 } from "@holons/core/auth";
-import { buildSessionResponse } from "./custodial";
+import { buildSessionResponse } from "@holons/auth-server";
 import {
   authorizeSessionClient,
   grantExpiry,

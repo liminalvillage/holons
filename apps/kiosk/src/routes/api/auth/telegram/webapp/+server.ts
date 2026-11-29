@@ -11,19 +11,15 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import {
-  authConfig,
-  cookieDomain,
-  derivedKeyFor,
-  mintSession,
-  sessionCookieOptions,
   verifyInitData,
-  SESSION_COOKIE,
+  authContext,
+  memberKeyFor,
+  setSessionCookie,
 } from "$lib/server/telegramAuth";
 import { botTokens } from "$lib/server/telegramFiles";
 
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
-  const cfg = authConfig();
-  if (!cfg.jwtSecret) {
+  if (!authContext().jwtSecret) {
     return json(
       { error: "AUTH_JWT_SECRET is not configured" },
       { status: 500 },
@@ -65,14 +61,12 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
     );
   }
 
-  const token = await mintSession(launch.profile, cfg.jwtSecret);
-  cookies.set(
-    SESSION_COOKIE,
-    token,
-    sessionCookieOptions(url.protocol === "https:", cookieDomain(url.hostname)),
-  );
+  await setSessionCookie(cookies, url, {
+    kind: "telegram",
+    profile: launch.profile,
+  });
   return json({
     user: launch.profile,
-    ...derivedKeyFor(launch.profile, cfg.derivationSecret),
+    ...(await memberKeyFor(launch.profile)),
   });
 };

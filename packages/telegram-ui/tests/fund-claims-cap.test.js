@@ -10,6 +10,7 @@ import {
   getPublicKey,
 } from 'nostr-tools/pure';
 import { HOLOSPHERE_LOG_KIND, logRefs } from 'holosphere/nostr-events.js';
+import { deriveTelegramNostrKey } from '@holons/core/auth';
 import { buildMint } from '@holons/core/flows';
 import FundClaims from '../src/FundClaims.js';
 
@@ -165,5 +166,35 @@ describe('FundClaims under the ceiling', () => {
       /<b>L<\/b> · 50 available · right 50 · claim up to 10/
     );
     expect(c.replies[0]).not.toMatch(/EUR/);
+  });
+});
+
+describe('FundClaims: who signs a claim', () => {
+  const claimBy = async derivationSecret => {
+    const db = fakeDb();
+    const mint = buildMint({ amount: 100, unit: 'L', at: 1_760_000_000_000 });
+    await db.append(HOLON, 'flow_mints', mint.item, { refs: mint.refs });
+    const claims = new FundClaims(null, db, {
+      derivationSecret,
+      now: ticking(),
+      checkpoints: false,
+    });
+    const c = ctxFor(1, '/fundclaim 40 L jugs');
+    await claims.claim(c);
+    expect(c.replies[0]).toMatch(/Claim recorded: 40 L/);
+    const [entry] = await db.getLog(HOLON, 'flow_claims');
+    return { db, entry };
+  };
+
+  it("the member's own key signs when the bot holds one", async () => {
+    const { entry } = await claimBy(SECRET);
+    expect(entry.pubkey).toBe(deriveTelegramNostrKey(1, SECRET).publicKey);
+    expect(entry.item.onBehalfOf).toBeUndefined();
+  });
+
+  it('the holon key signs on their behalf when it holds none', async () => {
+    const { db, entry } = await claimBy('');
+    expect(entry.pubkey).toBe(db.pk);
+    expect(entry.item.onBehalfOf).toBe('1');
   });
 });

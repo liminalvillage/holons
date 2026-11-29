@@ -26,6 +26,7 @@ import {
   createTrustCache,
   setProjectionHostForTests,
 } from '../src/createHoloSphere.js';
+import { botKeys } from '../src/custody.js';
 
 const key = () => {
   const sk = generateSecretKey();
@@ -221,7 +222,7 @@ describe('Approve / Decline in the group', () => {
     await addHolonMember(hs, T, C.pk, 'member');
     await hs.put(T, 'users', { id: 1, first_name: 'Bea' });
     setProjectionHostForTests(hs);
-    const trust = createTrustCache(B.pk, SECRET, 0);
+    const trust = createTrustCache(B.pk, botKeys(SECRET), 0);
     expect(await trust.trustedAuthors(T)).toEqual(
       expect.arrayContaining([B.pk, A.pk])
     );

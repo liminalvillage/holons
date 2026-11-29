@@ -7,7 +7,7 @@ import {
   custodyFromEnv,
   deriveTelegramNostrKey,
 } from "@holons/core/auth";
-import { buildSessionResponse, custodialSubjectOf } from "./custodial";
+import { buildSessionResponse, custodialSubjectOf } from "./session-response.js";
 
 const SECRET = "derivation-secret-for-tests";
 const custody = createSecretCustody({ secret: SECRET });

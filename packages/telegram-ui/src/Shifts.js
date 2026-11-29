@@ -32,6 +32,7 @@
 import { shortId } from '@holons/core/identity';
 import { Markup } from 'telegraf';
 import { createIdentityContext } from '@holons/core/holosphere';
+import { botKeys } from './custody.js';
 import {
   SHIFTS_LENS,
   SHIFT_IDENTITY_LENS,
@@ -89,8 +90,7 @@ export default class Shifts {
     this.bot = bot;
     this.db = db;
     this.identity = createIdentityContext({
-      derivationSecret:
-        options.derivationSecret ?? process.env.NOSTR_DERIVATION_SECRET ?? '',
+      custody: botKeys(options.derivationSecret)?.custody ?? null,
     });
     this.coordinatorPubkey =
       options.coordinatorPubkey ??
@@ -185,7 +185,7 @@ export default class Shifts {
     }
     for (const user of users) {
       if (!user?.id) continue;
-      const pubkey = this.identity.memberPubkey(user.id);
+      const pubkey = await this.identity.memberPubkey(user.id);
       if (pubkey) names.set(pubkey, getDisplayName(user));
     }
     // Attestations ride the schedule now — they are lens records read
@@ -337,7 +337,7 @@ export default class Shifts {
 
   async mine(ctx) {
     const holonId = getholonId(ctx);
-    const pubkey = this.identity.memberPubkey(ctx.from.id);
+    const pubkey = await this.identity.memberPubkey(ctx.from.id);
     if (!pubkey)
       return ctx.reply(
         'Shift signup is not configured on this bot (NOSTR_DERIVATION_SECRET missing).'
@@ -373,7 +373,7 @@ export default class Shifts {
   async rsvp(ctx, status) {
     const holonId = getholonId(ctx);
     const dTag = ctx.match[1];
-    const signer = this.identity.memberSigner(ctx.from.id);
+    const signer = await this.identity.memberSigner(ctx.from.id);
     if (!signer)
       return ctx.answerCbQuery('Signup is not configured on this bot.', {
         show_alert: true,

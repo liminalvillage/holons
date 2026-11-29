@@ -3,6 +3,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
+import { createSecretCustody } from '../auth/custody.js';
+import { createCustodyKeys } from '../auth/custody-keys.js';
 import { deriveTelegramNostrKey } from '../auth/derive.js';
 import { createHoloSphere } from '../holosphere/factory.js';
 import { signerFromSecretKey } from '../holosphere/signers.js';
@@ -29,6 +31,7 @@ const alice = testKey();
 const bob = testKey();
 const APP = 'holons-test';
 const SECRET = 'derivation-secret-for-tests';
+const { memberPubkey } = createCustodyKeys(createSecretCustody({ secret: SECRET }));
 
 type Sub = (event: NostrEventLike) => void;
 
@@ -79,12 +82,12 @@ describe('describeApplicant', () => {
     const { hs } = instance();
     const derived = deriveTelegramNostrKey('4242', SECRET);
     const real = parseJoinRequest(requestToJoin(hs, '-1001', signerFromSecretKey(derived.privateKey), { appName: APP, reason: 'Ada', telegramId: '4242' }))!;
-    expect(await describeApplicant(hs, real, { secret: SECRET })).toEqual({ name: 'Ada', telegram: { id: '4242', verified: true } });
-    // Without the secret nothing is proven.
+    expect(await describeApplicant(hs, real, { memberPubkey })).toEqual({ name: 'Ada', telegram: { id: '4242', verified: true } });
+    // Without the custody nothing is proven.
     expect((await describeApplicant(hs, real)).telegram).toEqual({ id: '4242', verified: false });
     // Someone else's key claiming the same Telegram user.
     const forged = parseJoinRequest(requestToJoin(hs, '-1001', signer(alice.sk), { appName: APP, reason: 'Ada', telegramId: '4242' }))!;
-    expect((await describeApplicant(hs, forged, { secret: SECRET })).telegram).toEqual({ id: '4242', verified: false });
+    expect((await describeApplicant(hs, forged, { memberPubkey })).telegram).toEqual({ id: '4242', verified: false });
     await hs.close();
   });
 

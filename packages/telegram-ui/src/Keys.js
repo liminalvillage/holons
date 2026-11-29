@@ -23,7 +23,7 @@
 // Everything is scoped to private chats: a group never sees a secret.
 
 import { Markup } from 'telegraf';
-import { deriveTelegramNostrKey } from '@holons/core/auth';
+import { botKeys } from './custody.js';
 import { toNpub, toNsec } from '@holons/core/nostr';
 import {
   buildKeyLinkChallenge,
@@ -94,11 +94,7 @@ export default class Keys {
   constructor(bot, db, options = {}) {
     this.bot = bot;
     this.db = db;
-    this.secret = (
-      options.derivationSecret ??
-      process.env.NOSTR_DERIVATION_SECRET ??
-      ''
-    ).trim();
+    this.keys = botKeys(options.derivationSecret);
     this.relays = options.relays ?? keyLinkRelaysFromEnv();
     this.poolPromise = options.pool ? Promise.resolve(options.pool) : null;
     this.onLinkedKeysChanged = options.onLinkedKeysChanged ?? (() => {});
@@ -150,12 +146,7 @@ export default class Keys {
   }
 
   derived(userId) {
-    if (!this.secret) return null;
-    try {
-      return deriveTelegramNostrKey(userId, this.secret);
-    } catch {
-      return null;
-    }
+    return this.keys?.memberKey(userId) ?? null;
   }
 
   pendingFor(userId) {

@@ -6,64 +6,36 @@
 // DELETE /api/auth/session — log out (clear the cookie).
 
 import { json } from "@sveltejs/kit";
+import { env } from "$env/dynamic/private";
+import { parseDevTelegramUser } from "@holons/core/auth";
 import type { RequestHandler } from "./$types";
 import {
-  authConfig,
-  verifySession,
-  mintSession,
-  sessionCookieOptions,
   cookieDomain,
   SESSION_COOKIE,
   type TelegramProfile,
+  readTelegramSession,
+  setSessionCookie,
 } from "$lib/server/telegramAuth";
 
 function devProfile(): TelegramProfile | null {
   if (import.meta.env.PROD) return null;
-  const id = import.meta.env.VITE_DEV_TELEGRAM_USER_ID;
-  const first_name = import.meta.env.VITE_DEV_TELEGRAM_USER_NAME;
-  if (!id || !first_name) return null;
-  return {
-    id: String(id),
-    first_name: String(first_name),
-    last_name: import.meta.env.VITE_DEV_TELEGRAM_USER_LAST_NAME || undefined,
-    username: import.meta.env.VITE_DEV_TELEGRAM_USER_USERNAME || undefined,
-  };
+  return parseDevTelegramUser(env.DEV_TELEGRAM_USER);
 }
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-  const cfg = authConfig();
-
-  const profile = await verifySession(
-    cookies.get(SESSION_COOKIE),
-    cfg.jwtSecret,
-  );
-  if (profile) {
+  const session = await readTelegramSession(cookies.get(SESSION_COOKIE));
+  if (session) {
     // Sliding session: re-mint on every restore so active users never hit the
-    // fixed JWT expiry — only SESSION_TTL_S of complete absence logs you out.
-    const token = await mintSession(profile, cfg.jwtSecret);
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(
-        url.protocol === "https:",
-        cookieDomain(url.hostname),
-      ),
-    );
-    return json({ user: profile });
+    // token's expiry — only the policy's idle time of complete absence logs
+    // you out. The previous claims carry an absolute lifetime forward.
+    await setSessionCookie(cookies, url, session.profile, session.claims);
+    return json({ user: session.profile });
   }
 
-  // Dev-only auto-login so editing works locally without a real round-trip.
+  // Dev-only auto-login so the app works locally without a real round-trip.
   const dev = devProfile();
   if (dev) {
-    const token = await mintSession(dev, cfg.jwtSecret);
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(
-        url.protocol === "https:",
-        cookieDomain(url.hostname),
-      ),
-    );
+    await setSessionCookie(cookies, url, dev);
     return json({ user: dev });
   }
 

@@ -22,6 +22,7 @@ import {
   createTrustCache,
   setProjectionHostForTests,
 } from '../src/createHoloSphere.js';
+import { botKeys } from '../src/custody.js';
 
 const key = () => {
   const sk = generateSecretKey();
@@ -113,7 +114,7 @@ describe('createTrustCache with a linked dashboard holon', () => {
     // The trust cache refreshes the chat: the users roster is known, so a
     // prune runs — and must leave the linked ambassador in place.
     setProjectionHostForTests(hs);
-    const trust = createTrustCache(B.pk, SECRET, 0);
+    const trust = createTrustCache(B.pk, botKeys(SECRET), 0);
     const alice = deriveTelegramNostrKey(1, SECRET).publicKey;
     expect(await trust.trustedAuthors(T)).toEqual(
       expect.arrayContaining([B.pk, alice, P.pk])

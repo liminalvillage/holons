@@ -13,19 +13,15 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { verifyAuthEvent } from "@holons/core/auth";
 import {
-  authConfig,
-  mintKeySession,
-  sessionCookieOptions,
-  cookieDomain,
-  SESSION_COOKIE,
   type KeyProvider,
+  authContext,
+  setSessionCookie,
 } from "$lib/server/telegramAuth";
 
 const PROVIDERS: KeyProvider[] = ["nostr", "ethereum"];
 
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
-  const cfg = authConfig();
-  if (!cfg.jwtSecret) {
+  if (!authContext().jwtSecret) {
     return json(
       { error: "AUTH_JWT_SECRET is not configured" },
       { status: 500 },
@@ -53,14 +49,10 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
   const provider = PROVIDERS.includes(body.provider as KeyProvider)
     ? (body.provider as KeyProvider)
     : "nostr";
-  const token = await mintKeySession(
-    { pubkey: verdict.pubkey, provider },
-    cfg.jwtSecret,
-  );
-  cookies.set(
-    SESSION_COOKIE,
-    token,
-    sessionCookieOptions(url.protocol === "https:", cookieDomain(url.hostname)),
-  );
+  await setSessionCookie(cookies, url, {
+    kind: "key",
+    pubkey: verdict.pubkey,
+    provider,
+  });
   return json({ ok: true, pubkey: verdict.pubkey, provider });
 };

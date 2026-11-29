@@ -19,6 +19,9 @@
 // The KMS adapters take a minimal structural client so core carries no cloud
 // SDK; the server wires the real client in (see docs/identity-custody.md).
 //
+// The same rule also produces the deployment's service keys (identity
+// provider, shift coordinator) — see `ServiceSubject`.
+//
 // FROZEN: the derivation messages below. The Telegram message predates the
 // `holons-identity-v1` prefix and must stay unprefixed — changing ANY of them
 // (or the custody key) silently rotates every affected user's identity. New
@@ -29,7 +32,12 @@ import { schnorr } from '@noble/curves/secp256k1';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
-import { IDENTITY_DERIVATION_PREFIX, type DerivedNostrKey } from './derive.js';
+import {
+  IDENTITY_DERIVATION_PREFIX,
+  IDENTITY_PROVIDER_CONTEXT,
+  SHIFT_COORDINATOR_CONTEXT,
+  type DerivedNostrKey,
+} from './derive.js';
 
 const enc = new TextEncoder();
 
@@ -51,12 +59,45 @@ export interface CustodialSubject {
 }
 
 /**
+ * Deployment-level keys the same custody key produces: the identity provider
+ * (author of kind-31926 attestations) and the shift coordinator (author of
+ * kind-31923 occurrences).
+ */
+export type ServiceKeyName = 'identity-provider' | 'shift-coordinator';
+
+// FROZEN contexts, shared with derive.ts so both spellings stay one string.
+const SERVICE_KEY_CONTEXTS: ReadonlyMap<string, string> = new Map<ServiceKeyName, string>([
+  ['identity-provider', IDENTITY_PROVIDER_CONTEXT],
+  ['shift-coordinator', SHIFT_COORDINATOR_CONTEXT],
+]);
+
+export const SERVICE_KEY_NAMES: readonly ServiceKeyName[] = ['identity-provider', 'shift-coordinator'];
+
+/**
+ * A service key as a derivation subject. Deliberately NOT a
+ * `CustodialSubject`: nobody logs in as one, so no session, signer row or
+ * `CUSTODIAL_PROVIDERS` entry can ever name a service key.
+ */
+export interface ServiceSubject {
+  provider: 'service';
+  subject: ServiceKeyName;
+}
+
+/** Anything a custody derives a key for: a login subject or a service key. */
+export type KeySubject = CustodialSubject | ServiceSubject;
+
+/**
  * The FROZEN message a subject's key is derived from (before the counter).
  * Telegram keeps its pre-prefix spelling so existing users keep their keys.
  */
-export function custodialDerivationMessage(s: CustodialSubject): string {
+export function custodialDerivationMessage(s: KeySubject): string {
   if (!s || !s.subject) throw new Error('custodialDerivationMessage: a subject is required');
   switch (s.provider) {
+    case 'service': {
+      const context = SERVICE_KEY_CONTEXTS.get(s.subject);
+      if (!context) throw new Error(`custodialDerivationMessage: unknown service key ${s.subject}`);
+      return `${IDENTITY_DERIVATION_PREFIX}:${context}`;
+    }
     case 'telegram':
       return `telegram:${s.subject}`;
     case 'email':
@@ -64,27 +105,50 @@ export function custodialDerivationMessage(s: CustodialSubject): string {
     case 'oidc':
       return `${IDENTITY_DERIVATION_PREFIX}:oidc:${s.subject}`;
     default:
-      throw new Error(`custodialDerivationMessage: unknown provider ${(s as CustodialSubject).provider}`);
+      throw new Error(`custodialDerivationMessage: unknown provider ${(s as KeySubject).provider}`);
   }
 }
 
 /** A MAC oracle: HMAC-SHA256 under the custody key, wherever that key lives. */
 export type MacFn = (message: Uint8Array) => Promise<Uint8Array> | Uint8Array;
 
+/**
+ * A MAC oracle that answers at once: the custody key is in this process (an
+ * env secret). A KMS is never one.
+ */
+export type SyncMacFn = (message: Uint8Array) => Uint8Array;
+
+const counterMessage = (base: string, i: number) => enc.encode(base + (i ? `:${i}` : ''));
+
+/** One MAC output as a keypair, or null for an out-of-range scalar (try the next counter). */
+function keyFromMac(candidate: Uint8Array): DerivedNostrKey | null {
+  if (!(candidate instanceof Uint8Array) || candidate.length !== 32) {
+    throw new Error('key custody: MAC oracle must return 32 bytes (HMAC-SHA256)');
+  }
+  try {
+    const publicKey = bytesToHex(schnorr.getPublicKey(candidate));
+    return { privateKey: bytesToHex(candidate), publicKey };
+  } catch {
+    return null;
+  }
+}
+
 /** Run the shared derivation rule against any MAC oracle. */
-export async function deriveCustodialKey(mac: MacFn, s: CustodialSubject): Promise<DerivedNostrKey> {
+export async function deriveCustodialKey(mac: MacFn, s: KeySubject): Promise<DerivedNostrKey> {
   const base = custodialDerivationMessage(s);
   for (let i = 0; i < 1000; i++) {
-    const candidate = await mac(enc.encode(base + (i ? `:${i}` : '')));
-    if (!(candidate instanceof Uint8Array) || candidate.length !== 32) {
-      throw new Error('key custody: MAC oracle must return 32 bytes (HMAC-SHA256)');
-    }
-    try {
-      const publicKey = bytesToHex(schnorr.getPublicKey(candidate));
-      return { privateKey: bytesToHex(candidate), publicKey };
-    } catch {
-      // out-of-range scalar — try the next counter
-    }
+    const key = keyFromMac(await mac(counterMessage(base, i)));
+    if (key) return key;
+  }
+  throw new Error('failed to derive a valid Nostr key');
+}
+
+/** The same rule, without waiting — for a custody key held in this process. */
+export function deriveCustodialKeySync(mac: SyncMacFn, s: KeySubject): DerivedNostrKey {
+  const base = custodialDerivationMessage(s);
+  for (let i = 0; i < 1000; i++) {
+    const key = keyFromMac(mac(counterMessage(base, i)));
+    if (key) return key;
   }
   throw new Error('failed to derive a valid Nostr key');
 }
@@ -98,7 +162,14 @@ export interface KeyCustody {
    * ARN). Recorded with rotation plans; never the secret itself.
    */
   readonly keyId: string;
-  deriveKey(subject: CustodialSubject): Promise<DerivedNostrKey>;
+  deriveKey(subject: KeySubject): Promise<DerivedNostrKey>;
+  /**
+   * The same key without waiting. Present only when the custody key is in
+   * this process (the env secret); a KMS custody has none. For the few call
+   * sites that cannot await — the bot's projection signer inside a
+   * synchronous holosphere write. Everything else uses `deriveKey`.
+   */
+  deriveKeySync?(subject: KeySubject): DerivedNostrKey;
   /**
    * A 32-byte key-encryption key for `context`, computed by the same MAC
    * oracle under a separate domain (`KEK_DERIVATION_PREFIX`), so it can
@@ -117,12 +188,20 @@ export interface KeyCustody {
 export const KEK_DERIVATION_PREFIX = 'holons-signer-kek-v1';
 
 /** Wrap any MAC oracle as a custody. */
-export function createMacCustody(opts: { kind: string; keyId: string; mac: MacFn }): KeyCustody {
+export function createMacCustody(opts: {
+  kind: string;
+  keyId: string;
+  mac: MacFn;
+  /** Set when `mac` answers at once (a local secret): enables `deriveKeySync`. */
+  macSync?: SyncMacFn;
+}): KeyCustody {
   if (!opts.kind || !opts.keyId) throw new Error('createMacCustody: kind and keyId are required');
+  const macSync = opts.macSync;
   return {
     kind: opts.kind,
     keyId: opts.keyId,
     deriveKey: (s) => deriveCustodialKey(opts.mac, s),
+    ...(macSync ? { deriveKeySync: (s: KeySubject) => deriveCustodialKeySync(macSync, s) } : {}),
     wrappingKey: async (context) => {
       if (!context) throw new Error('wrappingKey: a context is required');
       const k = await opts.mac(enc.encode(`${KEK_DERIVATION_PREFIX}:${context}`));
@@ -142,11 +221,8 @@ export function createSecretCustody(opts: { secret: string; keyId?: string }): K
   const secret = (opts.secret ?? '').trim();
   if (!secret) throw new Error('createSecretCustody: NOSTR_DERIVATION_SECRET is not configured');
   const key = enc.encode(secret);
-  return createMacCustody({
-    kind: 'env-secret',
-    keyId: opts.keyId || 'env:v1',
-    mac: (m) => hmac(sha256, key, m),
-  });
+  const mac: SyncMacFn = (m) => hmac(sha256, key, m);
+  return createMacCustody({ kind: 'env-secret', keyId: opts.keyId || 'env:v1', mac, macSync: mac });
 }
 
 /** The slice of `@aws-sdk/client-kms` (`KMSClient#send(GenerateMacCommand)`) we need. */
@@ -210,6 +286,7 @@ export function withRotation(current: KeyCustody, previous: readonly KeyCustody[
     kind: current.kind,
     keyId: current.keyId,
     deriveKey: (s) => current.deriveKey(s),
+    ...(current.deriveKeySync ? { deriveKeySync: (s: KeySubject) => current.deriveKeySync!(s) } : {}),
     wrappingKey: (c) => current.wrappingKey(c),
     previous: previous.filter((p) => p.keyId !== current.keyId),
   };
@@ -236,11 +313,10 @@ export async function planKeyRotation(
 ): Promise<KeyRotationPlan> {
   const now = await custody.deriveKey(subject);
   const prev = 'previous' in custody ? custody.previous : [];
-  const previous: KeyRotationPlan['previous'] = [];
-  for (const p of prev) {
-    const k = await p.deriveKey(subject);
-    if (k.publicKey !== now.publicKey) previous.push({ keyId: p.keyId, publicKey: k.publicKey });
-  }
+  const derived = await Promise.all(prev.map((p) => p.deriveKey(subject)));
+  const previous: KeyRotationPlan['previous'] = prev
+    .map((p, i) => ({ keyId: p.keyId, publicKey: derived[i].publicKey }))
+    .filter((k) => k.publicKey !== now.publicKey);
   return { subject, current: { keyId: custody.keyId, publicKey: now.publicKey }, previous };
 }
 
@@ -259,9 +335,10 @@ export interface CustodyClients {
  * Build the server's custody from env. Returns null when nothing is
  * configured (callers report "not configured").
  *
- *   KEY_CUSTODY                       env (default) | aws-kms | gcp-kms
- *   NOSTR_DERIVATION_SECRET           env adapter secret
- *   NOSTR_DERIVATION_KEY_ID           label for the env generation (default env:v1)
+ *   KEY_CUSTODY                       env (default) | aws-kms | gcp-kms |
+ *                                     signer (keys live in the NIP-46 signer:
+ *                                     nothing is derived here → null)
+ *   NOSTR_DERIVATION_SECRET           env adapter secret (generation label env:v1)
  *   KEY_CUSTODY_KMS_KEY_ID            AWS key id/ARN or GCP key-version name
  *   NOSTR_DERIVATION_SECRET_PREVIOUS  previous env secret(s), comma-separated,
  *                                     newest first — enables rotation plans
@@ -271,6 +348,7 @@ export interface CustodyClients {
  */
 export function custodyFromEnv(env: EnvLike, clients: CustodyClients = {}): RotatingCustody | null {
   const kind = (env.KEY_CUSTODY || 'env').trim().toLowerCase();
+  if (kind === 'signer') return null;
   return buildCustody(env, clients, kind);
 }
 
@@ -290,18 +368,23 @@ export function signerCustodyFromEnv(env: EnvLike, clients: CustodyClients = {})
   const kind = (env.SIGNER_KEY_CUSTODY || 'env').trim().toLowerCase();
   const mapped: EnvLike = {
     NOSTR_DERIVATION_SECRET: env.SIGNER_KEK_SECRET,
-    NOSTR_DERIVATION_KEY_ID: env.SIGNER_KEK_KEY_ID || 'signer-env:v1',
     KEY_CUSTODY_KMS_KEY_ID: env.SIGNER_KMS_KEY_ID,
     NOSTR_DERIVATION_SECRET_PREVIOUS: env.SIGNER_KEK_SECRET_PREVIOUS,
   };
-  return buildCustody(mapped, clients, kind, 'SIGNER_');
+  return buildCustody(mapped, clients, kind, 'SIGNER_', (env.SIGNER_KEK_KEY_ID || '').trim() || 'signer-env:v1');
 }
 
-function buildCustody(env: EnvLike, clients: CustodyClients, kind: string, label = ''): RotatingCustody | null {
+function buildCustody(
+  env: EnvLike,
+  clients: CustodyClients,
+  kind: string,
+  label = '',
+  envKeyId?: string,
+): RotatingCustody | null {
   let current: KeyCustody | null = null;
   if (kind === 'env' || kind === 'env-secret') {
     const secret = (env.NOSTR_DERIVATION_SECRET || '').trim();
-    if (secret) current = createSecretCustody({ secret, keyId: (env.NOSTR_DERIVATION_KEY_ID || '').trim() || undefined });
+    if (secret) current = createSecretCustody({ secret, keyId: envKeyId });
   } else if (kind === 'aws-kms' || kind === 'gcp-kms') {
     const keyId = (env.KEY_CUSTODY_KMS_KEY_ID || '').trim();
     if (!keyId) throw new Error(`${label}KEY_CUSTODY=${kind} needs ${label ? 'SIGNER_KMS_KEY_ID' : 'KEY_CUSTODY_KMS_KEY_ID'}`);

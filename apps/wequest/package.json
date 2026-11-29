@@ -33,6 +33,7 @@
     "vitest": "^4.0.18"
   },
   "dependencies": {
+    "@holons/auth-server": "workspace:*",
     "@holons/core": "workspace:*",
     "h3-js": "^4.1.0",
     "holosphere": "workspace:*",

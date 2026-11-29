@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_PUBLIC_AUTH_CONFIG,
+  BUSINESS_SESSION_POLICY,
   createMemoryRevocationStore,
 } from "@holons/core/auth";
 import { buildAuthContext, publicConfigOf } from "./context";
@@ -25,17 +25,27 @@ const SIGNER = {
 };
 
 describe("buildAuthContext / publicConfigOf", () => {
-  it("an unchanged community deployment advertises exactly today's methods", () => {
-    const ctx = build(BASE);
-    expect(ctx.warnings).toEqual([]);
-    expect(publicConfigOf(ctx)).toEqual(DEFAULT_PUBLIC_AUTH_CONFIG);
+  it("the web is always the org edition, whatever HOLONS_EDITION says", () => {
+    for (const edition of [undefined, "community", "org"]) {
+      const ctx = build(edition ? { ...BASE, HOLONS_EDITION: edition } : BASE);
+      expect(ctx.policy.edition).toBe("org");
+      expect(ctx.policy.custodialOnly).toBe(true);
+      expect(ctx.policy.keyCustody).toBe("signer");
+      // No Telegram or self-custody sign-in by default; no signer, so nothing.
+      expect(publicConfigOf(ctx)).toEqual({
+        edition: "org",
+        custodialOnly: true,
+        methods: [],
+        oidcProviders: [],
+        allowKeyExport: false,
+      });
+    }
   });
 
-  it("an org deployment offers email + OIDC only, no key export", () => {
+  it("offers email + OIDC only, no key export", () => {
     const ctx = build({
       ...BASE,
       ...SIGNER,
-      HOLONS_EDITION: "org",
       EMAIL_TRANSPORT: "webhook",
       EMAIL_WEBHOOK_URL: "https://mail.example/hook",
       AUTH_OIDC_PROVIDERS: "google",
@@ -53,10 +63,9 @@ describe("buildAuthContext / publicConfigOf", () => {
     expect(ctx.signer?.signerPubkey).toBe("b".repeat(64));
   });
 
-  it("an org deployment without its signer hides custodial sign-in (no fallback to derivation)", () => {
+  it("without its signer hides custodial sign-in (no fallback to derivation)", () => {
     const ctx = build({
       ...BASE,
-      HOLONS_EDITION: "org",
       EMAIL_TRANSPORT: "webhook",
       EMAIL_WEBHOOK_URL: "https://mail.example/hook",
     });
@@ -65,13 +74,30 @@ describe("buildAuthContext / publicConfigOf", () => {
     expect(ctx.custodyError).toMatch(/SIGNER_URL/);
     expect(publicConfigOf(ctx).methods).toEqual([]);
     expect(
-      build({ ...BASE, ...SIGNER, HOLONS_EDITION: "org", SIGNER_PUBKEY: "x" })
-        .custodyError,
+      build({ ...BASE, ...SIGNER, SIGNER_PUBKEY: "x" }).custodyError,
     ).toMatch(/SIGNER_PUBKEY/);
   });
 
+  // A deployment may opt back into derived custody and self-custody methods.
+  const OPEN = {
+    KEY_CUSTODY: "env",
+    AUTH_CUSTODIAL_ONLY: "false",
+    AUTH_METHODS: "telegram,passkey,nostr,ethereum",
+  };
+
+  it("an opted-in deployment offers exactly the listed methods", () => {
+    const ctx = build({ ...BASE, ...OPEN });
+    expect(ctx.warnings).toEqual([]);
+    expect(publicConfigOf(ctx).methods).toEqual([
+      "telegram",
+      "passkey",
+      "nostr",
+      "ethereum",
+    ]);
+  });
+
   it("hides custodial methods when custody or the JWT secret is missing", () => {
-    const ctx = build({ ...BASE, NOSTR_DERIVATION_SECRET: "" });
+    const ctx = build({ ...BASE, ...OPEN, NOSTR_DERIVATION_SECRET: "" });
     expect(ctx.custody).toBeNull();
     expect(publicConfigOf(ctx).methods).toEqual([
       "passkey",
@@ -98,10 +124,9 @@ describe("buildAuthContext / publicConfigOf", () => {
     ).not.toBeNull();
   });
 
-  it("carries the edition's session lifetimes", () => {
-    expect(
-      build({ ...BASE, HOLONS_EDITION: "org" }).session.policy.absoluteTtlS,
-    ).toBeGreaterThan(0);
-    expect(build(BASE).session.policy.absoluteTtlS).toBe(0);
+  it("carries the Business session lifetimes", () => {
+    for (const env of [BASE, { ...BASE, HOLONS_EDITION: "community" }]) {
+      expect(build(env).session.policy).toEqual(BUSINESS_SESSION_POLICY);
+    }
   });
 });

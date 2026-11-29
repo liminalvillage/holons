@@ -41,6 +41,9 @@ importers:
       '@holons/ai-ui':
         specifier: workspace:*
         version: link:../../packages/ai-ui
+      '@holons/auth-server':
+        specifier: workspace:*
+        version: link:../../packages/auth-server
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -123,6 +126,9 @@ importers:
       '@fortawesome/fontawesome-free':
         specifier: ^7.2.0
         version: 7.2.0
+      '@holons/auth-server':
+        specifier: workspace:*
+        version: link:../../packages/auth-server
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -304,6 +310,9 @@ importers:
 
   apps/wequest:
     dependencies:
+      '@holons/auth-server':
+        specifier: workspace:*
+        version: link:../../packages/auth-server
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -371,6 +380,25 @@ importers:
       '@holons/core':
         specifier: workspace:*
         version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.17
+        version: 22.19.17
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.5(@opentelemetry/api@1.10.0)(@types/node@22.19.17)(vite@6.4.2(@types/node@22.19.17)(jiti@2.7.0)(sass@1.99.0)(terser@5.46.2)(tsx@4.21.0)(yaml@2.8.4))
+
+  packages/auth-server:
+    dependencies:
+      '@holons/core':
+        specifier: workspace:*
+        version: link:../core
+      jose:
+        specifier: ^6.2.3
+        version: 6.2.3
     devDependencies:
       '@types/node':
         specifier: ^22.15.17

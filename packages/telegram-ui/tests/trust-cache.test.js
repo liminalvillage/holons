@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createTrustCache, parseDuration } from '../src/createHoloSphere.js';
+import { botKeys } from '../src/custody.js';
 
 describe('parseDuration', () => {
   it('reads seconds and s/m/h/d suffixes', () => {
@@ -27,7 +28,7 @@ describe('createTrustCache', () => {
       await import('../src/createHoloSphere.js');
     setProjectionHostForTests(fake);
     const holonPk = 'a'.repeat(64);
-    const trust = createTrustCache(holonPk, 'secret', 0, {
+    const trust = createTrustCache(holonPk, botKeys('secret'), 0, {
       ctx: {
         appName: 'T',
         holonPubkey: holonPk,
@@ -93,7 +94,7 @@ describe('createTrustCache — linked keys', () => {
         lens === 'users' ? (personal[key] ?? null) : null,
     });
     const holonPk = 'f'.repeat(64);
-    const trust = createTrustCache(holonPk, 'secret', 0);
+    const trust = createTrustCache(holonPk, botKeys('secret'), 0);
     const aliceDerived = deriveTelegramNostrKey(1, 'secret').publicKey;
     const list = await trust.trustedAuthors('-1');
     expect(new Set(list)).toEqual(

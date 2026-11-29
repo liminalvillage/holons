@@ -9,7 +9,7 @@
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { isMethodAllowed, safeReturnTo } from "@holons/core/auth";
-import { exchangeCodeForProfile } from "$lib/server/telegramAuth";
+import { exchangeCodeForProfile } from "@holons/auth-server";
 import {
   mintSession,
   sessionCookieOptions,

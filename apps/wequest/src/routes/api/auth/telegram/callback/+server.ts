@@ -9,19 +9,18 @@
 
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
+import { exchangeCodeForProfile } from "@holons/auth-server";
 import {
-  authConfig,
-  exchangeCodeForProfile,
-  mintSession,
-  sessionCookieOptions,
   cookieDomain,
   isAllowedReturnOrigin,
-  SESSION_COOKIE,
   type TelegramProfile,
+  authContext,
+  setSessionCookie,
 } from "$lib/server/telegramAuth";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-  const cfg = authConfig();
+  const ctx = authContext();
+  const cfg = { ...ctx.telegram, jwtSecret: ctx.jwtSecret };
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const oauthError = url.searchParams.get("error");
@@ -86,12 +85,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     error(401, `Telegram authentication failed: ${reason}`);
   }
 
-  const token = await mintSession(profile, cfg.jwtSecret);
-  cookies.set(
-    SESSION_COOKIE,
-    token,
-    sessionCookieOptions(url.protocol === "https:", domain),
-  );
+  await setSessionCookie(cookies, url, profile);
 
   // Send the user back to the subdomain they started on (the session cookie is
   // .hubs.network-wide, so it's visible there). Fall back to this host's root.

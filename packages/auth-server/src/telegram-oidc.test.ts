@@ -3,8 +3,11 @@
 
 import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
-import { buildAuthorizationUrl } from "./telegramAuth";
-import { generatePkce, generateState } from "./auth/oidc";
+import {
+  buildAuthorizationUrl,
+  generatePkce,
+  generateState,
+} from "./telegram-oidc.js";
 
 describe("PKCE", () => {
   it("derives the S256 challenge from the verifier", () => {

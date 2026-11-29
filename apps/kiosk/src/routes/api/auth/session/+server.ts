@@ -10,17 +10,16 @@
 // DELETE /api/auth/session — log out (clear the cookie).
 
 import { json } from "@sveltejs/kit";
+import { env } from "$env/dynamic/private";
+import { parseDevTelegramUser } from "@holons/core/auth";
 import type { RequestHandler } from "./$types";
 import {
-  authConfig,
-  verifySessionIdentity,
-  mintSession,
-  mintKeySession,
-  derivedKeyFor,
-  sessionCookieOptions,
   cookieDomain,
   SESSION_COOKIE,
   type TelegramProfile,
+  memberKeyFor,
+  readKioskSession,
+  setSessionCookie,
 } from "$lib/server/telegramAuth";
 
 // Logging out in dev used to be a no-op you couldn't see: DELETE cleared the
@@ -32,45 +31,20 @@ const DEV_LOGOUT_COOKIE = "kiosk_dev_logout";
 
 function devProfile(): TelegramProfile | null {
   if (import.meta.env.PROD) return null;
-  const id = import.meta.env.VITE_DEV_TELEGRAM_USER_ID;
-  const first_name = import.meta.env.VITE_DEV_TELEGRAM_USER_NAME;
-  if (!id || !first_name) return null;
-  return {
-    id: String(id),
-    first_name: String(first_name),
-    last_name: import.meta.env.VITE_DEV_TELEGRAM_USER_LAST_NAME || undefined,
-    username: import.meta.env.VITE_DEV_TELEGRAM_USER_USERNAME || undefined,
-  };
+  return parseDevTelegramUser(env.DEV_TELEGRAM_USER);
 }
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-  const cfg = authConfig();
-
-  const identity = await verifySessionIdentity(
-    cookies.get(SESSION_COOKIE),
-    cfg.jwtSecret,
-  );
-  if (identity) {
+  const session = await readKioskSession(cookies.get(SESSION_COOKIE));
+  if (session) {
+    const { identity } = session;
     // Sliding session: re-mint on every restore so active users never hit the
-    // fixed JWT expiry — only SESSION_TTL_S of complete absence logs you out.
-    const token =
-      identity.kind === "telegram"
-        ? await mintSession(identity.profile, cfg.jwtSecret)
-        : await mintKeySession(identity, cfg.jwtSecret);
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(
-        url.protocol === "https:",
-        cookieDomain(url.hostname),
-      ),
-    );
+    // token's expiry — only the policy's idle time of complete absence logs
+    // you out. The previous claims carry an absolute lifetime forward.
+    await setSessionCookie(cookies, url, identity, session.claims);
     return json(
       identity.kind === "telegram"
-        ? {
-            user: identity.profile,
-            ...derivedKeyFor(identity.profile, cfg.derivationSecret),
-          }
+        ? { user: identity.profile, ...(await memberKeyFor(identity.profile)) }
         : { key: { pubkey: identity.pubkey, provider: identity.provider } },
     );
   }
@@ -79,16 +53,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   // unless this browser has deliberately logged out (see DELETE).
   const dev = cookies.get(DEV_LOGOUT_COOKIE) ? null : devProfile();
   if (dev) {
-    const token = await mintSession(dev, cfg.jwtSecret);
-    cookies.set(
-      SESSION_COOKIE,
-      token,
-      sessionCookieOptions(
-        url.protocol === "https:",
-        cookieDomain(url.hostname),
-      ),
-    );
-    return json({ user: dev, ...derivedKeyFor(dev, cfg.derivationSecret) });
+    await setSessionCookie(cookies, url, { kind: "telegram", profile: dev });
+    return json({ user: dev, ...(await memberKeyFor(dev)) });
   }
 
   return json({ user: null }, { status: 401 });

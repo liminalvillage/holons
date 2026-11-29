@@ -1,28 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// Server-side Telegram authentication for holons-web — OpenID Connect.
+// Telegram sign-in over OpenID Connect, for every Holons server.
 //
 // Telegram runs a standard OIDC provider at https://oauth.telegram.org (set up
 // via BotFather → Bot Settings → Web Login, which issues a client_id +
 // client_secret). We use the Authorization Code flow with PKCE:
 //   1. /login redirects the browser to Telegram's authorization_endpoint,
 //   2. Telegram redirects back to /callback with an auth code,
-//   3. we exchange the code (server-side, client_secret_basic) for an id_token,
-//   4. verify the id_token signature against Telegram's JWKS,
-//   5. mint our own session cookie (./auth/session.ts); the per-user Nostr
-//      signing key comes from the server's KeyCustody (./auth/custodial.ts).
+//   3. the server exchanges the code (client_secret_post) for an id_token,
+//   4. verifies the id_token signature against Telegram's JWKS,
+//   5. and mints its own session cookie.
 //
 // This file holds only Telegram's provider quirks (fixed endpoints, the
-// non-standard `id` claim, literal "+" in scope). Generic OIDC providers
-// (Google, Microsoft, …) go through ./auth/oidc.ts.
+// non-standard `id` claim, literal "+" in scope). It reads no env and sets no
+// cookie: the app passes its client id/secret in and owns the session.
 //
 // Discovery: https://oauth.telegram.org/.well-known/openid-configuration
-// Lives under $lib/server, so SvelteKit guarantees it is never bundled into the
-// client — the client secret and other secrets stay server-side.
 
+import { createHash, randomBytes } from "node:crypto";
 import { jwtVerify, createRemoteJWKSet } from "jose";
-import type { TelegramProfile } from "./auth/session";
+
+/** Who Telegram says signed in. `id` is the numeric Bot-API user id. */
+export interface TelegramProfile {
+  id: string;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+}
+
+// ---------------------------------------------------------------------------
+// PKCE
+// ---------------------------------------------------------------------------
+
+/** A PKCE verifier and its S256 challenge. */
+export function generatePkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
+
+/** Opaque random value (state / nonce) bound to the browser via a cookie. */
+export function generateState(): string {
+  return randomBytes(16).toString("base64url");
+}
 
 // --- Telegram OIDC provider (from the discovery document) ---
 const TG_ISSUER = "https://oauth.telegram.org";
@@ -33,7 +55,7 @@ const TG_JWKS = createRemoteJWKSet(new URL(TG_JWKS_URI));
 export const OIDC_SCOPE = "openid profile";
 
 // ---------------------------------------------------------------------------
-// Authorization request (PKCE helpers: ./auth/oidc.ts)
+// Authorization request
 // ---------------------------------------------------------------------------
 
 /** Build the Telegram authorization URL the browser is redirected to. */

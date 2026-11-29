@@ -26,11 +26,7 @@ import {
   normalizeCollectiveSlug,
   parseOpenCollectiveResponse,
 } from "@holons/core/flows";
-import {
-  verifySession,
-  authConfig,
-  SESSION_COOKIE,
-} from "$lib/server/telegramAuth";
+import { verifySession, SESSION_COOKIE } from "$lib/server/telegramAuth";
 
 /** How many recent transactions to summarise. */
 const TX_LIMIT = 100;
@@ -56,10 +52,7 @@ export const GET: RequestHandler = async ({ url, cookies, fetch }) => {
 
   // Only gate when this deploy would be lending out its own credentials.
   if (token && import.meta.env.PROD) {
-    const profile = await verifySession(
-      cookies.get(SESSION_COOKIE),
-      authConfig().jwtSecret,
-    );
+    const profile = await verifySession(cookies.get(SESSION_COOKIE));
     if (!profile) {
       return json(
         { error: "Sign in to read the collective." },

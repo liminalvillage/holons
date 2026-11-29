@@ -17,6 +17,7 @@
 
 import { getholonId, getUserId } from './utilities.js';
 import { createIdentityContext } from '@holons/core/holosphere';
+import { botKeys } from './custody.js';
 import {
   DELEGATIONS_LENS,
   GOVERNANCE_VOTES_LENS,
@@ -62,12 +63,10 @@ export default class GovernanceVotes {
     this.bot = bot;
     this.db = db;
     this.now = options.now ?? Date.now;
-    this.secret = (
-      options.derivationSecret ??
-      process.env.NOSTR_DERIVATION_SECRET ??
-      ''
-    ).trim();
-    this.identity = createIdentityContext({ derivationSecret: this.secret });
+    this.keys = botKeys(options.derivationSecret);
+    this.identity = createIdentityContext({
+      custody: this.keys?.custody ?? null,
+    });
     if (bot) {
       bot.command('vote', ctx => this.vote(ctx));
       bot.command('votes', ctx => this.list(ctx));
@@ -80,7 +79,7 @@ export default class GovernanceVotes {
   async context(holon) {
     const h = String(holon);
     const input = await readLogContext(this.db, h, GOVERNANCE_VOTES_LENS, {
-      secret: this.secret,
+      keys: this.keys,
     });
     const ctx = foldVotesFromLenses(input);
     let delegations = {};
@@ -176,7 +175,7 @@ export default class GovernanceVotes {
       .trim();
     const { proposal, error } = await this.find(holon, args.slice(0, at));
     if (error) return ctx.reply(error);
-    const delegated = !this.identity.memberSigner(userId);
+    const delegated = !(await this.identity.memberSigner(userId));
     const appendable = buildVote({
       proposal: String(proposal.id),
       choice,

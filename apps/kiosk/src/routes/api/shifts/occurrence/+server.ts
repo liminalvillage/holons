@@ -3,8 +3,9 @@
 //
 // The coordinator's side of the shift protocol: publish (or republish) and
 // retract kind-31923 occurrences, signed with the deployment's SHIFT
-// COORDINATOR key — `deriveShiftCoordinatorKey(NOSTR_DERIVATION_SECRET)`,
-// the same key on every surface holding the secret, so the bot, the web and
+// COORDINATOR key — the `shift-coordinator` service key of the deployment's
+// key custody, the same key on every surface sharing that custody, so the
+// bot, the web and
 // this kiosk all publish ONE coordinator's schedule (Elinor's model: one
 // coordinator per deployment, addressable events that replace each other).
 // The key never leaves this server; the browser says what to publish.
@@ -19,13 +20,15 @@
 // Telegram ids) when a deploy sets it. Key logins can never publish
 // occurrences: the coordinator is a service identity, not theirs.
 //
-// Needs `NOSTR_DERIVATION_SECRET`. Without it every verb answers 501 and the
-// board stays read-only for the coordinator, like RSVPs do.
+// Needs the deployment's key custody (`NOSTR_DERIVATION_SECRET`, or
+// `KEY_CUSTODY` — see $lib/server/telegramAuth). Without it every verb
+// answers 501 and the board stays read-only for the coordinator, like RSVPs
+// do.
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { env } from "$env/dynamic/private";
-import { createIdentityContext } from "@holons/core/holosphere";
+import type { NostrSigner } from "@holons/core/holosphere";
 import {
   SHIFT_OCCURRENCE_KIND,
   createShiftRelayClient,
@@ -36,9 +39,10 @@ import {
   type ShiftOccurrence,
 } from "@holons/core/shifts";
 import {
-  authConfig,
   verifySessionIdentity,
   SESSION_COOKIE,
+  authContext,
+  custodyProblem,
 } from "$lib/server/telegramAuth";
 
 /** Relays to publish to — must include the one the board reads. */
@@ -80,25 +84,16 @@ function managers(): Set<string> {
 type Gate =
   | {
       ok: true;
-      signer: NonNullable<
-        ReturnType<
-          ReturnType<typeof createIdentityContext>["coordinatorSigner"]
-        >
-      >;
+      signer: NostrSigner;
       telegramId: string;
     }
   | { ok: false; status: number; error: string };
 
 async function gate(cookie: string | undefined): Promise<Gate> {
-  const secret = (env.NOSTR_DERIVATION_SECRET || "").trim();
-  if (!secret) {
-    return {
-      ok: false,
-      status: 501,
-      error: "NOSTR_DERIVATION_SECRET is not configured",
-    };
-  }
-  const identity = await verifySessionIdentity(cookie, authConfig().jwtSecret);
+  const auth = authContext();
+  if (!auth.custody)
+    return { ok: false, status: 501, error: custodyProblem(auth) };
+  const identity = await verifySessionIdentity(cookie);
   if (!identity) return { ok: false, status: 401, error: "Not logged in" };
   if (identity.kind !== "telegram") {
     return {
@@ -116,9 +111,7 @@ async function gate(cookie: string | undefined): Promise<Gate> {
       error: "This account may not manage shifts",
     };
   }
-  const signer = createIdentityContext({
-    derivationSecret: secret,
-  }).coordinatorSigner();
+  const signer = await auth.identity.coordinatorSigner();
   if (!signer)
     return { ok: false, status: 500, error: "Key derivation failed" };
   // A deploy that pins a DIFFERENT coordinator (Elinor's, say) must not
@@ -136,16 +129,10 @@ async function gate(cookie: string | undefined): Promise<Gate> {
 }
 
 export const GET: RequestHandler = async ({ cookies }) => {
-  const secret = (env.NOSTR_DERIVATION_SECRET || "").trim();
-  if (!secret) {
-    return json(
-      { error: "NOSTR_DERIVATION_SECRET is not configured" },
-      { status: 501 },
-    );
-  }
-  const pubkey = createIdentityContext({
-    derivationSecret: secret,
-  }).coordinatorPubkey();
+  const auth = authContext();
+  if (!auth.custody)
+    return json({ error: custodyProblem(auth) }, { status: 501 });
+  const pubkey = await auth.identity.coordinatorPubkey();
   if (!pubkey) return json({ error: "Key derivation failed" }, { status: 500 });
   const g = await gate(cookies.get(SESSION_COOKIE));
   const pinned = pinnedCoordinator();

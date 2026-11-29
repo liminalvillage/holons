@@ -13,16 +13,18 @@
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import {
-  authConfig,
+  buildAuthorizationUrl,
   generatePkce,
   generateState,
-  buildAuthorizationUrl,
+} from "@holons/auth-server";
+import {
   transientCookieOptions,
   cookieDomain,
+  authContext,
 } from "$lib/server/telegramAuth";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-  const cfg = authConfig();
+  const cfg = authContext().telegram;
   if (!cfg.clientId) {
     error(500, "Telegram OIDC is not configured (TELEGRAM_OIDC_CLIENT_ID)");
   }

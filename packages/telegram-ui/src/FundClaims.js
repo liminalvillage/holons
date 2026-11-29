@@ -38,6 +38,7 @@ import { Markup } from 'telegraf';
 import { getholonId, getUserId } from './utilities.js';
 import { miniAppButton } from './MiniApps.js';
 import { createIdentityContext } from '@holons/core/holosphere';
+import { botKeys } from './custody.js';
 import { ethers } from 'ethers';
 import {
   FLOW_CLAIMS_LENS,
@@ -139,12 +140,10 @@ export default class FundClaims {
     this.bot = bot;
     this.db = db;
     this.now = options.now ?? Date.now;
-    this.secret = (
-      options.derivationSecret ??
-      process.env.NOSTR_DERIVATION_SECRET ??
-      ''
-    ).trim();
-    this.identity = createIdentityContext({ derivationSecret: this.secret });
+    this.keys = botKeys(options.derivationSecret);
+    this.identity = createIdentityContext({
+      custody: this.keys?.custody ?? null,
+    });
     this.timer = null;
     if (bot) {
       bot.command('fundclaim', ctx => this.claim(ctx));
@@ -172,7 +171,7 @@ export default class FundClaims {
    */
   async context(holon) {
     const base = await readLogContext(this.db, holon, FLOW_CLAIMS_LENS, {
-      secret: this.secret,
+      keys: this.keys,
     });
     const shape = foldClaimsFromLenses(base);
     const { ceilings } = await loadClaimCeilings(this.db, holon, {
@@ -187,7 +186,7 @@ export default class FundClaims {
   async mintsContext(holon) {
     return foldMintsFromLenses(
       await readLogContext(this.db, holon, FLOW_MINTS_LENS, {
-        secret: this.secret,
+        keys: this.keys,
       })
     );
   }
@@ -256,7 +255,7 @@ export default class FundClaims {
     } catch (err) {
       return ctx.reply(`Could not read the fund: ${err?.message || err}`);
     }
-    const delegated = !this.identity.memberSigner(userId);
+    const delegated = !(await this.identity.memberSigner(userId));
     const appendable = buildClaim({
       party: userId,
       amount,
@@ -347,7 +346,7 @@ export default class FundClaims {
     } catch (err) {
       return ctx.reply(`Could not read the fund: ${err?.message || err}`);
     }
-    const delegated = !this.identity.memberSigner(userId);
+    const delegated = !(await this.identity.memberSigner(userId));
     const appendable = buildTransfer({
       party: userId,
       to,
@@ -966,7 +965,7 @@ export default class FundClaims {
     }
     if (samePolicy(next, rule))
       return ctx.reply('These are the rules already in force.');
-    const signer = this.identity.memberSigner(userId);
+    const signer = await this.identity.memberSigner(userId);
     const pub = signer ? signer.pubkey : this.db.currentPubkey;
     const role = fold.actors.roleAt(pub, Math.floor(this.now() / 1000));
     try {
@@ -1032,7 +1031,7 @@ export default class FundClaims {
         fold: async h =>
           foldVotesFromLenses(
             await readLogContext(db, h, GOVERNANCE_VOTES_LENS, {
-              secret: this.secret,
+              keys: this.keys,
             })
           ),
       },

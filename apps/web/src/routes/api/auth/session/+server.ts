@@ -13,10 +13,12 @@
 // (`?client=<hex>`), or every client of the subject with scope=all.
 //
 // In non-production builds, GET falls back to minting a session for the
-// configured VITE_DEV_TELEGRAM_USER_ID so local dev works without a real
+// configured DEV_TELEGRAM_USER so local dev works without a real
 // Telegram-registered domain. This is hard-gated to !import.meta.env.PROD.
 
 import { json } from "@sveltejs/kit";
+import { env } from "$env/dynamic/private";
+import { parseDevTelegramUser } from "@holons/core/auth";
 import type { RequestHandler } from "./$types";
 import {
   mintSession,
@@ -29,20 +31,12 @@ import {
   type TelegramProfile,
 } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";
-import { buildSessionResponse } from "$lib/server/auth/custodial";
+import { buildSessionResponse } from "@holons/auth-server";
 import { revokeSessionClients } from "$lib/server/auth/signer";
 
 function devProfile(): TelegramProfile | null {
   if (import.meta.env.PROD) return null;
-  const id = import.meta.env.VITE_DEV_TELEGRAM_USER_ID;
-  const first_name = import.meta.env.VITE_DEV_TELEGRAM_USER_NAME;
-  if (!id || !first_name) return null;
-  return {
-    id: String(id),
-    first_name: String(first_name),
-    last_name: import.meta.env.VITE_DEV_TELEGRAM_USER_LAST_NAME || undefined,
-    username: import.meta.env.VITE_DEV_TELEGRAM_USER_USERNAME || undefined,
-  };
+  return parseDevTelegramUser(env.DEV_TELEGRAM_USER);
 }
 
 export const GET: RequestHandler = async ({ cookies, url }) => {
@@ -93,12 +87,16 @@ export const DELETE: RequestHandler = async ({ cookies, url }) => {
   const session = await readSession(cookies.get(SESSION_COOKIE), ctx.session);
   const everywhere = url.searchParams.get("scope") === "all";
   if (session) {
-    await revokeSessionClients(ctx.signer, session.identity, {
-      everywhere,
-      clientPubkey: url.searchParams.get("client"),
-    });
-    if (everywhere) await revokeAllSessions(session.identity, ctx.session);
-    else await revokeSession(session, ctx.session);
+    // Signer clients and local sessions are independent: revoke both at once.
+    await Promise.all([
+      revokeSessionClients(ctx.signer, session.identity, {
+        everywhere,
+        clientPubkey: url.searchParams.get("client"),
+      }),
+      everywhere
+        ? revokeAllSessions(session.identity, ctx.session)
+        : revokeSession(session, ctx.session),
+    ]);
   } else if (everywhere) {
     cookies.delete(SESSION_COOKIE, { path: "/" });
     return json({ error: "Not signed in" }, { status: 401 });

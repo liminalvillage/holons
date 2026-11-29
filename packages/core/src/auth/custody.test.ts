@@ -122,6 +122,8 @@ describe('rotation', () => {
 describe('custodyFromEnv', () => {
   it('is null when nothing is configured', () => {
     expect(custodyFromEnv({})).toBeNull();
+    // Signer custody derives nothing here, even with a secret present.
+    expect(custodyFromEnv({ KEY_CUSTODY: 'signer', NOSTR_DERIVATION_SECRET: SECRET })).toBeNull();
   });
 
   it('defaults to the env secret adapter', async () => {
@@ -136,10 +138,10 @@ describe('custodyFromEnv', () => {
   it('wires previous secrets for rotation', () => {
     const c = custodyFromEnv({
       NOSTR_DERIVATION_SECRET: 'new',
-      NOSTR_DERIVATION_KEY_ID: 'env:v2',
+      NOSTR_DERIVATION_KEY_ID: 'env:v2', // retired: no longer read
       NOSTR_DERIVATION_SECRET_PREVIOUS: 'old1, old2',
     })!;
-    expect(c.keyId).toBe('env:v2');
+    expect(c.keyId).toBe('env:v1');
     expect(c.previous.map((p) => p.keyId)).toEqual(['env:previous-1', 'env:previous-2']);
   });
 

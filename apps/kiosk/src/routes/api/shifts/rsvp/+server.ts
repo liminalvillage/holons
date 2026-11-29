@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Shift signups for Telegram-logged-in kiosk users, signed UNDER THE USER'S
-// OWN derived key — the same `deriveTelegramNostrKey(telegramId, secret)`
-// identity the bot's /shifts and the web dashboard sign with, so one person
+// OWN member key — the key the deployment's custody gives their Telegram id,
+// the same identity the bot's /shifts and the web dashboard sign with, so one
+// person
 // is one pubkey across every surface. The kiosk is a shared screen, so the
 // key itself never leaves this server: the browser proves who it is with the
 // session cookie and says which occurrence and status; derivation, signing
@@ -13,14 +14,14 @@
 // GET  → { pubkey }   the session user's derived shift pubkey (never the key)
 // POST { address, status } → sign + publish the kind-31925 RSVP
 //
-// Needs `NOSTR_DERIVATION_SECRET` (root .env / deploy env — same value as
-// the bot and web, or the derived keys won't match). Without it both verbs
-// answer 501 and the board stays read-only.
+// Needs the deployment's key custody (`NOSTR_DERIVATION_SECRET` in the root
+// .env / deploy env, or `KEY_CUSTODY` — the same as the bot and web, or the
+// keys won't match). Without it both verbs answer 501 and the board stays
+// read-only.
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { env } from "$env/dynamic/private";
-import { createIdentityContext } from "@holons/core/holosphere";
 import {
   createShiftRelayClient,
   parseShiftAddress,
@@ -28,9 +29,10 @@ import {
   SHIFT_OCCURRENCE_KIND,
 } from "@holons/core/shifts";
 import {
-  authConfig,
   verifySessionIdentity,
   SESSION_COOKIE,
+  authContext,
+  custodyProblem,
 } from "$lib/server/telegramAuth";
 
 /** Relays to publish RSVPs to — must include the one the board reads. */
@@ -61,35 +63,25 @@ function coordinator(): string | null {
 
 /** The session's Telegram id, or null (no session / key-based session). */
 async function telegramId(cookie: string | undefined): Promise<string | null> {
-  const identity = await verifySessionIdentity(cookie, authConfig().jwtSecret);
+  const identity = await verifySessionIdentity(cookie);
   return identity?.kind === "telegram" ? String(identity.profile.id) : null;
 }
 
 export const GET: RequestHandler = async ({ cookies }) => {
-  const secret = (env.NOSTR_DERIVATION_SECRET || "").trim();
-  if (!secret) {
-    return json(
-      { error: "NOSTR_DERIVATION_SECRET is not configured" },
-      { status: 501 },
-    );
-  }
+  const auth = authContext();
+  if (!auth.custody)
+    return json({ error: custodyProblem(auth) }, { status: 501 });
   const id = await telegramId(cookies.get(SESSION_COOKIE));
   if (!id) return json({ error: "Not a Telegram session" }, { status: 401 });
-  const pubkey = createIdentityContext({
-    derivationSecret: secret,
-  }).memberPubkey(id);
+  const pubkey = await auth.identity.memberPubkey(id);
   if (!pubkey) return json({ error: "Key derivation failed" }, { status: 500 });
   return json({ pubkey });
 };
 
 export const POST: RequestHandler = async ({ request, cookies }) => {
-  const secret = (env.NOSTR_DERIVATION_SECRET || "").trim();
-  if (!secret) {
-    return json(
-      { error: "NOSTR_DERIVATION_SECRET is not configured" },
-      { status: 501 },
-    );
-  }
+  const auth = authContext();
+  if (!auth.custody)
+    return json({ error: custodyProblem(auth) }, { status: 501 });
   const id = await telegramId(cookies.get(SESSION_COOKIE));
   if (!id) return json({ error: "Not a Telegram session" }, { status: 401 });
 
@@ -121,9 +113,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
     );
   }
 
-  const signer = createIdentityContext({
-    derivationSecret: secret,
-  }).memberSigner(id);
+  const signer = await auth.identity.memberSigner(id);
   if (!signer) return json({ error: "Key derivation failed" }, { status: 500 });
   const client = createShiftRelayClient({
     relays: shiftRelays(),

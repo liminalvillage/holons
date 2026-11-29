@@ -1,115 +1,214 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// Server-side Telegram authentication for the kiosk — OpenID Connect.
+// Server-side sign-in for the kiosk.
 //
-// Telegram runs a standard OIDC provider at https://oauth.telegram.org (set up
-// via BotFather → Bot Settings → Web Login). The kiosk only needs to *identify*
-// the editor (writes are signed by the kiosk's own device key; the user is
-// recorded via `actingAs`), so this is the identity half of the web app's flow
-// with no Nostr key derivation:
-//   /login   → redirect to Telegram (Authorization Code + PKCE)
-//   /callback → exchange code (client_secret_post), verify id_token vs JWKS,
-//               mint a session cookie scoped to .hubs.network
-//   /session → return the verified profile (or a dev user in non-prod)
+// The rules are shared with the web dashboard and wequest
+// (@holons/auth-server): the Telegram OIDC round trip, the session token
+// (lifetimes from the deployment's auth policy, revocation), and where keys
+// come from (the deployment's key custody — KEY_CUSTODY, a KMS, rotation).
+// This file is what is the kiosk's own:
 //
-// Multi-tenant: all subdomains route through one canonical callback origin
-// (TELEGRAM_OIDC_CALLBACK_ORIGIN) so only ONE redirect_uri is registered in
-// BotFather; the session cookie is .hubs.network-wide and we bounce the user
-// back to their originating subdomain.
+//   - its session realm and cookie, shared across every hub subdomain,
+//   - the multi-tenant return trip: all subdomains route through one
+//     canonical callback origin (TELEGRAM_OIDC_CALLBACK_ORIGIN) so only ONE
+//     redirect_uri is registered in BotFather, then the user is bounced back
+//     to the subdomain they came from,
+//   - Telegram Mini App launches (initData).
+//
+//   /login    → redirect to Telegram (Authorization Code + PKCE)
+//   /callback → exchange the code, verify the id_token, set the session cookie
+//   /session  → the verified profile and its signing key (or a dev user)
 //
 // Lives under $lib/server, so SvelteKit never bundles it into the client.
 
 import { env } from "$env/dynamic/private";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { Cookies } from "@sveltejs/kit";
 import {
-  createHash,
-  createHmac,
-  randomBytes,
-  timingSafeEqual,
-} from "node:crypto";
-import { SignJWT, jwtVerify, createRemoteJWKSet } from "jose";
-import { deriveTelegramNostrKey } from "@holons/core/auth";
+  buildAuthContext,
+  mintSession,
+  readSession,
+  sessionCookieOptions,
+  type AuthContext,
+  type SessionIdentity,
+  type SessionRealm,
+  type TelegramProfile,
+  type VerifiedSession,
+} from "@holons/auth-server";
+import type { CustodyClients, EnvLike, SessionClaims } from "@holons/core/auth";
+import {
+  createIdentityContext,
+  type IdentityContext,
+} from "@holons/core/holosphere";
 
-export interface TelegramProfile {
-  id: string;
-  first_name?: string;
-  last_name?: string;
-  username?: string;
-  photo_url?: string;
-}
+export { transientCookieOptions } from "@holons/auth-server";
+export type { TelegramProfile };
 
-// --- Telegram OIDC provider (from the discovery document) ---
-const TG_ISSUER = "https://oauth.telegram.org";
-const TG_AUTH_ENDPOINT = "https://oauth.telegram.org/auth";
-const TG_TOKEN_ENDPOINT = "https://oauth.telegram.org/token";
-const TG_JWKS = createRemoteJWKSet(
-  new URL("https://oauth.telegram.org/.well-known/jwks.json"),
-);
-export const OIDC_SCOPE = "openid profile";
-
-// --- Our own session ---
 export const SESSION_COOKIE = "kiosk_session";
-// Sessions slide: /api/auth/session re-mints the cookie on every restore, so
-// this is the maximum *absence* before re-login, not a hard cap on session age.
-export const SESSION_TTL_S = 30 * 24 * 60 * 60; // 30 days
-const SESSION_ISSUER = "holons-kiosk";
-const SESSION_AUDIENCE = "holons-kiosk";
-const enc = new TextEncoder();
 
-export interface AuthConfig {
-  clientId: string;
-  clientSecret: string;
-  jwtSecret: string;
+/** JWT issuer + audience: what makes a session the kiosk's and nobody else's. */
+const SESSION_REALM: SessionRealm = {
+  issuer: "holons-kiosk",
+  audience: "holons-kiosk",
+};
+
+// --- The kiosk's auth context ---
+
+/** What the kiosk's routes ask for: the shared context plus its signers. */
+export interface KioskAuth extends AuthContext {
   /**
-   * Single canonical callback origin for the multi-tenant flow, e.g.
-   * "https://hubs.network". Every tenant subdomain routes its OIDC round-trip
-   * through this one host (so only ONE redirect_uri must be registered in
-   * BotFather), then we bounce the user back to their originating subdomain.
-   * Empty in local dev → falls back to the request origin (single host).
+   * Signers for members and the shift coordinator, from the deployment's
+   * custody. Every lookup is null when there is no custody.
    */
-  callbackOrigin: string;
-  /** NOSTR_DERIVATION_SECRET — the member-key secret shared with the bot and the web; '' = none. */
-  derivationSecret: string;
-}
-
-/** Read auth config from private env (server-only, sourced from root .env). */
-export function authConfig(): AuthConfig {
-  // .trim() guards against a trailing newline/space pasted into the env var —
-  // a non-empty-but-wrong secret would otherwise fail as invalid_client.
-  return {
-    clientId: (env.TELEGRAM_OIDC_CLIENT_ID || "").trim(),
-    clientSecret: (env.TELEGRAM_OIDC_CLIENT_SECRET || "").trim(),
-    jwtSecret: (env.AUTH_JWT_SECRET || "").trim(),
-    callbackOrigin: (env.TELEGRAM_OIDC_CALLBACK_ORIGIN || "")
-      .trim()
-      .replace(/\/$/, ""),
-    derivationSecret: (env.NOSTR_DERIVATION_SECRET || "").trim(),
-  };
+  identity: IdentityContext;
 }
 
 /**
- * The key a Telegram login signs with: derived from the Telegram id and
- * `NOSTR_DERIVATION_SECRET` — the same key the bot links to every hub the
- * person's chat is in, and the web hands out on login. Delivered to the
- * browser over HTTPS, held in memory there, re-derived from the session
- * cookie on every load. Null without the secret: then the login is a
- * profile only, and the kiosk writes with its device key.
+ * Pure builder (tests pass their own env). The kiosk is the community
+ * edition whatever HOLONS_EDITION says — in dev it shares one root `.env`
+ * with the Business dashboard. It signs as members on the server, which the
+ * NIP-46 signer cannot do, so KEY_CUSTODY=signer is refused here.
  */
-export function derivedKeyFor(
+export function buildKioskAuth(
+  raw: EnvLike,
+  clients: CustodyClients = {},
+): KioskAuth {
+  const ctx = buildAuthContext(raw, {
+    realm: SESSION_REALM,
+    edition: "community",
+    signerCustody: false,
+    clients,
+  });
+  return { ...ctx, identity: createIdentityContext({ custody: ctx.custody }) };
+}
+
+let cached: KioskAuth | null = null;
+
+/**
+ * KMS SDK clients for KEY_CUSTODY=aws-kms|gcp-kms. None ship by default (no
+ * cloud SDK dependency); a deployment registers its client at startup — see
+ * docs/identity-custody.md.
+ */
+const kmsClients: CustodyClients = {};
+export function registerKmsClients(clients: CustodyClients): void {
+  Object.assign(kmsClients, clients);
+  cached = null; // custody depends on the clients: rebuild on next use
+}
+
+/** The kiosk's auth context, built once per process. */
+export function authContext(): KioskAuth {
+  if (cached) return cached;
+  cached = buildKioskAuth(env as EnvLike, kmsClients);
+  for (const w of cached.warnings) console.error(`[kiosk auth] ${w}`);
+  return cached;
+}
+
+/**
+ * Why this server cannot sign as members or as the coordinator: the custody
+ * error (a KMS without a client, KEY_CUSTODY=signer) or, by default, that no
+ * custody is configured at all.
+ */
+export function custodyProblem(ctx: AuthContext = authContext()): string {
+  return (
+    ctx.custodyError ??
+    "Key custody is not configured (NOSTR_DERIVATION_SECRET, or KEY_CUSTODY with a KMS)"
+  );
+}
+
+// --- Sessions ---
+
+/** The key-based sign-ins the kiosk offers (the web app also has passkey). */
+export type KeyProvider = "nostr" | "ethereum";
+
+/** Who a kiosk session belongs to: a Telegram profile or a bare Nostr key. */
+export type KioskIdentity = Extract<
+  SessionIdentity,
+  { kind: "telegram" | "key" }
+>;
+
+/** A live kiosk session (signature, lifetime and revocation checked), or null. */
+export async function readKioskSession(
+  token: string | undefined | null,
+  ctx: AuthContext = authContext(),
+): Promise<{ identity: KioskIdentity; claims: SessionClaims } | null> {
+  const session: VerifiedSession | null = await readSession(token, ctx.session);
+  if (!session || session.identity.kind === "custodial") return null;
+  return { identity: session.identity, claims: session.claims };
+}
+
+/** Whoever a session cookie belongs to, or null. */
+export async function verifySessionIdentity(
+  token: string | undefined | null,
+  ctx: AuthContext = authContext(),
+): Promise<KioskIdentity | null> {
+  return (await readKioskSession(token, ctx))?.identity ?? null;
+}
+
+/**
+ * The trusted Telegram profile of a session, or null. Key-based sessions
+ * yield null here — use {@link verifySessionIdentity} when any signed-in
+ * identity will do.
+ */
+export async function verifySession(
+  token: string | undefined | null,
+  ctx: AuthContext = authContext(),
+): Promise<TelegramProfile | null> {
+  const identity = await verifySessionIdentity(token, ctx);
+  return identity?.kind === "telegram" ? identity.profile : null;
+}
+
+/**
+ * Start (or renew) a session: mint the token and set the cookie, shared
+ * across hub subdomains. Renewing passes the previous claims, so a deployment
+ * with an absolute session lifetime keeps counting from the first sign-in.
+ */
+export async function setSessionCookie(
+  cookies: Cookies,
+  url: URL,
+  identity: KioskIdentity,
+  previous?: SessionClaims,
+  ctx: AuthContext = authContext(),
+): Promise<void> {
+  const { token, expiresAt } = await mintSession(
+    identity,
+    ctx.session,
+    previous,
+  );
+  cookies.set(
+    SESSION_COOKIE,
+    token,
+    sessionCookieOptions(url.protocol === "https:", expiresAt, {
+      domain: cookieDomain(url.hostname),
+    }),
+  );
+}
+
+/**
+ * The key a Telegram login signs with: the member key the deployment's
+ * custody gives that Telegram id — the same key the bot links to every hub
+ * the person's chat is in, and the web hands out on login. Delivered to the
+ * browser over HTTPS, held in memory there, asked for again from the session
+ * cookie on every load. Null without a custody: then the login is a profile
+ * only, and the kiosk writes with its device key.
+ */
+export async function memberKeyFor(
   profile: Pick<TelegramProfile, "id">,
-  derivationSecret: string,
-): { nostrPublicKey: string; nostrPrivateKey: string } | null {
-  if (!derivationSecret) return null;
+  ctx: AuthContext = authContext(),
+): Promise<{ nostrPublicKey: string; nostrPrivateKey: string } | null> {
+  if (!ctx.keys) return null;
   try {
-    const { publicKey, privateKey } = deriveTelegramNostrKey(
-      profile.id,
-      derivationSecret,
-    );
+    const { publicKey, privateKey } = await ctx.keys.memberKey(profile.id);
     return { nostrPublicKey: publicKey, nostrPrivateKey: privateKey };
-  } catch {
+  } catch (err) {
+    // The custody could not be reached (a KMS outage). The login still
+    // works as a profile; say why there is no key rather than hide it.
+    console.error("[kiosk auth] member key unavailable:", err);
     return null;
   }
 }
+
+// --- Where a login returns to ---
 
 /**
  * Whether `origin` is a safe place to redirect the user back to after login
@@ -146,117 +245,6 @@ export function returnDestination(returnTo: string | undefined | null): string {
   }
 }
 
-// --- PKCE + authorization request ---
-
-export function generatePkce(): { verifier: string; challenge: string } {
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  return { verifier, challenge };
-}
-
-export function generateState(): string {
-  return randomBytes(16).toString("base64url");
-}
-
-export function buildAuthorizationUrl(opts: {
-  clientId: string;
-  redirectUri: string;
-  state: string;
-  codeChallenge: string;
-  scope?: string;
-}): string {
-  const u = new URL(TG_AUTH_ENDPOINT);
-  u.searchParams.set("client_id", opts.clientId);
-  u.searchParams.set("redirect_uri", opts.redirectUri);
-  u.searchParams.set("response_type", "code");
-  u.searchParams.set("scope", opts.scope ?? OIDC_SCOPE);
-  u.searchParams.set("state", opts.state);
-  u.searchParams.set("code_challenge", opts.codeChallenge);
-  u.searchParams.set("code_challenge_method", "S256");
-  // Telegram's scope parser treats "+" literally, so a "+"-encoded space breaks
-  // the openid scope (the token response then omits id_token). URLSearchParams
-  // encodes spaces as "+", so force "%20". Other params are base64url/digits/a
-  // URL with no literal spaces, so this only rewrites the scope separator.
-  return u.toString().replace(/\+/g, "%20");
-}
-
-// --- Code exchange + id_token verification ---
-
-export async function exchangeCodeForProfile(opts: {
-  code: string;
-  redirectUri: string;
-  codeVerifier: string;
-  clientId: string;
-  clientSecret: string;
-}): Promise<TelegramProfile> {
-  // client_secret_post: credentials in the form body. Telegram lists
-  // client_secret_basic as supported too, but in practice rejects it with
-  // invalid_client — the working flow passes client_id/secret in the body.
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
-    code: opts.code,
-    redirect_uri: opts.redirectUri,
-    code_verifier: opts.codeVerifier,
-    client_id: opts.clientId,
-    client_secret: opts.clientSecret,
-  });
-
-  const res = await fetch(TG_TOKEN_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-    },
-    body,
-  });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(
-      `Token exchange failed (${res.status}): ${detail.slice(0, 200)}`,
-    );
-  }
-
-  const tokens = (await res.json()) as {
-    id_token?: string;
-    error?: string;
-    error_description?: string;
-  };
-  if (!tokens.id_token) {
-    const detail = tokens.error
-      ? `${tokens.error}${tokens.error_description ? `: ${tokens.error_description}` : ""}`
-      : `fields: ${Object.keys(tokens).join(", ")}`;
-    throw new Error(`Token response has no id_token (${detail})`);
-  }
-
-  return verifyIdToken(tokens.id_token, opts.clientId);
-}
-
-export async function verifyIdToken(
-  idToken: string,
-  clientId: string,
-): Promise<TelegramProfile> {
-  const { payload } = await jwtVerify(idToken, TG_JWKS, {
-    issuer: TG_ISSUER,
-    audience: clientId,
-  });
-  // Telegram's id_token carries the numeric Bot-API user id in a non-standard
-  // `id` claim; the standard `sub` is a separate opaque subject identifier.
-  // We record this user as the actor by their Telegram user id so it matches
-  // the bot's and web app's view of them (e.g. quest participants) — so read
-  // `id`, never `sub`. Fall back to `sub` only if `id` is somehow absent.
-  const telegramId = (payload.id as string | number | undefined) ?? payload.sub;
-  if (telegramId == null) throw new Error("id_token missing id/sub");
-  return {
-    id: String(telegramId),
-    first_name: (payload.name as string | undefined) ?? undefined,
-    username: (payload.preferred_username as string | undefined) ?? undefined,
-    photo_url: (payload.picture as string | undefined) ?? undefined,
-  };
-}
-
-// --- Session cookie (our own JWT) ---
-
 /**
  * Cookie domain for the request host: `.hubs.network` for any hub subdomain so
  * the session is shared across tenants; undefined for localhost/previews.
@@ -265,135 +253,6 @@ export function cookieDomain(hostname: string): string | undefined {
   return hostname === "hubs.network" || hostname.endsWith(".hubs.network")
     ? ".hubs.network"
     : undefined;
-}
-
-export function sessionCookieOptions(secure: boolean, domain?: string) {
-  return {
-    path: "/",
-    httpOnly: true,
-    secure,
-    sameSite: "lax" as const,
-    maxAge: SESSION_TTL_S,
-    ...(domain ? { domain } : {}),
-  };
-}
-
-export function transientCookieOptions(secure: boolean, domain?: string) {
-  return {
-    path: "/",
-    httpOnly: true,
-    secure,
-    sameSite: "lax" as const,
-    maxAge: 600,
-    ...(domain ? { domain } : {}),
-  };
-}
-
-export async function mintSession(
-  profile: TelegramProfile,
-  jwtSecret: string,
-): Promise<string> {
-  if (!jwtSecret) throw new Error("AUTH_JWT_SECRET is not configured");
-  const claims = {
-    id: profile.id,
-    first_name: profile.first_name,
-    last_name: profile.last_name,
-    username: profile.username,
-    photo_url: profile.photo_url,
-  };
-  return new SignJWT(claims)
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuer(SESSION_ISSUER)
-    .setAudience(SESSION_AUDIENCE)
-    .setSubject(`telegram:${profile.id}`)
-    .setIssuedAt()
-    .setExpirationTime(`${SESSION_TTL_S}s`)
-    .sign(enc.encode(jwtSecret));
-}
-
-/**
- * Mint a session for a key-based identity (own Nostr key / Ethereum wallet).
- * The browser proved key ownership with a NIP-98 event (see /api/auth/key);
- * the session carries only the pubkey and the provider — there is no
- * server-held secret or profile for these users.
- */
-export async function mintKeySession(
-  identity: { pubkey: string; provider: KeyProvider },
-  jwtSecret: string,
-): Promise<string> {
-  if (!jwtSecret) throw new Error("AUTH_JWT_SECRET is not configured");
-  if (!/^[0-9a-f]{64}$/.test(identity.pubkey))
-    throw new Error("mintKeySession: pubkey must be 64-char hex");
-  return new SignJWT({ provider: identity.provider })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuer(SESSION_ISSUER)
-    .setAudience(SESSION_AUDIENCE)
-    .setSubject(`nostr:${identity.pubkey}`)
-    .setIssuedAt()
-    .setExpirationTime(`${SESSION_TTL_S}s`)
-    .sign(enc.encode(jwtSecret));
-}
-
-/** The key-based providers the kiosk offers (the web app also has passkey). */
-export type KeyProvider = "nostr" | "ethereum";
-
-/** Who a session cookie belongs to: a Telegram profile or a bare Nostr key. */
-export type SessionIdentity =
-  | { kind: "telegram"; profile: TelegramProfile }
-  | { kind: "key"; pubkey: string; provider: KeyProvider };
-
-/** Verify our session JWT and return whoever it belongs to, or null. */
-export async function verifySessionIdentity(
-  token: string | undefined | null,
-  jwtSecret: string,
-): Promise<SessionIdentity | null> {
-  if (!token || !jwtSecret) return null;
-  try {
-    const { payload } = await jwtVerify(token, enc.encode(jwtSecret), {
-      issuer: SESSION_ISSUER,
-      audience: SESSION_AUDIENCE,
-    });
-    const sub = String(payload.sub ?? "");
-    if (sub.startsWith("nostr:")) {
-      const pubkey = sub.slice("nostr:".length);
-      if (!/^[0-9a-f]{64}$/.test(pubkey)) return null;
-      return {
-        kind: "key",
-        pubkey,
-        provider: payload.provider === "ethereum" ? "ethereum" : "nostr",
-      };
-    }
-    const id =
-      typeof payload.id === "string"
-        ? payload.id
-        : sub.replace(/^telegram:/, "");
-    if (!id) return null;
-    return {
-      kind: "telegram",
-      profile: {
-        id,
-        first_name: payload.first_name as string | undefined,
-        last_name: payload.last_name as string | undefined,
-        username: payload.username as string | undefined,
-        photo_url: payload.photo_url as string | undefined,
-      },
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Verify our session JWT and return the trusted Telegram profile, or null.
- * Key-based sessions yield null here — use {@link verifySessionIdentity} when
- * any signed-in identity will do.
- */
-export async function verifySession(
-  token: string | undefined | null,
-  jwtSecret: string,
-): Promise<TelegramProfile | null> {
-  const identity = await verifySessionIdentity(token, jwtSecret);
-  return identity?.kind === "telegram" ? identity.profile : null;
 }
 
 // --- Telegram Mini App launch (initData) ---

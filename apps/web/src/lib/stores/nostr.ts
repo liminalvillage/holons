@@ -61,7 +61,7 @@ function createNostrStore() {
 
     // Adopt the signing key delivered by a verified Telegram session. This is
     // the primary path now: the key is derived server-side from the Telegram
-    // identity (see lib/server/telegramAuth.ts) and handed to the client over
+    // identity (see @holons/auth-server) and handed to the client over
     // HTTPS. Cached in localStorage so an offline reload can still sign before
     // the session endpoint responds. Not "new" — never prompts for backup.
     setSessionKey: (privateKey: string) => {

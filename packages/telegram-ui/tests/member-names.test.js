@@ -8,6 +8,7 @@ import {
   memberNames,
   partyNames,
 } from '../src/protocolContext.js';
+import { botKeys } from '../src/custody.js';
 
 const SECRET = 'test-secret';
 const linked = 'c'.repeat(64);
@@ -35,7 +36,7 @@ const fake = {
 
 describe('memberNames', () => {
   it('names a member by id, by derived key and by linked key, in bot style', async () => {
-    const names = await memberNames(fake, '-1', { secret: SECRET });
+    const names = await memberNames(fake, '-1', { keys: botKeys(SECRET) });
     const derived = deriveTelegramNostrKey(42, SECRET).publicKey;
     expect(names.get('42')).toBe('Ada L. (@ada)');
     expect(names.get(derived)).toBe('Ada L. (@ada)');

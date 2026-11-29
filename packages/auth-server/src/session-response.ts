@@ -17,9 +17,11 @@ import {
   type CustodialSubject,
   type KeyCustody,
   type KeyRotationPlan,
+  type RotatingCustody,
   type SignerControlClient,
 } from "@holons/core/auth";
-import type { SessionIdentity, TelegramProfile } from "./session";
+import type { SessionIdentity } from "./session.js";
+import type { TelegramProfile } from "./telegram-oidc.js";
 
 export interface SessionResponse {
   /** Telegram profile (Telegram sessions only — the client treats it as such). */
@@ -99,8 +101,14 @@ export async function buildSessionResponse(
   }
   if (!opts.custody)
     throw new Error("NOSTR_DERIVATION_SECRET / key custody is not configured");
-  const key = await opts.custody.deriveKey(subject);
-  const plan = await planKeyRotation(opts.custody, subject);
+  // No previous generations (the usual case) → one derivation, no plan.
+  const rotating =
+    "previous" in opts.custody &&
+    (opts.custody as RotatingCustody).previous.length > 0;
+  const [key, plan] = await Promise.all([
+    opts.custody.deriveKey(subject),
+    rotating ? planKeyRotation(opts.custody, subject) : null,
+  ]);
   return {
     user: identity.kind === "telegram" ? identity.profile : null,
     identity: {
@@ -111,7 +119,7 @@ export async function buildSessionResponse(
     },
     nostrPublicKey: key.publicKey,
     nostrPrivateKey: key.privateKey,
-    ...(plan.previous.length
+    ...(plan?.previous.length
       ? { rotation: { keyId: plan.current.keyId, previous: plan.previous } }
       : {}),
     policy,
