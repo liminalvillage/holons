@@ -22,7 +22,58 @@ export {
   type LinkRefusal,
 } from './binding.js';
 
-export { desiredRoster, findParticipant, rosterRole, rosterSyncOptions, type ChatParticipant } from './roster.js';
+export {
+  desiredRoster,
+  findParticipant,
+  planKeyMigration,
+  rosterRole,
+  rosterSyncOptions,
+  type ChatParticipant,
+  type KeyMigration,
+} from './roster.js';
+
+export {
+  DAY_MS,
+  DEFAULT_AUTO_FOUND_PER_DAY,
+  autoFoundDecision,
+  foundedSince,
+  parseInviteMode,
+  shouldAcceptInvite,
+  type AutoFoundPolicy,
+  type FoundRefusal,
+  type InviteMode,
+} from './founding.js';
+
+export {
+  LINK_CODES_LENS,
+  LINK_CODES_NAMESPACE,
+  LINK_CODE_TTL_MS,
+  canIssueLinkCode,
+  generateLinkCode,
+  isLinkCodeRecord,
+  issueLinkCode,
+  linkCodeId,
+  looksLikeLinkCode,
+  markLinkCodeUsed,
+  normalizeLinkCode,
+  redeemLinkCode,
+  type IssueRefusal,
+  type LinkCodeRecord,
+  type RedeemRefusal,
+} from './linkCode.js';
+
+export { attributeToolCall, type AttributedActor, type AttributedCall } from './actor.js';
+
+export {
+  calendarBoard,
+  personName,
+  rolesBoard,
+  taskBoard,
+  type BoardPerson,
+  type EventRow,
+  type RoleRow,
+  type TaskRow,
+} from './boards.js';
 
 export {
   HOLON_PARAMS,
