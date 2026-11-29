@@ -74,3 +74,45 @@ export function desiredRoster(
 export function rosterSyncOptions(mode: BindingMode): { prune: false; founding: boolean } {
   return { prune: false, founding: mode === 'created' };
 }
+
+/** One person's old member key and the stable key that replaces it. */
+export interface KeyMigration {
+  from: string;
+  to: string;
+}
+
+/**
+ * Seat changes that move people from an old member key to their stable one
+ * (WhatsApp: a key derived from the phone number → the key derived from the
+ * LID). Run once per person; idempotent, because a moved key is no longer
+ * seated:
+ *
+ * - `from` seated, `to` not: seat `to` with `from`'s role, then unseat `from`.
+ * - both seated: keep `to` (raised to admin if `from` was admin), unseat `from`.
+ * - `from` not seated: nothing to do.
+ *
+ * Keys in `exclude` (the bot, the genesis admin) are never touched.
+ */
+export function planKeyMigration(
+  seated: ReadonlyMap<string, Role>,
+  migrations: Iterable<KeyMigration>,
+  exclude: Iterable<string> = [],
+): { seat: Map<string, Role>; unseat: string[] } {
+  const skip = new Set([...exclude].map((k) => k.toLowerCase()));
+  const lower = new Map<string, Role>();
+  for (const [k, r] of seated) lower.set(k.toLowerCase(), r);
+  const seat = new Map<string, Role>();
+  const unseat: string[] = [];
+  for (const m of migrations) {
+    const from = String(m.from ?? '').toLowerCase();
+    const to = String(m.to ?? '').toLowerCase();
+    if (!from || !to || from === to || skip.has(from) || skip.has(to)) continue;
+    const old = lower.get(from);
+    if (!old) continue;
+    const current = seat.get(to) ?? lower.get(to);
+    const role: Role = old === 'admin' || current === 'admin' ? 'admin' : 'member';
+    if (current !== role) seat.set(to, role);
+    if (!unseat.includes(from)) unseat.push(from);
+  }
+  return { seat, unseat };
+}
