@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+#
+# Holons WhatsApp bot. Run from this directory:
+#   cp .env.example .env   # fill it in
+#   docker compose up -d --build
+#   docker compose logs -f whatsapp   # pairing code / QR on first start
+services:
+  whatsapp:
+    build:
+      context: ../..
+      dockerfile: deploy/whatsapp/Dockerfile
+    image: holons-whatsapp:latest
+    container_name: holons-whatsapp
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Pinned inside the volume whatever .env says.
+      WHATSAPP_AUTH_DIR: /data/whatsapp-auth
+      HOLOSPHERE_STORE_DIR: /data/holosphere-store
+      XDG_CONFIG_HOME: /data/config
+    volumes:
+      - whatsapp-data:/data
+
+volumes:
+  whatsapp-data:

@@ -13,6 +13,7 @@
 		"dev": "pnpm -F holons-web dev",
 		"dev:bot": "pnpm -F @holons/telegram-ui dev",
 		"dev:discord": "pnpm -F @holons/discord-ui dev",
+		"dev:whatsapp": "pnpm -F @holons/whatsapp-ui dev",
 		"dev:kiosk": "pnpm -F kiosk dev",
 		"build": "pnpm -r --if-present build",
 		"typecheck": "pnpm -r --if-present typecheck",
