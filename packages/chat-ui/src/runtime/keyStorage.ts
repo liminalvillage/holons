@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 /**
  * Filesystem-based Nostr private-key storage (Node only). Ported from
- * telegram-ui's `utils/key-storage.js` so the WhatsApp bot persists a stable
+ * telegram-ui's `utils/key-storage.js` so the chat bots persist a stable
  * holosphere identity across restarts.
  */
 import fs from 'node:fs';

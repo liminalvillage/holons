@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 /**
  * @holons/chat-ui — what every group-chat bot (WhatsApp, Signal) shares and
- * no transport owns: the sandboxed agent turn, per-group history, voice-note
- * transcription, and the image reply model. Domain rules stay in
+ * no transport owns: the group sandbox orchestration (commands, binding,
+ * roster sync), the sandboxed agent turn, per-group history, voice-note
+ * transcription, and the image reply model. Process plumbing (holosphere,
+ * logger) is in `@holons/chat-ui/runtime`. Domain rules stay in
  * `@holons/core` (sandbox, media); transports stay in their own packages.
  */
 export {
@@ -28,6 +30,19 @@ export {
 } from './toolSource.js';
 export { createTranscriber, whisperMime, type Transcriber } from './voice.js';
 export type { HoloStore, Log, SandboxActor } from './types.js';
+export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
+export {
+  ChatSandbox,
+  leavers,
+  type ChatSandboxDeps,
+  type GroupTurn,
+} from './chatSandbox.js';
+export { isDirectMessageAllowed, shouldRespondInGroup } from './gating.js';
+export {
+  MembershipSync,
+  coreMembershipOps,
+  type MembershipOps,
+} from './membership.js';
 
 export {
   MAX_REPLY_IMAGES,

@@ -61,7 +61,7 @@ const bo = { id: '222@lid', name: 'Bo' };
 describe('membership sync', () => {
   it('seats every participant under a derived key, admins as admins, never pruning', async () => {
     const f = fakeOps(new Map([['bot', 'admin']]));
-    await new MembershipSync(f.ops, SECRET).syncGroup(created, [ada, bo]);
+    await new MembershipSync(f.ops, key).syncGroup(created, [ada, bo]);
     expect(f.syncs).toHaveLength(1);
     expect(f.syncs[0].desired).toEqual(
       new Map([
@@ -78,7 +78,7 @@ describe('membership sync', () => {
 
   it('never writes a phone number or LID — only derived keys', async () => {
     const f = fakeOps(new Map([['bot', 'admin']]));
-    await new MembershipSync(f.ops, SECRET).syncGroup(created, [
+    await new MembershipSync(f.ops, key).syncGroup(created, [
       { id: '393331112223', name: 'Cy' },
     ]);
     const written = JSON.stringify([
@@ -90,10 +90,10 @@ describe('membership sync', () => {
 
   it('adds to a linked holon without founding it — and only where the bot is admin', async () => {
     const f = fakeOps(new Map([['bot', 'admin']]));
-    await new MembershipSync(f.ops, SECRET).syncGroup(linked, [bo]);
+    await new MembershipSync(f.ops, key).syncGroup(linked, [bo]);
     expect(f.syncs[0].opts).toEqual({ prune: false, founding: false });
     const g = fakeOps(new Map([['bot', 'member']]));
-    await new MembershipSync(g.ops, SECRET).syncGroup(linked, [bo]);
+    await new MembershipSync(g.ops, key).syncGroup(linked, [bo]);
     expect(g.syncs).toHaveLength(0);
   });
 
@@ -104,16 +104,13 @@ describe('membership sync', () => {
         [key('222@lid'), 'member'],
       ])
     );
-    await new MembershipSync(f.ops, SECRET).removeParticipants(created, [
-      bo,
-      ada,
-    ]);
+    await new MembershipSync(f.ops, key).removeParticipants(created, [bo, ada]);
     expect(f.removed).toEqual([key('222@lid')]);
   });
 
   it('reads a participant role in a holon by their derived key', async () => {
     const f = fakeOps(new Map([[key('111@lid'), 'admin']]));
-    const m = new MembershipSync(f.ops, SECRET);
+    const m = new MembershipSync(f.ops, key);
     expect(await m.holonRole('holon_x', ada)).toBe('admin');
     expect(await m.holonRole('holon_x', bo)).toBeNull();
   });

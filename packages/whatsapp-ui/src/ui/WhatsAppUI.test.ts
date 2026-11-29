@@ -3,14 +3,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GroupHistories,
+  HolosphereChatBindings,
+  MembershipSync,
   type ChatReply,
   type HostOutcome,
+  type MembershipOps,
   type ReplyInput,
 } from '@holons/chat-ui';
+import { deriveWhatsAppNostrKey } from '@holons/core/auth';
 import { JPEG_BYTES, PNG_BYTES, memoryStore } from '@holons/chat-ui/testing';
 import { GroupDirectory, type RawGroupMetadata } from './groupDirectory.js';
-import { HolosphereChatBindings } from './holonBinding.js';
-import { MembershipSync, type MembershipOps } from './membership.js';
 import {
   WhatsAppUI,
   type IncomingMessage,
@@ -95,7 +97,10 @@ function setup(
     getProfile: vi.fn(async () => ({})),
     putProfile: vi.fn(async () => undefined),
   };
-  const membership = new MembershipSync(ops, 'secret');
+  const membership = new MembershipSync(
+    ops,
+    id => deriveWhatsAppNostrKey(id, 'secret').publicKey
+  );
   const replies: ReplyInput[] = [];
   const agent = {
     reply: vi.fn(async (input: ReplyInput): Promise<ChatReply> => {
@@ -111,7 +116,7 @@ function setup(
   let n = 0;
   const createHolon = vi.fn(async () => `holon_new${++n}`);
   const directory = new GroupDirectory(fetch);
-  const bindings = new HolosphereChatBindings(memoryStore());
+  const bindings = new HolosphereChatBindings(memoryStore(), 'whatsapp');
   const histories = new GroupHistories();
   const ui = new WhatsAppUI({
     admins: new Set([OPERATOR_PN]),

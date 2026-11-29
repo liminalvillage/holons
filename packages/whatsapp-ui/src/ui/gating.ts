@@ -25,19 +25,5 @@ export function isAddressedToBot(
   return idsOf(ctx.participant).some(id => mine.has(id));
 }
 
-export function shouldRespondInGroup(input: {
-  addressed: boolean;
-  requireMention: boolean;
-  fromMe: boolean;
-}): boolean {
-  if (input.fromMe) return false;
-  return input.addressed || !input.requireMention;
-}
-
-/** Direct messages: only operators, matched on their phone digits. */
-export function isDirectMessageAllowed(
-  senderIds: string[],
-  admins: ReadonlySet<string>
-): boolean {
-  return senderIds.some(id => admins.has(id));
-}
+// The transport-independent manners are shared with the Signal bot.
+export { isDirectMessageAllowed, shouldRespondInGroup } from '@holons/chat-ui';

@@ -4,14 +4,14 @@
  * Process-level error handlers so an unhandled rejection in a socket or
  * holosphere callback doesn't crash the whole bot.
  */
-import { log } from './logger.js';
+import type { Log } from '../types.js';
 
 /** Extract a printable message from an unknown caught value. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function setupGlobalErrorHandlers(): void {
+export function setupGlobalErrorHandlers(log: Log): void {
   process.on('unhandledRejection', (reason: unknown) => {
     log.error('Unhandled promise rejection', {
       error: errorMessage(reason),

@@ -28,8 +28,12 @@ import { createSandboxSession } from './sandbox.js';
 import type { ToolSource } from './toolSource.js';
 import type { Log, SandboxActor } from './types.js';
 
-/** The system prompt for a group on one chat surface ("WhatsApp", "Signal"). */
-export function systemPrompt(surface: string): string {
+/**
+ * The system prompt for a group on one chat surface ("WhatsApp", "Signal").
+ * `emphasis`: whether the surface renders *bold* (WhatsApp does; the Signal
+ * bot sends plain text).
+ */
+export function systemPrompt(surface: string, emphasis = true): string {
   return (
     `You are the Holons assistant inside a ${surface} group. The group is one ` +
     'holon (a community workspace): its tasks, shopping, calendar, expenses, ' +
@@ -38,7 +42,10 @@ export function systemPrompt(surface: string): string {
     'tool whenever someone asks for an action or for information; never invent ' +
     'results, ids or members. Look records up before changing them. Reply in ' +
     `the language the person wrote in, briefly, as plain ${surface} text (no ` +
-    'markdown tables or headings; *bold* sparingly). If a request needs ' +
+    (emphasis
+      ? 'markdown tables or headings; *bold* sparingly). '
+      : 'markdown at all: no asterisks, tables or headings). ') +
+    'If a request needs ' +
     'something you cannot do here, say so plainly. ' +
     'Pictures: the picture of the one record your reply is about is attached ' +
     'automatically; use attach_picture to show specific pictures you looked up, ' +
@@ -72,6 +79,8 @@ export interface SandboxAgentDeps {
   histories: GroupHistories;
   /** Chat surface named in the prompt ("WhatsApp", "Signal"). */
   surface?: string;
+  /** The surface renders *bold* (default true). */
+  emphasis?: boolean;
   provider?: LLMProvider;
   model?: string;
   timeZone: string;
@@ -85,7 +94,10 @@ export class SandboxAgent {
   private readonly system: string;
 
   constructor(private readonly deps: SandboxAgentDeps) {
-    this.system = systemPrompt(deps.surface ?? 'WhatsApp');
+    this.system = systemPrompt(
+      deps.surface ?? 'WhatsApp',
+      deps.emphasis ?? true
+    );
   }
 
   private provider(): LLMProvider {

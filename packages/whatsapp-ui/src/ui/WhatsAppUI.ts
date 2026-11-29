@@ -18,23 +18,20 @@
  * media-host guard in `@holons/chat-ui`; anything that cannot be sent
  * falls back to a link in the text.
  */
+import { findParticipant, type ChatParticipant } from '@holons/core/sandbox';
 import {
-  canLinkHolon,
-  findParticipant,
-  holonNameForChat,
-  makeChatBinding,
-  type ChatBinding,
-  type ChatParticipant,
-  type LinkRefusal,
-} from '@holons/core/sandbox';
-import {
+  ChatSandbox,
+  isDirectMessageAllowed,
   resolveReply,
+  shouldRespondInGroup,
   textReply,
+  type ChatBindingStore,
   type ChatReply,
   type GroupHistories,
   type HostOutcome,
   type InboundPicture,
   type MediaFetchOptions,
+  type MembershipSync,
   type ReplyInput,
   type Transcriber,
 } from '@holons/chat-ui';
@@ -57,16 +54,12 @@ import {
   unwrap,
   type MessageLike,
 } from '../transport/message.js';
-import type { SandboxActor } from '../types.js';
 import type { Log } from '../utils/logger.js';
-import {
-  isAddressedToBot,
-  isDirectMessageAllowed,
-  shouldRespondInGroup,
-} from './gating.js';
+import { isAddressedToBot } from './gating.js';
 import type { GroupDirectory, RawGroupMetadata } from './groupDirectory.js';
-import { PROVIDER, type ChatBindingStore } from './holonBinding.js';
-import type { MembershipSync } from './membership.js';
+
+/** Transport id in binding records (`__whatsapp__/chatBindings`). */
+export const PROVIDER = 'whatsapp';
 
 /** The slice of a Baileys `WAMessage` read here. */
 export interface IncomingMessage {
@@ -123,29 +116,25 @@ export interface WhatsAppUIDeps {
   log?: Log;
 }
 
-const HELP_GROUP =
-  'I am the Holons assistant for this group. Mention me and ask in plain words — ' +
-  '"add a task to fix the gate", "what is on the shopping list?", "who owes what?".\n' +
-  "Commands: */holon* shows this group's holon · */link <holon id>* binds the group to an existing holon (group admin who is also an admin of that holon).";
-
-const HELP_DM =
-  'Holons bot admin. Commands: *groups* — groups and the holons they are bound to · *help*.';
-
-const REFUSALS: Record<LinkRefusal, string> = {
-  'not-chat-admin': 'Only a group admin can link this group to a holon.',
-  'not-holon-admin':
-    'You need to be an admin of that holon to link it here (your WhatsApp key is not seated as admin there). Ask a holon admin, or the bot operator.',
-  'bad-holon-id': 'That does not look like a holon id.',
-  'already-bound': 'This group is already bound to that holon.',
-};
-
 export class WhatsAppUI {
   private readonly queues = new Map<string, Promise<void>>();
-  private readonly synced = new Set<string>();
-  private readonly creating = new Map<string, Promise<ChatBinding | null>>();
+  private readonly sandbox: ChatSandbox;
   private sock: SocketLike | null = null;
 
-  constructor(private readonly deps: WhatsAppUIDeps) {}
+  constructor(private readonly deps: WhatsAppUIDeps) {
+    this.sandbox = new ChatSandbox({
+      provider: PROVIDER,
+      surface: 'WhatsApp',
+      bold: t => `*${t}*`,
+      autoCreate: deps.autoCreate,
+      bindings: deps.bindings,
+      histories: deps.histories,
+      membership: deps.membership,
+      agent: deps.agent,
+      createHolon: deps.createHolon,
+      log: deps.log,
+    });
+  }
 
   /** Attach to a (new) socket. Safe to call after every reconnect. */
   attach(sock: SocketLike): void {
@@ -234,63 +223,21 @@ export class WhatsAppUI {
     }
 
     const botUsers = this.botIds().map(id => id.replace(/@lid$/, ''));
-    let text = stripBotMentions(extractText(msg.message), botUsers);
-    const isOperator = isDirectMessageAllowed(senderIds, this.deps.admins);
-
-    const command = /^[/!](\w+)\s*(.*)$/s.exec(text);
-    if (command) {
-      const handled = await this.groupCommand(
-        jid,
-        msg,
-        group.subject,
-        participant,
-        isOperator,
-        command[1].toLowerCase(),
-        command[2].trim()
-      );
-      if (handled) return;
-    }
-
-    const binding = await this.ensureBinding(jid, group.subject);
-    if (!binding) {
-      await this.reply(
-        jid,
-        msg,
-        'This group is not linked to a holon yet. A group admin can link one with */link <holon id>*.'
-      );
-      return;
-    }
-    this.syncOnce(binding, group.participants);
-
-    if (!text && isVoiceNote(msg.message)) {
-      const heard = await this.transcribe(msg);
-      if (heard === null) {
-        await this.reply(
-          jid,
-          msg,
-          'I cannot listen to voice notes here yet — please write it as text.'
-        );
-        return;
-      }
-      text = heard;
-    }
-    const pictures = await this.inboundPictures(msg);
-    if (!text && !pictures.length) return;
-
-    const actor: SandboxActor = {
-      id: this.deps.membership.memberKey(participant),
-      name: participant.name ?? msg.pushName ?? undefined,
-      isAdmin: Boolean(participant.admin),
-    };
-    const answer = await this.deps.agent.reply({
+    const text = stripBotMentions(extractText(msg.message), botUsers);
+    const reply = await this.sandbox.handleGroupMessage({
       chatId: jid,
-      holonId: binding.holonId,
-      holonName: binding.chatName,
-      actor,
+      chatName: group.subject,
+      participants: group.participants,
+      participant,
+      senderName: msg.pushName ?? undefined,
+      isOperator: isDirectMessageAllowed(senderIds, this.deps.admins),
       text,
-      ...(pictures.length ? { pictures } : {}),
+      ...(isVoiceNote(msg.message)
+        ? { voice: () => this.transcribe(msg) }
+        : {}),
+      pictures: () => this.inboundPictures(msg),
     });
-    await this.send(jid, msg, answer);
+    if (reply) await this.send(jid, msg, reply);
   }
 
   /** The photo sent with the message, or the one it replies to, hosted. */
@@ -328,122 +275,14 @@ export class WhatsAppUI {
     }
   }
 
-  /** Returns true when the text was a command (handled), false to fall through to the agent. */
-  private async groupCommand(
-    jid: string,
-    msg: IncomingMessage,
-    subject: string,
-    participant: ChatParticipant,
-    isOperator: boolean,
-    name: string,
-    arg: string
-  ): Promise<boolean> {
-    if (name === 'help' || name === 'start') {
-      await this.reply(jid, msg, HELP_GROUP);
-      return true;
-    }
-    if (name === 'holon') {
-      const binding = await this.deps.bindings.get(jid);
-      await this.reply(
-        jid,
-        msg,
-        binding
-          ? `This group is bound to holon *${binding.holonId}*${binding.mode === 'created' ? ' (founded for this group)' : ' (linked)'}.`
-          : 'This group is not bound to a holon yet.'
-      );
-      return true;
-    }
-    if (name === 'link') {
-      const current = await this.deps.bindings.get(jid);
-      const decision = canLinkHolon({
-        holonId: arg,
-        actorIsChatAdmin: Boolean(participant.admin),
-        actorHolonRole: arg
-          ? await this.deps.membership.holonRole(arg, participant)
-          : null,
-        actorIsOperator: isOperator,
-        current,
-      });
-      if (!decision.ok) {
-        await this.reply(jid, msg, REFUSALS[decision.refused]);
-        return true;
-      }
-      const binding = makeChatBinding({
-        provider: PROVIDER,
-        chatId: jid,
-        holonId: arg,
-        mode: 'linked',
-        chatName: subject,
-        boundBy: this.deps.membership.memberKey(participant),
-      });
-      await this.deps.bindings.set(binding);
-      this.deps.histories.clear(jid);
-      this.synced.delete(jid);
-      this.deps.log?.info('Group linked to an existing holon', { holon: arg });
-      await this.reply(
-        jid,
-        msg,
-        `Linked: this group now works on holon *${arg}*.`
-      );
-      const group = await this.deps.directory.get(jid);
-      if (group) this.syncOnce(binding, group.participants);
-      return true;
-    }
-    return false;
-  }
-
   /** The group's binding, founding a holon for it on first contact. */
-  async ensureBinding(
-    jid: string,
-    subject: string
-  ): Promise<ChatBinding | null> {
-    const existing = await this.deps.bindings.get(jid);
-    if (existing) return existing;
-    if (!this.deps.autoCreate) return null;
-    const pending = this.creating.get(jid);
-    if (pending) return pending;
-    const run = (async () => {
-      const name = holonNameForChat(subject);
-      const holonId = await this.deps.createHolon(name);
-      const binding = makeChatBinding({
-        provider: PROVIDER,
-        chatId: jid,
-        holonId,
-        mode: 'created',
-        chatName: name,
-      });
-      await this.deps.bindings.set(binding);
-      this.deps.log?.info('Founded a holon for a new group', {
-        holon: holonId,
-      });
-      return binding;
-    })().finally(() => this.creating.delete(jid));
-    this.creating.set(jid, run);
-    return run;
-  }
-
-  private syncOnce(
-    binding: ChatBinding,
-    participants: ChatParticipant[]
-  ): void {
-    if (this.synced.has(binding.chatId)) return;
-    this.synced.add(binding.chatId);
-    void this.deps.membership.syncGroup(binding, participants).catch(err => {
-      this.synced.delete(binding.chatId);
-      this.deps.log?.warn('Membership sync failed', { error: String(err) });
-    });
+  ensureBinding(jid: string, subject: string) {
+    return this.sandbox.ensureBinding(jid, subject);
   }
 
   private async onGroupJoined(raw: RawGroupMetadata): Promise<void> {
     const group = this.deps.directory.store(raw);
-    try {
-      const binding = await this.ensureBinding(group.id, group.subject);
-      if (binding) this.syncOnce(binding, group.participants);
-    } catch (err) {
-      this.deps.log?.warn('Could not set up a newly joined group', {
-        error: String(err),
-      });
-    }
+    await this.sandbox.groupJoined(group.id, group.subject, group.participants);
   }
 
   private async onParticipants(evt: {
@@ -462,8 +301,6 @@ export class WhatsAppUI {
       touched.push(findParticipant(old, [cp.id, ...(cp.aliases ?? [])]) ?? cp);
     }
     const group = await this.deps.directory.refresh(evt.id);
-    const binding = await this.deps.bindings.get(evt.id);
-    if (!binding) return;
     const botIds = new Set(this.botIds());
     if (evt.action === 'remove') {
       if (
@@ -472,27 +309,14 @@ export class WhatsAppUI {
         )
       ) {
         // The bot itself left: forget the group's state (the binding stays).
-        this.deps.histories.clear(evt.id);
+        this.sandbox.forgetChat(evt.id);
         this.deps.directory.forget(evt.id);
-        this.synced.delete(evt.id);
         return;
       }
-      await this.deps.membership
-        .removeParticipants(binding, touched)
-        .catch(err =>
-          this.deps.log?.warn('Could not unseat leavers', {
-            error: String(err),
-          })
-        );
+      await this.sandbox.participantsLeft(evt.id, touched);
       return;
     }
-    if (group) {
-      await this.deps.membership
-        .syncGroup(binding, group.participants)
-        .catch(err =>
-          this.deps.log?.warn('Membership sync failed', { error: String(err) })
-        );
-    }
+    if (group) await this.sandbox.resync(evt.id, group.participants);
   }
 
   // ── Direct messages ──────────────────────────────────────────────────
@@ -507,25 +331,11 @@ export class WhatsAppUI {
       ids.push(...idsOf(pn));
     }
     if (!isDirectMessageAllowed(ids, this.deps.admins)) return; // silently ignored
-    const text = extractText(msg.message)
-      .toLowerCase()
-      .replace(/^[/!]/, '')
-      .trim();
-    if (text === 'groups' || text === 'holons' || text === 'list') {
-      const bindings = await this.deps.bindings.list();
-      const lines = bindings.map(
-        b => `• ${b.chatName ?? 'Unnamed group'} → *${b.holonId}* (${b.mode})`
-      );
-      await this.reply(
-        jid,
-        msg,
-        lines.length
-          ? `Bound groups (${lines.length}):\n${lines.join('\n')}`
-          : 'No groups are bound yet.'
-      );
-      return;
-    }
-    await this.reply(jid, msg, HELP_DM);
+    await this.reply(
+      jid,
+      msg,
+      await this.sandbox.operatorMessage(extractText(msg.message))
+    );
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────

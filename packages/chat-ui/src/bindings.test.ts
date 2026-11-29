@@ -2,12 +2,11 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 import { describe, expect, it } from 'vitest';
 import { makeChatBinding } from '@holons/core/sandbox';
-import { memoryStore } from '@holons/chat-ui/testing';
-import {
-  BINDING_NAMESPACE,
-  HolosphereChatBindings,
-  PROVIDER,
-} from './holonBinding.js';
+import { HolosphereChatBindings } from './bindings.js';
+import { memoryStore } from './testing.js';
+
+const PROVIDER = 'whatsapp';
+const BINDING_NAMESPACE = '__whatsapp__';
 
 const G1 = '120363000000000001@g.us';
 const G2 = '120363000000000002@g.us';
@@ -15,7 +14,7 @@ const G2 = '120363000000000002@g.us';
 describe('group -> holon binding', () => {
   it('persists bindings in holosphere and reads them back after a restart', async () => {
     const store = memoryStore();
-    const a = new HolosphereChatBindings(store);
+    const a = new HolosphereChatBindings(store, PROVIDER);
     await a.set(
       makeChatBinding({
         provider: PROVIDER,
@@ -27,13 +26,13 @@ describe('group -> holon binding', () => {
       })
     );
     expect(BINDING_NAMESPACE).toBe('__whatsapp__');
-    const b = new HolosphereChatBindings(store); // fresh cache
+    const b = new HolosphereChatBindings(store, PROVIDER); // fresh cache
     expect((await b.get(G1))?.holonId).toBe('holon_one');
     expect(await b.get(G2)).toBeNull();
   });
 
   it('binds each group to exactly one holon (rebinding replaces)', async () => {
-    const bindings = new HolosphereChatBindings(memoryStore());
+    const bindings = new HolosphereChatBindings(memoryStore(), PROVIDER);
     await bindings.set(
       makeChatBinding({
         provider: PROVIDER,
@@ -75,8 +74,36 @@ describe('group -> holon binding', () => {
       chatId: G1,
       holonId: 'a/b',
     });
-    const bindings = new HolosphereChatBindings(store);
+    const bindings = new HolosphereChatBindings(store, PROVIDER);
     expect(await bindings.get(G1)).toBeNull();
     await expect(bindings.set({ id: 'x' } as never)).rejects.toThrow();
+  });
+
+  it('keeps each transport in its own namespace', async () => {
+    const store = memoryStore();
+    const wa = new HolosphereChatBindings(store, 'whatsapp');
+    const sig = new HolosphereChatBindings(store, 'signal');
+    await sig.set(
+      makeChatBinding({
+        provider: 'signal',
+        chatId: 'grp',
+        holonId: 'holon_sig',
+        mode: 'created',
+        now: 1,
+      })
+    );
+    expect(store.data.has('__signal__/chatBindings')).toBe(true);
+    expect(await wa.get('grp')).toBeNull();
+    expect(await wa.list()).toEqual([]);
+    await expect(
+      wa.set(
+        makeChatBinding({
+          provider: 'signal',
+          chatId: 'x',
+          holonId: 'holon_x',
+          mode: 'created',
+        })
+      )
+    ).rejects.toThrow();
   });
 });

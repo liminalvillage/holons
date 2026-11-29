@@ -12,21 +12,30 @@ import {
 } from 'baileys';
 import {
   GroupHistories,
+  HolosphereChatBindings,
+  MembershipSync,
   SandboxAgent,
+  coreMembershipOps,
   createInProcessToolSource,
   createTranscriber,
   hostInboundImage,
   type ToolSource,
 } from '@holons/chat-ui';
+import {
+  createBotHoloSphere,
+  type BotHoloSphere,
+} from '@holons/chat-ui/runtime';
+import { deriveWhatsAppNostrKey } from '@holons/core/auth';
 import { createHolon } from '@holons/core/holons';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { resolveMediaServers } from '@holons/core/media';
-import createHoloSphere, { type BotHoloSphere } from '../createHoloSphere.js';
 import { WhatsAppConnection } from '../transport/connection.js';
 import { GroupDirectory } from '../ui/groupDirectory.js';
-import { HolosphereChatBindings } from '../ui/holonBinding.js';
-import { MembershipSync, coreMembershipOps } from '../ui/membership.js';
-import { WhatsAppUI, type IncomingMessage } from '../ui/WhatsAppUI.js';
+import {
+  PROVIDER,
+  WhatsAppUI,
+  type IncomingMessage,
+} from '../ui/WhatsAppUI.js';
 import type { WhatsAppConfig } from '../utils/config.js';
 import { log } from '../utils/logger.js';
 import { ServiceContainer } from './ServiceContainer.js';
@@ -43,11 +52,17 @@ export class WhatsAppBot {
     const c = this.container;
     const config = this.config;
     c.register('config', () => config);
-    c.register('holosphere', () => createHoloSphere(config.appName));
+    c.register('holosphere', () =>
+      createBotHoloSphere(config.appName, PROVIDER)
+    );
     c.register(
       'bindings',
       ({ holosphere }) =>
-        new HolosphereChatBindings((holosphere as BotHoloSphere).hs, log),
+        new HolosphereChatBindings(
+          (holosphere as BotHoloSphere).hs,
+          PROVIDER,
+          log
+        ),
       { dependencies: ['holosphere'] }
     );
     c.register(
@@ -64,7 +79,7 @@ export class WhatsAppBot {
       async ({ holosphere }) =>
         new MembershipSync(
           await coreMembershipOps((holosphere as BotHoloSphere).hs),
-          config.derivationSecret!,
+          id => deriveWhatsAppNostrKey(id, config.derivationSecret!).publicKey,
           log
         ),
       { dependencies: ['holosphere'] }

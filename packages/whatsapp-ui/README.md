@@ -11,16 +11,17 @@ Deploy: [`deploy/whatsapp`](../../deploy/whatsapp) (Docker, pairing-code linking
 
 | Concern | Where |
 | --- | --- |
-| Group → holon binding (record, id, who may link) | `@holons/core/sandbox` (`binding.ts`), persisted by `src/ui/holonBinding.ts` via holosphere (`__whatsapp__/chatBindings`) |
+| Group sandbox orchestration: `/help`, `/holon`, `/link`, binding/auto-found, roster sync, voice, photos, agent turn, operator DMs | `@holons/chat-ui` `ChatSandbox` (shared with the Signal bot) |
+| Group → holon binding (record, id, who may link) | `@holons/core/sandbox` (`binding.ts`), persisted by `@holons/chat-ui` `HolosphereChatBindings` via holosphere (`__whatsapp__/chatBindings`) |
 | Tool scoping: which tools exist in a group, admin tier, holon pinned server-side, cross-holon refused | `@holons/core/sandbox` (`tools.ts`), applied per message by `@holons/chat-ui` (`sandbox.ts`) |
-| Roster → membership (chat admins = holon admins, never prune wholesale, found only created holons) | `@holons/core/sandbox` (`roster.ts`), synced by `src/ui/membership.ts` through `@holons/core/protocol` |
-| Member keys | `deriveWhatsAppNostrKey` in `@holons/core/auth` (from `NOSTR_DERIVATION_SECRET`; phone numbers never leave the process) |
+| Roster → membership (chat admins = holon admins, never prune wholesale, found only created holons) | `@holons/core/sandbox` (`roster.ts`), synced by `@holons/chat-ui` `MembershipSync` through `@holons/core/protocol` |
+| Member keys | `deriveWhatsAppNostrKey` in `@holons/core/auth` (= `deriveChatMemberNostrKey('whatsapp', …)`, from `NOSTR_DERIVATION_SECRET`; phone numbers never leave the process) |
 | Plain language | `@holons/ai-ui` — `AnthropicProvider`, `runAgentLoop`, turn harness (claim/write checks) — run by `@holons/chat-ui`'s `SandboxAgent` (shared with the Signal bot) |
 | Tools | `@holons/mcp-ui`'s registrations over `@holons/core`, mounted in process (in-memory MCP transport) by `@holons/chat-ui` (`toolSource.ts`); the acting member is per call (AsyncLocalStorage) |
 | Voice notes | `@holons/voice-ui`'s OpenAI STT provider (via `@holons/chat-ui`) when `WHATSAPP_STT=openai`; otherwise the bot asks for text |
 | Pictures | Reply model, picture provenance, `attach_picture` / `send_qr_code`, media-host guard, inbound hosting: `@holons/chat-ui` (`media/`); image rules (types, size cap, `isMediaServerUrl`, `recordPictures`): `@holons/core/media`; WhatsApp send/receive: `src/ui/WhatsAppUI.ts` |
 | Transport | `src/transport/connection.ts` (auth state, pairing code + QR, reconnect, logout), `jid.ts`/`message.ts` (pure) |
-| Manners: mention gating, DM gating | `src/ui/gating.ts` |
+| Manners: mention gating, DM gating | `src/ui/gating.ts` (WhatsApp addressing) + `@holons/chat-ui` (shared rules) |
 | Routing | `src/ui/WhatsAppUI.ts`; wiring in `src/core/WhatsAppBot.ts` (ServiceContainer) |
 
 Rules enforced on every group message:

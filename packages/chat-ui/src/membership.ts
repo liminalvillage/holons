@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 /**
- * WhatsApp participants -> holon members, through core. Each participant
- * gets a member key derived server-side from NOSTR_DERIVATION_SECRET (the
+ * Chat participants -> holon members, through core. Each participant gets a
+ * member key derived server-side from NOSTR_DERIVATION_SECRET by the
+ * transport's rule (`deriveWhatsAppNostrKey`, `deriveSignalNostrKey` — the
  * same secret the Telegram bot derives its members' keys from); their phone
- * number or LID never leaves this process, only the derived pubkey does.
- * The group's roster is written into the holon's signed member log with
- * `syncMembersLog`, under the rules in `@holons/core/sandbox` (never pruned
- * wholesale; founded only for holons the bot created). A participant who
- * leaves is unseated one by one.
+ * number, LID or ACI never leaves this process, only the derived pubkey
+ * does. The group's roster is written into the holon's signed member log
+ * with `syncMembersLog`, under the rules in `@holons/core/sandbox` (never
+ * pruned wholesale; founded only for holons the bot created). A participant
+ * who leaves is unseated one by one.
  */
-import { deriveWhatsAppNostrKey } from '@holons/core/auth';
 import {
   desiredRoster,
   rosterSyncOptions,
   type ChatBinding,
   type ChatParticipant,
 } from '@holons/core/sandbox';
-import type { Log } from '../utils/logger.js';
+import type { Log } from './types.js';
 
 type Role = 'admin' | 'member';
 
@@ -61,13 +61,14 @@ export async function coreMembershipOps(hs: any): Promise<MembershipOps> {
 export class MembershipSync {
   constructor(
     private readonly ops: MembershipOps,
-    private readonly derivationSecret: string,
+    /** The transport's key rule: participant id -> member pubkey. */
+    private readonly keyOf: (participantId: string) => string,
     private readonly log?: Log
   ) {}
 
-  /** A participant's member pubkey (stable per WhatsApp account). */
+  /** A participant's member pubkey (stable per chat account). */
   memberKey(p: Pick<ChatParticipant, 'id'>): string {
-    return deriveWhatsAppNostrKey(p.id, this.derivationSecret).publicKey;
+    return this.keyOf(p.id);
   }
 
   /** The participant's role in the holon's signed log, if seated. */

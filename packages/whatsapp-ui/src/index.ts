@@ -6,11 +6,11 @@
  */
 import { loadConfig } from './utils/config.js'; // loads .env before anything reads process.env
 import { WhatsAppBot } from './core/WhatsAppBot.js';
-import { setupGlobalErrorHandlers } from './utils/errorHandler.js';
+import { setupGlobalErrorHandlers } from '@holons/chat-ui/runtime';
 import { log } from './utils/logger.js';
 
 async function start(): Promise<void> {
-  setupGlobalErrorHandlers();
+  setupGlobalErrorHandlers(log);
   log.info('Starting Holons WhatsApp bot');
   const bot = new WhatsAppBot(loadConfig());
   await bot.init();
