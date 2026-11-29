@@ -50,7 +50,8 @@ export class GroupDirectory {
    */
   async fresh(jid: string, maxAgeMs: number): Promise<GroupInfo | null> {
     const hit = this.cache.get(jid);
-    if (hit && this.now() - hit.fetchedAt <= maxAgeMs) return hit;
+    if (hit && maxAgeMs > 0 && this.now() - hit.fetchedAt <= maxAgeMs)
+      return hit;
     const next = await this.refresh(jid);
     return next && next !== hit ? next : null;
   }

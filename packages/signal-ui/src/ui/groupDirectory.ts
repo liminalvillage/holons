@@ -144,7 +144,7 @@ export class SignalGroupDirectory {
    * when the re-read fails: a write is never let through on a stale roster.
    */
   async fresh(id: string, maxAgeMs: number): Promise<SignalGroup | null> {
-    if (this.now() - this.lastFetch > maxAgeMs) {
+    if (maxAgeMs <= 0 || this.now() - this.lastFetch > maxAgeMs) {
       const before = this.lastFetch;
       await this.refresh(true);
       if (this.lastFetch === before) return null;
