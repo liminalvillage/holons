@@ -9,6 +9,8 @@ import {
   deriveNostrKeyFromEntropy,
   deriveTelegramNostrKey,
   deriveWhatsAppNostrKey,
+  deriveSignalNostrKey,
+  deriveChatMemberNostrKey,
   entropyFromBytes,
   IDENTITY_PROVIDER_CONTEXT,
   ETH_IDENTITY_MESSAGE,
@@ -108,6 +110,35 @@ describe('deriveWhatsAppNostrKey', () => {
     expect(deriveWhatsAppNostrKey('42', 'short').publicKey).toMatch(/^[0-9a-f]{64}$/);
     expect(() => deriveWhatsAppNostrKey('42', '')).toThrow(/NOSTR_DERIVATION_SECRET/);
     expect(() => deriveWhatsAppNostrKey('  ', secret)).toThrow(/member id/);
+  });
+});
+
+describe('deriveChatMemberNostrKey / deriveSignalNostrKey', () => {
+  const secret = 'a-sufficiently-long-derivation-secret';
+  const aci = '0b1f6e2a-5c3d-4e7f-9a8b-1c2d3e4f5a6b';
+
+  it('keeps WhatsApp keys exactly as they were (frozen)', () => {
+    // Pinned before the generalisation: a change here rotates every WhatsApp member key.
+    expect(deriveWhatsAppNostrKey('12345@lid', 'pin-secret-for-tests').publicKey).toBe(
+      'a6721d2024e6b524528683377a8b18092ebe260e9de17b5c06074cdb3caa4381',
+    );
+    expect(deriveChatMemberNostrKey('whatsapp', '42', secret)).toEqual(deriveWhatsAppNostrKey('42', secret));
+  });
+
+  it('derives Signal keys from the ACI, case-insensitively, separated from WhatsApp', () => {
+    const k = deriveSignalNostrKey(aci, secret);
+    expect(k.publicKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(deriveSignalNostrKey(aci.toUpperCase(), secret)).toEqual(k);
+    expect(deriveChatMemberNostrKey('signal', aci, secret)).toEqual(k);
+    expect(deriveChatMemberNostrKey('whatsapp', aci, secret).publicKey).not.toBe(k.publicKey);
+    expect(deriveSignalNostrKey('1b1f6e2a-5c3d-4e7f-9a8b-1c2d3e4f5a6b', secret).publicKey).not.toBe(k.publicKey);
+  });
+
+  it('refuses a bad surface, an empty id or secret', () => {
+    expect(() => deriveChatMemberNostrKey('Signal', aci, secret)).toThrow(/surface/);
+    expect(() => deriveChatMemberNostrKey('', aci, secret)).toThrow(/surface/);
+    expect(() => deriveSignalNostrKey(' ', secret)).toThrow(/member id/);
+    expect(() => deriveSignalNostrKey(aci, '')).toThrow(/NOSTR_DERIVATION_SECRET/);
   });
 });
 
