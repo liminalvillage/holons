@@ -8,6 +8,7 @@ import {
   deriveIdentityProviderKey,
   deriveNostrKeyFromEntropy,
   deriveTelegramNostrKey,
+  deriveWhatsAppNostrKey,
   entropyFromBytes,
   IDENTITY_PROVIDER_CONTEXT,
   ETH_IDENTITY_MESSAGE,
@@ -84,6 +85,29 @@ describe('deriveIdentityProviderKey', () => {
 
   it('refuses an empty secret', () => {
     expect(() => deriveIdentityProviderKey('')).toThrow(/NOSTR_DERIVATION_SECRET/);
+  });
+});
+
+describe('deriveWhatsAppNostrKey', () => {
+  const secret = 'a-sufficiently-long-derivation-secret';
+
+  it('is stable per member and differs between members', () => {
+    const a = deriveWhatsAppNostrKey('12345@lid', secret);
+    expect(a).toEqual(deriveWhatsAppNostrKey('12345@lid', secret));
+    expect(a.publicKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(deriveWhatsAppNostrKey('67890@lid', secret).publicKey).not.toBe(a.publicKey);
+  });
+
+  it('is domain-separated from Telegram member keys and the provider key', () => {
+    const wa = deriveWhatsAppNostrKey('42', secret).publicKey;
+    expect(deriveTelegramNostrKey(42, secret).publicKey).not.toBe(wa);
+    expect(deriveIdentityProviderKey(secret).publicKey).not.toBe(wa);
+  });
+
+  it('works with a short secret and refuses an empty secret or id', () => {
+    expect(deriveWhatsAppNostrKey('42', 'short').publicKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => deriveWhatsAppNostrKey('42', '')).toThrow(/NOSTR_DERIVATION_SECRET/);
+    expect(() => deriveWhatsAppNostrKey('  ', secret)).toThrow(/member id/);
   });
 });
 

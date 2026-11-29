@@ -128,6 +128,30 @@ export function deriveShiftCoordinatorKey(derivationSecret: string): DerivedNost
 }
 
 /**
+ * Context prefix for WhatsApp member keys. Frozen: changing it rotates the
+ * key of every member a WhatsApp group ever seated.
+ */
+export const WHATSAPP_MEMBER_CONTEXT = 'whatsapp';
+
+/**
+ * Derive the Nostr keypair for a WhatsApp group participant from the
+ * server-held `NOSTR_DERIVATION_SECRET`. `memberId` is the transport's stable
+ * account id (the WhatsApp LID when known, else the phone-number user part);
+ * it never leaves the server — only the derived pubkey is written to relays,
+ * so no phone number ends up in a signed public event.
+ *
+ * key = HMAC-SHA256(secret, "<prefix>:whatsapp:<id>") via
+ * `deriveNostrKeyFromEntropy` — prefixed, so it is domain-separated from the
+ * (unprefixed) Telegram member keys under the same secret.
+ */
+export function deriveWhatsAppNostrKey(memberId: string, derivationSecret: string): DerivedNostrKey {
+  if (!derivationSecret) throw new Error('NOSTR_DERIVATION_SECRET is not configured');
+  const id = String(memberId ?? '').trim();
+  if (!id) throw new Error('deriveWhatsAppNostrKey: a member id is required');
+  return deriveNostrKeyFromEntropy(sha256(enc.encode(derivationSecret)), `${WHATSAPP_MEMBER_CONTEXT}:${id}`);
+}
+
+/**
  * Derive the Nostr keypair for a Telegram user from the server-held
  * `NOSTR_DERIVATION_SECRET`. This is the SAME rule the web login uses, so the
  * bot can sign on a member's behalf under the pubkey they get when they log

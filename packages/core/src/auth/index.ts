@@ -41,7 +41,9 @@ export {
   deriveNostrKeyFromEntropy,
   deriveShiftCoordinatorKey,
   deriveTelegramNostrKey,
+  deriveWhatsAppNostrKey,
   entropyFromBytes,
+  WHATSAPP_MEMBER_CONTEXT,
   type DerivedNostrKey,
 } from './derive.js';
 
