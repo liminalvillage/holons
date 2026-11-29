@@ -157,13 +157,14 @@ function diffOf(kind: ChangeKind, before: Quest | null, after: Quest): FieldDiff
     out.push({ field: 'title', before: null, after: after.title });
     if (after.description) out.push({ field: 'description', before: null, after: after.description });
     if (after.category) out.push({ field: 'category', before: null, after: after.category });
+    if (after.picture) out.push({ field: 'picture', before: null, after: after.picture });
     if (after.when) out.push({ field: 'schedule', before: null, after: scheduleLabel(after) });
     const people = names(after);
     if (people.length) out.push({ field: 'participants', before: [], after: people });
     return out;
   }
   const b = before as Quest;
-  for (const f of ['title', 'description', 'category'] as const) {
+  for (const f of ['title', 'description', 'category', 'picture'] as const) {
     if ((b[f] ?? '') !== (after[f] ?? '')) out.push({ field: f, before: b[f] ?? '', after: after[f] ?? '' });
   }
   const sb = scheduleLabel(b);
