@@ -10,6 +10,7 @@
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { loadChatConfig, type ChatConfig } from '@holons/chat-ui/runtime';
 import { parsePhoneList, phoneDigits } from '../transport/jid.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -28,8 +29,13 @@ export interface WhatsAppConfig {
   readonly qrFile: string | null;
   /** Link by pairing code (default when a phone is set) or QR only. */
   readonly usePairingCode: boolean;
-  /** Found a holon for a group on first contact (else groups must be linked). */
+  /**
+   * Found a holon for a group on first contact (else groups must be linked).
+   * Default false: CHAT_AUTO_CREATE_HOLONS, or WHATSAPP_AUTO_CREATE to override.
+   */
   readonly autoCreate: boolean;
+  /** Settings shared by the chat bots (CHAT_*). */
+  readonly chat: ChatConfig;
   /** Reply in groups only when @mentioned or replied to. */
   readonly requireMention: boolean;
   /** Holosphere application namespace. */
@@ -59,13 +65,15 @@ export function loadConfig(
   env: NodeJS.ProcessEnv = process.env
 ): WhatsAppConfig {
   const phone = phoneDigits(env.WHATSAPP_PHONE ?? '');
+  const chat = loadChatConfig(env, 'WHATSAPP');
   return {
+    chat,
     phone,
     admins: parsePhoneList(env.WHATSAPP_ADMINS),
     authDir: env.WHATSAPP_AUTH_DIR?.trim() || './whatsapp-auth',
     qrFile: env.WHATSAPP_QR_FILE?.trim() || null,
     usePairingCode: flag(env.WHATSAPP_PAIRING_CODE, Boolean(phone)),
-    autoCreate: flag(env.WHATSAPP_AUTO_CREATE, true),
+    autoCreate: chat.autoFound.enabled,
     requireMention: flag(env.WHATSAPP_REQUIRE_MENTION, true),
     appName: env.HOLONS_APP || env.APPNAME || 'Holons',
     derivationSecret: env.NOSTR_DERIVATION_SECRET?.trim() || null,

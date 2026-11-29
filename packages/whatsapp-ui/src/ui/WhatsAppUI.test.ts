@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GroupHistories,
   HolosphereChatBindings,
+  HolosphereLinkCodes,
   MembershipSync,
   type ChatReply,
   type HostOutcome,
@@ -17,6 +18,7 @@ import {
   WhatsAppUI,
   type IncomingMessage,
   type SocketLike,
+  type WhatsAppUIDeps,
 } from './WhatsAppUI.js';
 
 const BOT_PN = '393515758241';
@@ -51,6 +53,7 @@ function setup(
     answer?: (input: ReplyInput) => ChatReply;
     hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
     fetch?: typeof fetch;
+    extra?: Partial<WhatsAppUIDeps>;
   } = {}
 ) {
   const groups = new Map<string, RawGroupMetadata>([
@@ -139,6 +142,7 @@ function setup(
           async () => new Response(PNG_BYTES as unknown as BodyInit)
         ) as unknown as typeof fetch),
     },
+    ...opts.extra,
   });
   ui.attach(sock);
   return {
@@ -491,5 +495,57 @@ describe('WhatsAppUI — pictures', () => {
     expect(t.replies[0].pictures).toEqual([
       { failed: 'the picture server did not take it' },
     ]);
+  });
+});
+
+describe('WhatsAppUI — safety follow-ups', () => {
+  const adaKey = deriveWhatsAppNostrKey(ADA, 'secret').publicKey;
+
+  it('refuses a write when the sender left after their message was accepted', async () => {
+    let checks: boolean[] = [];
+    const t = setup({
+      extra: { memberRecheckMs: 0 },
+      answer: () => ({ text: 'ok', images: [] }),
+    });
+    t.agent.reply.mockImplementation(async (input: ReplyInput) => {
+      // BO leaves while the agent is thinking; the write-time check re-reads.
+      t.groups.set(G1, group(G1, 'Orto comune', [[ADA, true]]));
+      checks = [await input.stillMember!()];
+      return { text: 'ok', images: [] };
+    });
+    await t.ui.handleMessage(groupMsg(G1, BO, 'add a task'));
+    expect(checks).toEqual([false]);
+  });
+
+  it('sends a link code privately to the holon admin who asked', async () => {
+    const t = setup({
+      roles: new Map([
+        ['bot', 'admin'],
+        [adaKey, 'admin'],
+      ]),
+      extra: {
+        linkCodes: new HolosphereLinkCodes(memoryStore()),
+        linkSecret: 'secret',
+      },
+    });
+    await t.ui.handleMessage(groupMsg(G1, ADA, 'hello')); // founds the holon
+    t.sent.length = 0;
+    await t.ui.handleMessage(groupMsg(G1, ADA, '/linkcode'));
+    const dmToAda = t.sent.find(s => s.jid === ADA);
+    expect(dmToAda?.text).toMatch(/[A-Z2-9]{4}-[A-Z2-9]{4}/);
+    expect(t.sent.find(s => s.jid === G1)?.text).toMatch(/private message/);
+  });
+
+  it('lets operators list every group the bot is in, linked or not', async () => {
+    const t = setup({
+      autoCreate: false,
+      extra: {
+        listGroups: async () => [group(G2, 'Cucina', [[BO, true]])],
+      },
+    });
+    await t.ui.handleMessage(dm(`${OPERATOR_PN}@s.whatsapp.net`, 'groups'));
+    expect(t.sent[0].text).toMatch(/1\. Cucina → not linked/);
+    await t.ui.handleMessage(dm(`${OPERATOR_PN}@s.whatsapp.net`, 'create 1'));
+    expect(t.sent[1].text).toMatch(/Founded holon \*holon_new1\* for Cucina/);
   });
 });

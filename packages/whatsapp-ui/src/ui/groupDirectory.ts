@@ -27,6 +27,9 @@ export interface GroupInfo {
 
 export type FetchGroupMetadata = (jid: string) => Promise<RawGroupMetadata>;
 
+/** A phone-number JID's LID JID, when WhatsApp has told us (Baileys' LID mapping). */
+export type ResolveLid = (pnJid: string) => Promise<string | null | undefined>;
+
 /** Safety-net refresh even without participant events. */
 export const GROUP_TTL_MS = 15 * 60 * 1000;
 
@@ -37,8 +40,45 @@ export class GroupDirectory {
   constructor(
     private readonly fetch: FetchGroupMetadata,
     private readonly log?: Log,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly resolveLid?: ResolveLid
   ) {}
+
+  /**
+   * Cached group info no older than `maxAgeMs` (re-read otherwise). Null
+   * when the re-read fails: a write is never let through on a stale roster.
+   */
+  async fresh(jid: string, maxAgeMs: number): Promise<GroupInfo | null> {
+    const hit = this.cache.get(jid);
+    if (hit && this.now() - hit.fetchedAt <= maxAgeMs) return hit;
+    const next = await this.refresh(jid);
+    return next && next !== hit ? next : null;
+  }
+
+  /**
+   * Give participants addressed only by phone number their LID, so every
+   * person has one stable id (and one member key) whichever way a group
+   * addresses them. Unknown mappings are left as they are.
+   */
+  async withLids(raw: RawGroupMetadata): Promise<RawGroupMetadata> {
+    if (!this.resolveLid) return raw;
+    const participants = await Promise.all(
+      (raw.participants ?? []).map(async p => {
+        if (p.lid || String(p.id).endsWith('@lid')) return p;
+        const pn = p.phoneNumber ?? p.id;
+        if (!/@s\.whatsapp\.net$/.test(String(pn))) return p;
+        try {
+          const lid = await this.resolveLid!(String(pn));
+          return lid && String(lid).endsWith('@lid')
+            ? { ...p, lid: String(lid) }
+            : p;
+        } catch {
+          return p;
+        }
+      })
+    );
+    return { ...raw, participants };
+  }
 
   /** Cached group info, fetched when missing or stale. Null when unreadable. */
   async get(jid: string): Promise<GroupInfo | null> {
@@ -58,7 +98,7 @@ export class GroupDirectory {
     if (pending) return pending;
     const run = (async () => {
       try {
-        return this.store(await this.fetch(jid));
+        return this.store(await this.withLids(await this.fetch(jid)));
       } catch (err) {
         this.log?.warn('Could not read group metadata', { error: String(err) });
         // A stale roster beats none for reads; the sender check stays strict

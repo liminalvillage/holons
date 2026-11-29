@@ -19,6 +19,7 @@ import {
   createInProcessToolSource,
   createTranscriber,
   hostInboundImage,
+  HolosphereLinkCodes,
   type ToolSource,
 } from '@holons/chat-ui';
 import {
@@ -30,7 +31,7 @@ import { createHolon } from '@holons/core/holons';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { resolveMediaServers } from '@holons/core/media';
 import { WhatsAppConnection } from '../transport/connection.js';
-import { GroupDirectory } from '../ui/groupDirectory.js';
+import { GroupDirectory, type RawGroupMetadata } from '../ui/groupDirectory.js';
 import {
   PROVIDER,
   WhatsAppUI,
@@ -68,19 +69,41 @@ export class WhatsAppBot {
     c.register(
       'directory',
       () =>
-        new GroupDirectory(async jid => {
-          if (!this.socket) throw new Error('WhatsApp is not connected');
-          return this.socket.groupMetadata(jid);
-        }, log)
+        new GroupDirectory(
+          async jid => {
+            if (!this.socket) throw new Error('WhatsApp is not connected');
+            return this.socket.groupMetadata(jid);
+          },
+          log,
+          Date.now,
+          // PN → LID through Baileys' mapping: one key per person.
+          async pn => {
+            const repo = (this.socket as any)?.signalRepository?.lidMapping;
+            return repo?.getLIDForPN ? repo.getLIDForPN(pn) : null;
+          }
+        )
     );
-    c.register('histories', () => new GroupHistories());
+    c.register(
+      'histories',
+      () =>
+        new GroupHistories({
+          dir: config.chat.historyDir,
+          namespace: PROVIDER,
+          ttlMs: config.chat.historyTtlMs,
+          maxMessages: config.chat.historyMaxMessages,
+          onError: err =>
+            log.warn('Group history file error', { error: String(err) }),
+        })
+    );
     c.register(
       'membership',
       async ({ holosphere }) =>
         new MembershipSync(
           await coreMembershipOps((holosphere as BotHoloSphere).hs),
           id => deriveWhatsAppNostrKey(id, config.derivationSecret!).publicKey,
-          log
+          log,
+          // Members seated under a phone-number key move to their LID key.
+          { migrateAliasKeys: true }
         ),
       { dependencies: ['holosphere'] }
     );
@@ -106,12 +129,17 @@ export class WhatsAppBot {
           model: config.model,
           timeZone: config.timeZone,
           dashboardUrl: config.dashboardUrl,
+          autoAttachPictures: config.chat.autoAttachPictures,
+          boards: config.chat.boards,
           log,
         }),
       { dependencies: ['tools', 'histories'] }
     );
     c.register('transcriber', () =>
-      createTranscriber(config.stt, process.env.OPENAI_API_KEY)
+      createTranscriber(config.stt, process.env.OPENAI_API_KEY, {
+        ffmpeg: config.chat.ffmpeg,
+        onWarning: (message, meta) => log.warn(message, meta),
+      })
     );
     c.register(
       'ui',
@@ -122,7 +150,17 @@ export class WhatsAppBot {
         return new WhatsAppUI({
           admins: config.admins,
           requireMention: config.requireMention,
-          autoCreate: config.autoCreate,
+          autoFound: config.chat.autoFound,
+          linkCodes: new HolosphereLinkCodes(h.hs, log),
+          linkSecret: config.derivationSecret,
+          linkCodeTtlMs: config.chat.linkCodeTtlMs,
+          memberRecheckMs: config.chat.memberRecheckMs,
+          listGroups: async () => {
+            if (!this.socket) return [];
+            return Object.values(
+              await this.socket.groupFetchAllParticipating()
+            ) as unknown as RawGroupMetadata[];
+          },
           bindings: deps.bindings as HolosphereChatBindings,
           directory: deps.directory as GroupDirectory,
           histories: deps.histories as GroupHistories,

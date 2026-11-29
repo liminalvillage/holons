@@ -18,7 +18,11 @@
  * media-host guard in `@holons/chat-ui`; anything that cannot be sent
  * falls back to a link in the text.
  */
-import { findParticipant, type ChatParticipant } from '@holons/core/sandbox';
+import {
+  findParticipant,
+  type AutoFoundPolicy,
+  type ChatParticipant,
+} from '@holons/core/sandbox';
 import {
   ChatSandbox,
   isDirectMessageAllowed,
@@ -30,6 +34,8 @@ import {
   type GroupHistories,
   type HostOutcome,
   type InboundPicture,
+  type KnownChat,
+  type LinkCodeStore,
   type MediaFetchOptions,
   type MembershipSync,
   type ReplyInput,
@@ -96,7 +102,18 @@ export const MAX_CAPTION_CHARS = 1000;
 export interface WhatsAppUIDeps {
   admins: ReadonlySet<string>;
   requireMention: boolean;
-  autoCreate: boolean;
+  /** Legacy switch for `autoFound: { enabled }`. */
+  autoCreate?: boolean;
+  /** Automatic founding policy (default: off). */
+  autoFound?: AutoFoundPolicy;
+  /** Cross-app link codes and the secret their hash is keyed with. */
+  linkCodes?: LinkCodeStore;
+  linkSecret?: string | null;
+  linkCodeTtlMs?: number;
+  /** Max roster age before a write; older rosters are re-read (default 60 s). */
+  memberRecheckMs?: number;
+  /** Every group the bot is in (Baileys `groupFetchAllParticipating`). */
+  listGroups?: () => Promise<RawGroupMetadata[]>;
   bindings: ChatBindingStore;
   directory: GroupDirectory;
   histories: GroupHistories;
@@ -126,7 +143,14 @@ export class WhatsAppUI {
       provider: PROVIDER,
       surface: 'WhatsApp',
       bold: t => `*${t}*`,
-      autoCreate: deps.autoCreate,
+      ...(deps.autoFound
+        ? { autoFound: deps.autoFound }
+        : { autoCreate: deps.autoCreate ?? false }),
+      ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
+      linkSecret: deps.linkSecret ?? null,
+      ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
+      sendPrivate: (p, text) => this.sendPrivate(p, text),
+      listChats: () => this.listChats(),
       bindings: deps.bindings,
       histories: deps.histories,
       membership: deps.membership,
@@ -232,12 +256,68 @@ export class WhatsAppUI {
       senderName: msg.pushName ?? undefined,
       isOperator: isDirectMessageAllowed(senderIds, this.deps.admins),
       text,
+      stillMember: () => this.stillMember(jid, senderIds),
       ...(isVoiceNote(msg.message)
         ? { voice: () => this.transcribe(msg) }
         : {}),
       pictures: () => this.inboundPictures(msg),
     });
     if (reply) await this.send(jid, msg, reply);
+  }
+
+  /**
+   * Whether the sender is still in the group, from a roster at most
+   * `memberRecheckMs` old (re-read from WhatsApp otherwise).
+   */
+  private async stillMember(
+    jid: string,
+    senderIds: string[]
+  ): Promise<boolean> {
+    const group = await this.deps.directory.fresh(
+      jid,
+      this.deps.memberRecheckMs ?? 60_000
+    );
+    return Boolean(group && findParticipant(group.participants, senderIds));
+  }
+
+  /** A private message to a participant (a link code). */
+  private async sendPrivate(
+    p: ChatParticipant,
+    text: string
+  ): Promise<boolean> {
+    if (!this.sock) return false;
+    const jid = p.id.endsWith('@lid')
+      ? p.id
+      : /^\d+$/.test(p.id)
+        ? `${p.id}@s.whatsapp.net`
+        : null;
+    if (!jid) return false;
+    try {
+      await this.sock.sendMessage(jid, { text });
+      return true;
+    } catch (err) {
+      this.deps.log?.warn('Could not send a private message', {
+        error: String(err),
+      });
+      return false;
+    }
+  }
+
+  /** The groups the bot is in, for the operator surface. */
+  private async listChats(): Promise<KnownChat[]> {
+    if (!this.deps.listGroups) return [];
+    const raw = await this.deps.listGroups();
+    const enriched = await Promise.all(
+      raw.map(g => this.deps.directory.withLids(g))
+    );
+    return enriched.map(g => {
+      const info = this.deps.directory.store(g);
+      return {
+        chatId: info.id,
+        chatName: info.subject,
+        participants: info.participants,
+      };
+    });
   }
 
   /** The photo sent with the message, or the one it replies to, hosted. */
@@ -281,7 +361,9 @@ export class WhatsAppUI {
   }
 
   private async onGroupJoined(raw: RawGroupMetadata): Promise<void> {
-    const group = this.deps.directory.store(raw);
+    const group = this.deps.directory.store(
+      await this.deps.directory.withLids(raw)
+    );
     await this.sandbox.groupJoined(group.id, group.subject, group.participants);
   }
 
