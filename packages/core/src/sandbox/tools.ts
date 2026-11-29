@@ -8,6 +8,8 @@
 // call's input is pinned to the bound holon. Transport-neutral: any UI that
 // runs an agent per chat applies the same rules.
 
+import { attributeToolCall } from './actor.js';
+
 /** A tool as the agent sees it: name, description, JSON Schema input. */
 export interface SandboxTool {
   name: string;
@@ -131,6 +133,11 @@ export function classifySandboxTool(tool: SandboxTool): SandboxToolClass {
 export interface SandboxActor {
   /** The caller is an admin of the chat (and so of its holon). */
   isAdmin: boolean;
+  /**
+   * The caller's member key. When given, the acting person a call names is
+   * checked and filled (`attributeToolCall`): members act for themselves.
+   */
+  id?: string;
 }
 
 /**
@@ -215,5 +222,6 @@ export function scopeToolCall(
   for (const f of cls.holonParams) args[f] = holon;
   for (const f of Object.keys(properties(tool.inputSchema))) if (PRIVILEGE_FIELD.test(f)) args[f] = actor.isAdmin;
   for (const f of Object.keys(args)) if (PRIVILEGE_FIELD.test(f) && !(f in properties(tool.inputSchema))) delete args[f];
+  if (actor.id) return attributeToolCall(tool, args, { id: actor.id, isAdmin: actor.isAdmin });
   return { ok: true, input: args };
 }
