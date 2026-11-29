@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+/**
+ * Top-level WhatsApp bot lifecycle: wire the services (ServiceContainer, as
+ * in the Discord and Telegram bots), open the WhatsApp link, and attach the
+ * UI to every socket the link produces.
+ */
+import {
+  downloadMediaMessage,
+  type GroupMetadata,
+  type WASocket,
+} from 'baileys';
+import { createHolon } from '@holons/core/holons';
+import { signerFromSecretKey } from '@holons/core/holosphere';
+import { SandboxAgent } from '../ai/agent.js';
+import {
+  createInProcessToolSource,
+  type ToolSource,
+} from '../ai/toolSource.js';
+import { createTranscriber } from '../ai/voice.js';
+import createHoloSphere, { type BotHoloSphere } from '../createHoloSphere.js';
+import { WhatsAppConnection } from '../transport/connection.js';
+import { GroupDirectory } from '../ui/groupDirectory.js';
+import { GroupHistories } from '../ui/history.js';
+import { HolosphereChatBindings } from '../ui/holonBinding.js';
+import { MembershipSync, coreMembershipOps } from '../ui/membership.js';
+import { WhatsAppUI, type IncomingMessage } from '../ui/WhatsAppUI.js';
+import type { WhatsAppConfig } from '../utils/config.js';
+import { log } from '../utils/logger.js';
+import { ServiceContainer } from './ServiceContainer.js';
+
+export class WhatsAppBot {
+  readonly container = new ServiceContainer();
+  private connection: WhatsAppConnection | null = null;
+  private socket: WASocket | null = null;
+
+  constructor(private readonly config: WhatsAppConfig) {}
+
+  /** Register every service; nothing runs until `init()`. */
+  register(): void {
+    const c = this.container;
+    const config = this.config;
+    c.register('config', () => config);
+    c.register('holosphere', () => createHoloSphere(config.appName));
+    c.register(
+      'bindings',
+      ({ holosphere }) =>
+        new HolosphereChatBindings((holosphere as BotHoloSphere).hs, log),
+      { dependencies: ['holosphere'] }
+    );
+    c.register(
+      'directory',
+      () =>
+        new GroupDirectory(async jid => {
+          if (!this.socket) throw new Error('WhatsApp is not connected');
+          return this.socket.groupMetadata(jid);
+        }, log)
+    );
+    c.register('histories', () => new GroupHistories());
+    c.register(
+      'membership',
+      async ({ holosphere }) =>
+        new MembershipSync(
+          await coreMembershipOps((holosphere as BotHoloSphere).hs),
+          config.derivationSecret!,
+          log
+        ),
+      { dependencies: ['holosphere'] }
+    );
+    c.register(
+      'tools',
+      ({ holosphere }) => {
+        const h = holosphere as BotHoloSphere;
+        return createInProcessToolSource({
+          holosphere: h.hs,
+          signerSecret: h.privateKey,
+        });
+      },
+      { dependencies: ['holosphere'] }
+    );
+    c.register(
+      'agent',
+      ({ tools, histories }) =>
+        new SandboxAgent({
+          source: tools as ToolSource,
+          histories: histories as GroupHistories,
+          model: config.model,
+          timeZone: config.timeZone,
+          log,
+        }),
+      { dependencies: ['tools', 'histories'] }
+    );
+    c.register('transcriber', () =>
+      createTranscriber(config.stt, process.env.OPENAI_API_KEY)
+    );
+    c.register(
+      'ui',
+      deps => {
+        const h = deps.holosphere as BotHoloSphere;
+        const signer = signerFromSecretKey(h.privateKey);
+        return new WhatsAppUI({
+          admins: config.admins,
+          requireMention: config.requireMention,
+          autoCreate: config.autoCreate,
+          bindings: deps.bindings as HolosphereChatBindings,
+          directory: deps.directory as GroupDirectory,
+          histories: deps.histories as GroupHistories,
+          membership: deps.membership as MembershipSync,
+          agent: deps.agent as SandboxAgent,
+          transcriber: deps.transcriber as Awaited<
+            ReturnType<typeof createTranscriber>
+          >,
+          createHolon: async name =>
+            (await createHolon(h.hs, signer, { appName: config.appName, name }))
+              .holon,
+          download: msg =>
+            downloadMediaMessage(
+              msg as Parameters<typeof downloadMediaMessage>[0],
+              'buffer',
+              {}
+            ),
+          phoneForLid: async jid => {
+            const repo = (this.socket as any)?.signalRepository?.lidMapping;
+            return repo?.getPNForLID ? repo.getPNForLID(jid) : null;
+          },
+          log,
+        });
+      },
+      {
+        dependencies: [
+          'holosphere',
+          'bindings',
+          'directory',
+          'histories',
+          'membership',
+          'agent',
+          'transcriber',
+        ],
+      }
+    );
+    c.validateDependencies();
+  }
+
+  async init(): Promise<void> {
+    const { config } = this;
+    if (!process.env.ANTHROPIC_API_KEY) {
+      throw new Error(
+        'ANTHROPIC_API_KEY is not set — the bot cannot understand messages.'
+      );
+    }
+    if (!config.derivationSecret) {
+      throw new Error(
+        'NOSTR_DERIVATION_SECRET is not set — WhatsApp members cannot get holon keys.'
+      );
+    }
+    if (config.usePairingCode && !config.phone) {
+      throw new Error(
+        'WHATSAPP_PHONE is not set — needed for the pairing code.'
+      );
+    }
+    this.register();
+    await this.container.initializeAll();
+    const ui = await this.container.get<WhatsAppUI>('ui');
+    const directory = await this.container.get<GroupDirectory>('directory');
+    const tools = await this.container.get<ToolSource>('tools');
+    log.info('Holons tools ready', { count: tools.tools.length });
+
+    this.connection = new WhatsAppConnection({
+      authDir: config.authDir,
+      phone: config.phone,
+      usePairingCode: config.usePairingCode,
+      qrFile: config.qrFile,
+      log,
+      cachedGroupMetadata: async jid =>
+        directory.peekRaw(jid) as GroupMetadata | undefined,
+      onSocket: sock => {
+        this.socket = sock;
+        ui.attach(sock as unknown as Parameters<WhatsAppUI['attach']>[0]);
+      },
+    });
+    await this.connection.start();
+    log.info('WhatsApp bot started');
+  }
+
+  async shutdown(): Promise<void> {
+    await this.connection?.stop();
+    await this.container.shutdown();
+  }
+}
+
+export type { IncomingMessage };
+export default WhatsAppBot;
