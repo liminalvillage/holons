@@ -27,6 +27,7 @@
     "@holons/mcp-ui": "workspace:*",
     "@holons/voice-ui": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@resvg/resvg-js": "^2.6.2",
     "holosphere": "workspace:*",
     "nostr-tools": "^2.17.2",
     "qrcode": "^1.5.4",
