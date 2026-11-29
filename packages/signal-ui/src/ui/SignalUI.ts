@@ -17,7 +17,13 @@
  * pictures go out as attachments on the same message, behind the media
  * guard (`@holons/chat-ui`).
  */
-import { findParticipant, type ChatParticipant } from '@holons/core/sandbox';
+import {
+  findParticipant,
+  shouldAcceptInvite,
+  type AutoFoundPolicy,
+  type ChatParticipant,
+  type InviteMode,
+} from '@holons/core/sandbox';
 import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
 import {
   ChatSandbox,
@@ -32,6 +38,8 @@ import {
   type GroupHistories,
   type HostOutcome,
   type InboundPicture,
+  type KnownChat,
+  type LinkCodeStore,
   type Log,
   type MediaFetchOptions,
   type MembershipSync,
@@ -45,9 +53,11 @@ import {
   parseReceive,
   phoneDigits,
   textWithoutBotMentions,
+  type Attachment,
   type BotIdentity,
   type SignalMessage,
 } from '../transport/envelope.js';
+import { RecentAttachments } from './recentAttachments.js';
 import { attachmentDataUri, type SignalApi } from '../transport/rest.js';
 import type { SignalGroup, SignalGroupDirectory } from './groupDirectory.js';
 
@@ -62,9 +72,23 @@ export interface SignalUIDeps {
   /** Operators: phone digits and/or ACIs. */
   admins: ReadonlySet<string>;
   requireMention: boolean;
-  autoCreate: boolean;
-  /** Accept group invitations automatically. */
-  autoJoin: boolean;
+  /** Legacy switch for `autoFound: { enabled }`. */
+  autoCreate?: boolean;
+  /** Automatic founding policy (default: off). */
+  autoFound?: AutoFoundPolicy;
+  /**
+   * Which invitations to accept: 'admins' (default: invited by an operator,
+   * or an operator admins the group), 'all', 'off'. true/false = all/off.
+   */
+  autoJoin?: InviteMode | boolean;
+  /** Cross-app link codes and the secret their hash is keyed with. */
+  linkCodes?: LinkCodeStore;
+  linkSecret?: string | null;
+  linkCodeTtlMs?: number;
+  /** Max roster age before a write; older rosters are re-read (default 60 s). */
+  memberRecheckMs?: number;
+  /** How long photos can be used by replying to them (default 30 min). */
+  attachmentCacheMs?: number;
   api: SignalApi;
   directory: SignalGroupDirectory;
   bindings: ChatBindingStore;
@@ -85,16 +109,34 @@ export class SignalUI {
   /** Last seen roster per group, to spot joins and leaves. */
   private readonly known = new Map<string, ChatParticipant[]>();
   private readonly joining = new Set<string>();
+  /** Who invited the bot into a group it has not joined (from the UPDATE message). */
+  private readonly invitedBy = new Map<string, string[]>();
+  private readonly recent: RecentAttachments;
+  private readonly inviteMode: InviteMode;
   private botAci: string | null;
   private readonly botNumber: string | null;
 
   constructor(private readonly deps: SignalUIDeps) {
     this.botAci = deps.botAci ?? null;
     this.botNumber = phoneDigits(deps.number);
+    this.recent = new RecentAttachments(deps.attachmentCacheMs ?? 30 * 60_000);
+    this.inviteMode =
+      deps.autoJoin === true
+        ? 'all'
+        : deps.autoJoin === false
+          ? 'off'
+          : (deps.autoJoin ?? 'admins');
     this.sandbox = new ChatSandbox({
       provider: PROVIDER,
       surface: 'Signal',
-      autoCreate: deps.autoCreate,
+      ...(deps.autoFound
+        ? { autoFound: deps.autoFound }
+        : { autoCreate: deps.autoCreate ?? false }),
+      ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
+      linkSecret: deps.linkSecret ?? null,
+      ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
+      sendPrivate: (p, text) => this.sendPrivate(p, text),
+      listChats: async () => this.listChats(),
       bindings: deps.bindings,
       histories: deps.histories,
       membership: deps.membership,
@@ -149,9 +191,21 @@ export class SignalUI {
     msg: SignalMessage
   ): Promise<void> {
     if (msg.groupUpdate) {
+      // An update from a group we have not joined is (normally) the
+      // invitation: remember who sent it, for the invitation policy.
+      if (!this.deps.directory.peek(groupId)?.joined) {
+        const ids = [msg.sourceUuid];
+        const d = phoneDigits(msg.sourceNumber);
+        if (d) ids.push(d);
+        this.invitedBy.set(groupId, ids);
+      }
       await this.syncGroups(true);
       if (!msg.text && !msg.attachments.length) return;
     }
+    // Remember photos (ids only) so a later reply to them can use them.
+    const photos = msg.attachments.filter(isImage);
+    if (photos.length)
+      this.recent.remember(groupId, msg.sourceUuid, msg.timestamp, photos);
     const addressed = isAddressedToBot(msg, this.bot());
     if (
       !shouldRespondInGroup({
@@ -191,12 +245,52 @@ export class SignalUI {
       senderName: msg.sourceName ?? undefined,
       isOperator: this.isOperator(msg),
       text,
+      stillMember: () => this.stillMember(groupId, msg.sourceUuid),
       ...(audio
         ? { voice: () => this.transcribe(audio.id, audio.contentType) }
         : {}),
       pictures: () => this.inboundPictures(msg),
     });
     if (reply) await this.send(group.apiId, msg, reply);
+  }
+
+  /**
+   * Whether the sender is still in the group, from a roster at most
+   * `memberRecheckMs` old — Signal pushes no leave events, so this is what
+   * keeps someone who just left from writing.
+   */
+  private async stillMember(groupId: string, aci: string): Promise<boolean> {
+    const group = await this.deps.directory.fresh(
+      groupId,
+      this.deps.memberRecheckMs ?? 60_000
+    );
+    return Boolean(group?.joined && findParticipant(group.participants, [aci]));
+  }
+
+  private async sendPrivate(
+    p: ChatParticipant,
+    text: string
+  ): Promise<boolean> {
+    try {
+      await this.deps.api.send({ recipient: p.id, message: text });
+      return true;
+    } catch (err) {
+      this.deps.log?.warn('Could not send a private message', {
+        error: String(err),
+      });
+      return false;
+    }
+  }
+
+  private listChats(): KnownChat[] {
+    return this.deps.directory
+      .all()
+      .filter(g => g.joined)
+      .map(g => ({
+        chatId: g.id,
+        chatName: g.name,
+        participants: g.participants,
+      }));
   }
 
   private isOperator(msg: SignalMessage): boolean {
@@ -243,15 +337,26 @@ export class SignalUI {
       if (seen.has(id)) continue;
       // The bot left (or was removed): forget the group (the binding stays).
       this.known.delete(id);
+      this.recent.forget(id);
       this.sandbox.forgetChat(id);
     }
   }
 
   private async maybeJoin(g: SignalGroup): Promise<void> {
-    if (!this.deps.autoJoin || this.joining.has(g.id)) return;
+    if (this.joining.has(g.id)) return;
+    const inviter = this.invitedBy.get(g.id) ?? [];
+    const accept = shouldAcceptInvite({
+      mode: this.inviteMode,
+      inviterIsOperator: isDirectMessageAllowed(inviter, this.deps.admins),
+      operatorIsGroupAdmin: g.participants.some(
+        p => p.admin && isDirectMessageAllowed([p.id], this.deps.admins)
+      ),
+    });
+    if (!accept) return;
     this.joining.add(g.id);
     try {
       await this.deps.api.joinGroup(g.apiId);
+      this.invitedBy.delete(g.id);
       this.deps.log?.info('Accepted a Signal group invitation');
     } catch (err) {
       this.deps.log?.warn('Could not accept a group invitation', {
@@ -289,9 +394,15 @@ export class SignalUI {
     }
   }
 
-  /** Photos attached to the message, hosted. */
+  /**
+   * Photos attached to the message — or, when it has none and replies to a
+   * message with photos (still remembered for this group), those — hosted.
+   */
   private async inboundPictures(msg: SignalMessage): Promise<InboundPicture[]> {
-    const images = msg.attachments.filter(isImage).slice(0, MAX_REPLY_IMAGES);
+    let source: Attachment[] = msg.attachments.filter(isImage);
+    if (!source.length && msg.quote && msg.groupId)
+      source = this.recent.find(msg.groupId, msg.quote).filter(isImage);
+    const images = source.slice(0, MAX_REPLY_IMAGES);
     if (!images.length) return [];
     if (!this.deps.hostImage)
       return [{ failed: 'pictures are not enabled on this bot' }];

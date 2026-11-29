@@ -139,6 +139,19 @@ export class SignalGroupDirectory {
     return this.inflight;
   }
 
+  /**
+   * A group from a list at most `maxAgeMs` old (re-read otherwise). Null
+   * when the re-read fails: a write is never let through on a stale roster.
+   */
+  async fresh(id: string, maxAgeMs: number): Promise<SignalGroup | null> {
+    if (this.now() - this.lastFetch > maxAgeMs) {
+      const before = this.lastFetch;
+      await this.refresh(true);
+      if (this.lastFetch === before) return null;
+    }
+    return this.groups.get(id) ?? null;
+  }
+
   /** A group by raw id, fetching the list once when unknown. */
   async get(id: string): Promise<SignalGroup | null> {
     if (!this.groups.has(id)) await this.refresh();

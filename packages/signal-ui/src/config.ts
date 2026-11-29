@@ -9,7 +9,12 @@
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { envFlag } from '@holons/chat-ui/runtime';
+import {
+  envFlag,
+  loadChatConfig,
+  type ChatConfig,
+} from '@holons/chat-ui/runtime';
+import { parseInviteMode, type InviteMode } from '@holons/core/sandbox';
 import { aciOf, parseAdminList } from './transport/envelope.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -27,9 +32,12 @@ export interface SignalConfig {
   /** Operators allowed to DM the bot: E.164 numbers and/or ACIs. */
   readonly admins: ReadonlySet<string>;
   readonly requireMention: boolean;
+  /** Found holons automatically (default false; CHAT_AUTO_CREATE_HOLONS / SIGNAL_AUTO_CREATE). */
   readonly autoCreate: boolean;
-  /** Accept group invitations automatically. */
-  readonly autoJoin: boolean;
+  /** Which group invitations to accept (SIGNAL_AUTO_JOIN, default 'admins'). */
+  readonly autoJoin: InviteMode;
+  /** Settings shared by the chat bots (CHAT_*). */
+  readonly chat: ChatConfig;
   /** Re-read group rosters this often (Signal pushes no member events). */
   readonly groupRefreshMs: number;
   readonly appName: string;
@@ -45,14 +53,16 @@ export interface SignalConfig {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SignalConfig {
   const number = env.SIGNAL_NUMBER?.trim() || null;
   const minutes = Number(env.SIGNAL_GROUP_REFRESH_MINUTES ?? '');
+  const chat = loadChatConfig(env, 'SIGNAL');
   return {
+    chat,
     number,
     botAci: aciOf(env.SIGNAL_ACI),
     apiUrl: env.SIGNAL_API_URL?.trim() || 'http://localhost:8080',
     admins: parseAdminList(env.SIGNAL_ADMINS),
     requireMention: envFlag(env.SIGNAL_REQUIRE_MENTION, true),
-    autoCreate: envFlag(env.SIGNAL_AUTO_CREATE, true),
-    autoJoin: envFlag(env.SIGNAL_AUTO_JOIN, true),
+    autoCreate: chat.autoFound.enabled,
+    autoJoin: parseInviteMode(env.SIGNAL_AUTO_JOIN, 'admins'),
     groupRefreshMs:
       (Number.isFinite(minutes) && minutes > 0 ? minutes : 10) * 60 * 1000,
     appName: env.HOLONS_APP || env.APPNAME || 'Holons',

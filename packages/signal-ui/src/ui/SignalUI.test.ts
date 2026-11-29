@@ -15,7 +15,7 @@ import { deriveSignalNostrKey } from '@holons/core/auth';
 import { MENTION_PLACEHOLDER } from '../transport/envelope.js';
 import type { RestGroup, SendRequest, SignalApi } from '../transport/rest.js';
 import { SignalGroupDirectory } from './groupDirectory.js';
-import { SignalUI } from './SignalUI.js';
+import { SignalUI, type SignalUIDeps } from './SignalUI.js';
 
 const BOT_NUMBER = '+393510000000';
 const BOT = '99999999-9999-4999-8999-999999999999';
@@ -52,6 +52,7 @@ function setup(
     hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
     transcribe?: (audio: Buffer, mime?: string) => Promise<string>;
     groups?: RestGroup[];
+    extra?: Partial<SignalUIDeps>;
   } = {}
 ) {
   let groups: RestGroup[] = opts.groups ?? [
@@ -117,6 +118,7 @@ function setup(
         async () => new Response(PNG_BYTES as unknown as BodyInit)
       ) as unknown as typeof fetch,
     },
+    ...opts.extra,
   });
   return {
     ui,
@@ -377,5 +379,132 @@ describe('SignalUI — direct messages', () => {
     expect(t.sent[0]).toMatchObject({ recipient: EVE });
     expect(t.sent[0].message).toMatch(/Orto comune → holon_new1/);
     expect(t.agent.reply).not.toHaveBeenCalled();
+  });
+});
+
+describe('SignalUI — follow-ups', () => {
+  const invited = () => [
+    restGroup('g1', 'Orto', [[ADA, true]]),
+    restGroup('g2', 'Invite', [[BO, true]], { member: false }),
+  ];
+  const updateFrame = (from: string, group: string, number?: string) => ({
+    envelope: {
+      sourceUuid: from,
+      sourceNumber: number ?? null,
+      timestamp: ++ts,
+      dataMessage: {
+        timestamp: ts,
+        groupInfo: { groupId: group, type: 'UPDATE' },
+      },
+    },
+  });
+
+  it('by default accepts invitations only from operators', async () => {
+    const t = setup({ groups: invited(), extra: { autoJoin: 'admins' } });
+    await t.ui.start();
+    expect(t.api.joinGroup).not.toHaveBeenCalled();
+    await deliver(t.ui, updateFrame(BO, 'g2'));
+    expect(t.api.joinGroup).not.toHaveBeenCalled();
+    await deliver(t.ui, updateFrame(ADA, 'g2', OPERATOR));
+    expect(t.api.joinGroup).toHaveBeenCalledWith('group.g2');
+  });
+
+  it('accepts when an operator already admins the group, never when off', async () => {
+    const opAci = '3b1f6e2a-5c3d-4e7f-9a8b-1c2d3e4f5a6b';
+    const groups = [
+      restGroup('g2', 'Invite', [[opAci, true]], { member: false }),
+    ];
+    const t = setup({
+      groups,
+      extra: { autoJoin: 'admins', admins: new Set([opAci]) },
+    });
+    await t.ui.start();
+    expect(t.api.joinGroup).toHaveBeenCalledWith('group.g2');
+    const off = setup({
+      groups,
+      extra: { autoJoin: 'off', admins: new Set([opAci]) },
+    });
+    await off.ui.start();
+    expect(off.api.joinGroup).not.toHaveBeenCalled();
+  });
+
+  it('a reply to a photo uses the full photo, not the thumbnail', async () => {
+    const hostImage = vi.fn(async () => ({ ok: true as const, url: PIC }));
+    const t = setup({ hostImage });
+    await t.ui.start();
+    const photo = groupFrame(ADA, 'look at the gate', {
+      mention: false,
+      attachments: [{ id: 'gate.jpg', contentType: 'image/jpeg', size: 10 }],
+    });
+    await deliver(t.ui, photo);
+    expect(t.agent.reply).not.toHaveBeenCalled();
+    const reply = groupFrame(BO, 'add this picture to the gate task');
+    (reply.envelope.dataMessage as Record<string, unknown>).quote = {
+      id: photo.envelope.timestamp,
+      authorUuid: ADA,
+      text: 'look at the gate',
+    };
+    await deliver(t.ui, reply);
+    expect(t.api.attachment).toHaveBeenCalledWith('gate.jpg');
+    expect(t.replies[0].pictures).toEqual([{ url: PIC }]);
+  });
+
+  it('never uses a photo from another group', async () => {
+    const hostImage = vi.fn(async () => ({ ok: true as const, url: PIC }));
+    const t = setup({
+      hostImage,
+      groups: [
+        restGroup('g1', 'Orto', [
+          [ADA, true],
+          [BO, false],
+        ]),
+        restGroup('g2', 'Other', [
+          [ADA, true],
+          [BO, false],
+        ]),
+      ],
+    });
+    await t.ui.start();
+    const photo = groupFrame(ADA, 'pic', {
+      mention: false,
+      group: 'g2',
+      attachments: [{ id: 'x.jpg', contentType: 'image/jpeg', size: 10 }],
+    });
+    await deliver(t.ui, photo);
+    const reply = groupFrame(BO, 'add this');
+    (reply.envelope.dataMessage as Record<string, unknown>).quote = {
+      id: photo.envelope.timestamp,
+      authorUuid: ADA,
+    };
+    await deliver(t.ui, reply);
+    expect(hostImage).not.toHaveBeenCalled();
+  });
+
+  it('re-checks membership right before a write', async () => {
+    const checks: boolean[] = [];
+    const t = setup({ extra: { memberRecheckMs: 0 } });
+    t.agent.reply.mockImplementation(async (input: ReplyInput) => {
+      t.setGroups([restGroup('g1', 'Orto comune', [[ADA, true]])]);
+      checks.push(await input.stillMember!());
+      return { text: 'ok', images: [] };
+    });
+    await t.ui.start();
+    await deliver(t.ui, groupFrame(BO, 'add a task'));
+    expect(checks).toEqual([false]);
+  });
+
+  it('a failed roster re-read refuses rather than trusting a stale one', async () => {
+    const checks: boolean[] = [];
+    const t = setup({ extra: { memberRecheckMs: 0 } });
+    t.agent.reply.mockImplementation(async (input: ReplyInput) => {
+      (t.api.listGroups as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error('down')
+      );
+      checks.push(await input.stillMember!());
+      return { text: 'ok', images: [] };
+    });
+    await t.ui.start();
+    await deliver(t.ui, groupFrame(ADA, 'add a task'));
+    expect(checks).toEqual([false]);
   });
 });

@@ -14,6 +14,7 @@ import {
   createInProcessToolSource,
   createTranscriber,
   hostInboundImage,
+  HolosphereLinkCodes,
   type Log,
   type ToolSource,
 } from '@holons/chat-ui';
@@ -57,7 +58,14 @@ export class SignalBot {
     const bot = await createBotHoloSphere(config.appName, PROVIDER);
     const signer = signerFromSecretKey(bot.privateKey);
     const servers = resolveMediaServers(config.mediaServers);
-    const histories = new GroupHistories();
+    const histories = new GroupHistories({
+      dir: config.chat.historyDir,
+      namespace: PROVIDER,
+      ttlMs: config.chat.historyTtlMs,
+      maxMessages: config.chat.historyMaxMessages,
+      onError: err =>
+        log.warn('Group history file error', { error: String(err) }),
+    });
     this.tools = await createInProcessToolSource({
       holosphere: bot.hs,
       signerSecret: bot.privateKey,
@@ -71,8 +79,13 @@ export class SignalBot {
       botAci: config.botAci,
       admins: config.admins,
       requireMention: config.requireMention,
-      autoCreate: config.autoCreate,
+      autoFound: config.chat.autoFound,
       autoJoin: config.autoJoin,
+      linkCodes: new HolosphereLinkCodes(bot.hs, log),
+      linkSecret: secret,
+      linkCodeTtlMs: config.chat.linkCodeTtlMs,
+      memberRecheckMs: config.chat.memberRecheckMs,
+      attachmentCacheMs: config.chat.attachmentCacheMs,
       api,
       directory,
       bindings: new HolosphereChatBindings(bot.hs, PROVIDER, log),
@@ -90,6 +103,8 @@ export class SignalBot {
         model: config.model,
         timeZone: config.timeZone,
         dashboardUrl: config.dashboardUrl,
+        autoAttachPictures: config.chat.autoAttachPictures,
+        boards: config.chat.boards,
         log,
       }),
       createHolon: async name =>
@@ -97,7 +112,11 @@ export class SignalBot {
           .holon,
       transcriber: await createTranscriber(
         config.stt,
-        process.env.OPENAI_API_KEY
+        process.env.OPENAI_API_KEY,
+        {
+          ffmpeg: config.chat.ffmpeg,
+          onWarning: (message, meta) => log.warn(message, meta),
+        }
       ),
       hostImage: config.pictures
         ? bytes => hostInboundImage(bytes, { signer, servers })

@@ -94,7 +94,12 @@ export interface SignalMessage {
   groupUpdate: boolean;
   text: string;
   mentions: Mention[];
-  quote: { authorUuid: string | null; authorNumber: string | null } | null;
+  quote: {
+    authorUuid: string | null;
+    authorNumber: string | null;
+    /** Timestamp of the quoted message (Signal's message id). */
+    timestamp: number | null;
+  } | null;
   attachments: Attachment[];
 }
 
@@ -156,6 +161,10 @@ export function parseReceive(frame: unknown): SignalMessage | null {
       ? {
           authorUuid: aciOf(data.quote.authorUuid) ?? aciOf(data.quote.author),
           authorNumber: data.quote.authorNumber ?? null,
+          timestamp:
+            Number.isFinite(Number(data.quote.id)) && Number(data.quote.id) > 0
+              ? Number(data.quote.id)
+              : null,
         }
       : null,
     attachments: (data.attachments ?? [])
