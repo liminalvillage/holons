@@ -21,10 +21,8 @@
   "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@holons/ai-ui": "workspace:*",
+    "@holons/chat-ui": "workspace:*",
     "@holons/core": "workspace:*",
-    "@holons/mcp-ui": "workspace:*",
-    "@holons/voice-ui": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
     "baileys": "^7.0.0-rc14",
     "dotenv": "^17.2.3",
     "holosphere": "workspace:*",

@@ -5,6 +5,9 @@
  * and agent loop run over the sandboxed tools, and its turn harness
  * (claim check, write check, one corrective pass) keeps the bot from saying
  * it did something it did not. No NL logic of its own lives here.
+ *
+ * The answer is a `ChatReply`: text plus the images the turn may show (see
+ * TurnMedia) — the same for every chat transport.
  */
 import {
   AnthropicProvider,
@@ -18,22 +21,41 @@ import {
   type HistoryMessage,
   type LLMProvider,
 } from '@holons/ai-ui';
-import type { SandboxActor } from '../types.js';
-import type { GroupHistories } from '../ui/history.js';
-import type { Log } from '../utils/logger.js';
-import { createSandboxSession } from './sandboxDispatch.js';
+import type { ChatReply } from './media/reply.js';
+import { TurnMedia } from './media/turnMedia.js';
+import type { GroupHistories } from './history.js';
+import { createSandboxSession } from './sandbox.js';
 import type { ToolSource } from './toolSource.js';
+import type { Log, SandboxActor } from './types.js';
 
-export const SYSTEM_PROMPT =
-  'You are the Holons assistant inside a WhatsApp group. The group is one ' +
-  'holon (a community workspace): its tasks, shopping, calendar, expenses, ' +
-  "library, roles and more. Every tool already acts on THIS group's holon; " +
-  'you cannot reach any other holon, and you never ask which holon. Call a ' +
-  'tool whenever someone asks for an action or for information; never invent ' +
-  'results, ids or members. Look records up before changing them. Reply in ' +
-  'the language the person wrote in, briefly, as plain WhatsApp text (no ' +
-  'markdown tables or headings; *bold* sparingly). If a request needs ' +
-  'something you cannot do here, say so plainly.';
+/** The system prompt for a group on one chat surface ("WhatsApp", "Signal"). */
+export function systemPrompt(surface: string): string {
+  return (
+    `You are the Holons assistant inside a ${surface} group. The group is one ` +
+    'holon (a community workspace): its tasks, shopping, calendar, expenses, ' +
+    "library, roles and more. Every tool already acts on THIS group's holon; " +
+    'you cannot reach any other holon, and you never ask which holon. Call a ' +
+    'tool whenever someone asks for an action or for information; never invent ' +
+    'results, ids or members. Look records up before changing them. Reply in ' +
+    `the language the person wrote in, briefly, as plain ${surface} text (no ` +
+    'markdown tables or headings; *bold* sparingly). If a request needs ' +
+    'something you cannot do here, say so plainly. ' +
+    'Pictures: the picture of the one record your reply is about is attached ' +
+    'automatically; use attach_picture to show specific pictures you looked up, ' +
+    'and send_qr_code to send a link as a QR code. When the member sent a ' +
+    'photo, its hosted URL is in the context: use it as the picture field when ' +
+    'they ask to add it to something. Never paste picture URLs into the text.'
+  );
+}
+
+/** Kept for callers that predate multi-surface prompts. */
+export const SYSTEM_PROMPT = systemPrompt('WhatsApp');
+
+/** A photo that came with the message. */
+export type InboundPicture =
+  | { url: string }
+  /** Received but could not be stored (why, in plain words). */
+  | { failed: string };
 
 export interface ReplyInput {
   chatId: string;
@@ -41,19 +63,30 @@ export interface ReplyInput {
   holonName?: string;
   actor: SandboxActor;
   text: string;
+  /** Photos sent with the message. */
+  pictures?: InboundPicture[];
+}
+
+export interface SandboxAgentDeps {
+  source: ToolSource;
+  histories: GroupHistories;
+  /** Chat surface named in the prompt ("WhatsApp", "Signal"). */
+  surface?: string;
+  provider?: LLMProvider;
+  model?: string;
+  timeZone: string;
+  /** Web dashboard base (DASHBOARD_ADDRESS) for links and QR codes. */
+  dashboardUrl?: string;
+  renderQr?: (text: string) => Promise<Uint8Array>;
+  log?: Log;
 }
 
 export class SandboxAgent {
-  constructor(
-    private readonly deps: {
-      source: ToolSource;
-      histories: GroupHistories;
-      provider?: LLMProvider;
-      model?: string;
-      timeZone: string;
-      log?: Log;
-    }
-  ) {}
+  private readonly system: string;
+
+  constructor(private readonly deps: SandboxAgentDeps) {
+    this.system = systemPrompt(deps.surface ?? 'WhatsApp');
+  }
 
   private provider(): LLMProvider {
     return (
@@ -68,25 +101,45 @@ export class SandboxAgent {
       dateStyle: 'full',
       timeStyle: 'short',
     }).format(now);
-    return (
+    const lines = [
       `Group holon: ${input.holonName ? `"${input.holonName}" ` : ''}(${input.holonId}). ` +
-      `Speaking: ${input.actor.name ?? 'a member'}${input.actor.isAdmin ? ' (group admin)' : ''}, ` +
-      `member id ${input.actor.id}. ` +
-      `Now: ${local} (${this.deps.timeZone}); write dates as naive local ISO timestamps.`
-    );
+        `Speaking: ${input.actor.name ?? 'a member'}${input.actor.isAdmin ? ' (group admin)' : ''}, ` +
+        `member id ${input.actor.id}. ` +
+        `Now: ${local} (${this.deps.timeZone}); write dates as naive local ISO timestamps.`,
+    ];
+    if (this.deps.dashboardUrl)
+      lines.push(
+        `Dashboard link for this holon: ${this.deps.dashboardUrl.replace(/\/+$/, '')}/${input.holonId}/`
+      );
+    for (const p of input.pictures ?? []) {
+      lines.push(
+        'url' in p
+          ? `The member attached a photo, uploaded at ${p.url} (use this URL as the picture field to add it to a record).`
+          : `The member attached a photo but it could not be stored (${p.failed}); tell them if they wanted it saved.`
+      );
+    }
+    return lines.join('\n');
   }
 
-  async reply(input: ReplyInput): Promise<string> {
+  async reply(input: ReplyInput): Promise<ChatReply> {
+    const media = new TurnMedia();
+    for (const p of input.pictures ?? [])
+      if ('url' in p) media.addInbound(p.url);
     const session = createSandboxSession({
       source: this.deps.source,
       holonId: input.holonId,
       actor: input.actor,
+      media,
+      renderQr: this.deps.renderQr,
       onToolCall: (name, outcome) =>
         this.deps.log?.debug('tool', { name, outcome }),
     });
     const provider = this.provider();
     const history = this.deps.histories.get(input.chatId);
     const preamble = this.preamble(input);
+    const said =
+      input.text ||
+      (input.pictures?.length ? '(sent a photo without a message)' : '');
 
     const run = async (prompt: string, past: HistoryMessage[]) => {
       const texts: string[] = [];
@@ -94,7 +147,7 @@ export class SandboxAgent {
         provider,
         tools: session.tools,
         dispatch: session.dispatch,
-        system: SYSTEM_PROMPT,
+        system: this.system,
         prompt,
         history: past,
         maxIterations: 8,
@@ -106,11 +159,11 @@ export class SandboxAgent {
       return texts[texts.length - 1] ?? result.text.trim();
     };
 
-    let reply = await run(`${preamble}\n\nMessage: ${input.text}`, history);
+    let reply = await run(`${preamble}\n\nMessage: ${said}`, history);
     const claimed =
       claimsCompletedAction(reply) && !hasSuccessfulWrite(session.audit);
     const dodged =
-      looksLikeActionRequest(input.text) &&
+      looksLikeActionRequest(said) &&
       !hasWriteAttempt(session.audit) &&
       !reply.trimEnd().endsWith('?');
     if (claimed || dodged) {
@@ -119,10 +172,15 @@ export class SandboxAgent {
       });
       reply = await run(
         `${preamble}\n\n${correctionPrompt(session.audit, claimed ? 'claimed' : 'no_write')}`,
-        correctionHistory(history, input.text, reply)
+        correctionHistory(history, said, reply)
       );
     }
-    this.deps.histories.record(input.chatId, input.text, reply);
-    return reply;
+    const images = media.images();
+    this.deps.histories.record(
+      input.chatId,
+      input.pictures?.length ? `${said} [photo attached]` : said,
+      images.length ? `${reply} [${images.length} picture(s) shown]` : reply
+    );
+    return { text: reply, images };
   }
 }

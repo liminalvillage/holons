@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+/**
+ * @holons/chat-ui — what every group-chat bot (WhatsApp, Signal) shares and
+ * no transport owns: the sandboxed agent turn, per-group history, voice-note
+ * transcription, and the image reply model. Domain rules stay in
+ * `@holons/core` (sandbox, media); transports stay in their own packages.
+ */
+export {
+  SandboxAgent,
+  SYSTEM_PROMPT,
+  systemPrompt,
+  type InboundPicture,
+  type ReplyInput,
+  type SandboxAgentDeps,
+} from './agent.js';
+export {
+  GroupHistories,
+  MAX_HISTORY_CHARS,
+  MAX_HISTORY_MESSAGES,
+  MAX_MESSAGE_CHARS,
+} from './history.js';
+export { createSandboxSession, type SandboxSession } from './sandbox.js';
+export {
+  createInProcessToolSource,
+  type ToolCallOutcome,
+  type ToolSource,
+} from './toolSource.js';
+export { createTranscriber, whisperMime, type Transcriber } from './voice.js';
+export type { HoloStore, Log, SandboxActor } from './types.js';
+
+export {
+  MAX_REPLY_IMAGES,
+  textReply,
+  type ChatReply,
+  type ReplyImage,
+  type ResolvedImage,
+} from './media/reply.js';
+export { TurnMedia } from './media/turnMedia.js';
+export {
+  ATTACH_PICTURE,
+  CHAT_UI_TOOLS,
+  MAX_QR_TEXT,
+  SEND_QR_CODE,
+  attachPictureTool,
+  isChatUiTool,
+  renderQrPng,
+  runChatUiTool,
+  sendQrCodeTool,
+} from './media/uiTools.js';
+export {
+  resolveReply,
+  resolveReplyImage,
+  type MediaFetchOptions,
+  type ResolveOutcome,
+} from './media/resolve.js';
+export {
+  hostInboundImage,
+  type HostImageOptions,
+  type HostOutcome,
+} from './media/inbound.js';

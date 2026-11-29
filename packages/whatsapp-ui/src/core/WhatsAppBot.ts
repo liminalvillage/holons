@@ -10,18 +10,20 @@ import {
   type GroupMetadata,
   type WASocket,
 } from 'baileys';
+import {
+  GroupHistories,
+  SandboxAgent,
+  createInProcessToolSource,
+  createTranscriber,
+  hostInboundImage,
+  type ToolSource,
+} from '@holons/chat-ui';
 import { createHolon } from '@holons/core/holons';
 import { signerFromSecretKey } from '@holons/core/holosphere';
-import { SandboxAgent } from '../ai/agent.js';
-import {
-  createInProcessToolSource,
-  type ToolSource,
-} from '../ai/toolSource.js';
-import { createTranscriber } from '../ai/voice.js';
+import { resolveMediaServers } from '@holons/core/media';
 import createHoloSphere, { type BotHoloSphere } from '../createHoloSphere.js';
 import { WhatsAppConnection } from '../transport/connection.js';
 import { GroupDirectory } from '../ui/groupDirectory.js';
-import { GroupHistories } from '../ui/history.js';
 import { HolosphereChatBindings } from '../ui/holonBinding.js';
 import { MembershipSync, coreMembershipOps } from '../ui/membership.js';
 import { WhatsAppUI, type IncomingMessage } from '../ui/WhatsAppUI.js';
@@ -74,6 +76,7 @@ export class WhatsAppBot {
         return createInProcessToolSource({
           holosphere: h.hs,
           signerSecret: h.privateKey,
+          name: 'holons-whatsapp-ui',
         });
       },
       { dependencies: ['holosphere'] }
@@ -84,8 +87,10 @@ export class WhatsAppBot {
         new SandboxAgent({
           source: tools as ToolSource,
           histories: histories as GroupHistories,
+          surface: 'WhatsApp',
           model: config.model,
           timeZone: config.timeZone,
+          dashboardUrl: config.dashboardUrl,
           log,
         }),
       { dependencies: ['tools', 'histories'] }
@@ -98,6 +103,7 @@ export class WhatsAppBot {
       deps => {
         const h = deps.holosphere as BotHoloSphere;
         const signer = signerFromSecretKey(h.privateKey);
+        const servers = resolveMediaServers(config.mediaServers);
         return new WhatsAppUI({
           admins: config.admins,
           requireMention: config.requireMention,
@@ -119,6 +125,10 @@ export class WhatsAppBot {
               'buffer',
               {}
             ),
+          hostImage: config.pictures
+            ? bytes => hostInboundImage(bytes, { signer, servers })
+            : undefined,
+          media: { servers },
           phoneForLid: async jid => {
             const repo = (this.socket as any)?.signalRepository?.lidMapping;
             return repo?.getPNForLID ? repo.getPNForLID(jid) : null;

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 /**
  * Reading Baileys messages (pure). Only the fields the bot needs: the text,
- * who is mentioned, what is quoted, and whether it is a voice note.
+ * who is mentioned, what is quoted, whether it is a voice note, and whether
+ * it carries (or quotes) a photo.
  */
 
 /** The slice of `proto.IContextInfo` read here. */
@@ -10,6 +11,8 @@ export interface ContextInfoLike {
   mentionedJid?: string[] | null;
   participant?: string | null;
   stanzaId?: string | null;
+  /** The message being replied to (a photo someone sent earlier, say). */
+  quotedMessage?: MessageLike | null;
 }
 
 /** The slice of `proto.IMessage` read here (wrappers included). */
@@ -21,6 +24,8 @@ export interface MessageLike {
   } | null;
   imageMessage?: {
     caption?: string | null;
+    mimetype?: string | null;
+    fileLength?: number | string | { toNumber(): number } | null;
     contextInfo?: ContextInfoLike | null;
   } | null;
   videoMessage?: {
@@ -86,6 +91,50 @@ export function contextInfoOf(
 
 export function isVoiceNote(message: MessageLike | null | undefined): boolean {
   return Boolean(unwrap(message)?.audioMessage);
+}
+
+/** Whether the message itself is a photo. */
+export function hasImage(message: MessageLike | null | undefined): boolean {
+  return Boolean(unwrap(message)?.imageMessage);
+}
+
+/** The declared size of a photo in bytes (0 when unknown). */
+export function imageSize(message: MessageLike | null | undefined): number {
+  const len = unwrap(message)?.imageMessage?.fileLength;
+  if (len == null) return 0;
+  if (typeof len === 'object') return Number(len.toNumber?.() ?? 0);
+  return Number(len) || 0;
+}
+
+/**
+ * The photo a message replies to, as a downloadable message: "@bot add
+ * this picture to the task" sent as a reply to someone's photo. Null when
+ * the quoted message is not a photo.
+ */
+export function quotedImage<K extends { remoteJid?: string | null }>(
+  key: K,
+  message: MessageLike | null | undefined
+): {
+  key: {
+    remoteJid?: string | null;
+    id?: string | null;
+    participant?: string | null;
+    fromMe: boolean;
+  };
+  message: MessageLike;
+} | null {
+  const ctx = contextInfoOf(message);
+  const quoted = unwrap(ctx?.quotedMessage);
+  if (!ctx || !quoted?.imageMessage) return null;
+  return {
+    key: {
+      remoteJid: key.remoteJid,
+      id: ctx.stanzaId,
+      participant: ctx.participant,
+      fromMe: false,
+    },
+    message: quoted,
+  };
 }
 
 /**

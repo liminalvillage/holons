@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 import { describe, expect, it } from 'vitest';
 import { makeChatBinding } from '@holons/core/sandbox';
-import { memoryStore } from '../testing.js';
+import { memoryStore } from '@holons/chat-ui/testing';
 import {
   BINDING_NAMESPACE,
   HolosphereChatBindings,

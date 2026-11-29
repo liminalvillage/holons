@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 import { describe, expect, it } from 'vitest';
-import { fakeToolSource } from '../testing.js';
-import { createSandboxSession } from './sandboxDispatch.js';
+import { TurnMedia } from './media/turnMedia.js';
+import { createSandboxSession } from './sandbox.js';
+import { fakeToolSource, FAKE_TOOLS } from './testing.js';
 
 const HOLON = 'holon_garden';
 const member = { id: 'pk_member', name: 'Ada', isAdmin: false };
@@ -87,5 +88,70 @@ describe('sandbox tool scoping', () => {
     });
     expect(r.content).toMatch(/reserved to the group's admins/);
     expect(source.calls).toHaveLength(0);
+  });
+
+  it('offers the chat UI tools only with a TurnMedia, and answers them locally', async () => {
+    const plain = createSandboxSession({
+      source: fakeToolSource(),
+      holonId: HOLON,
+      actor: member,
+    });
+    expect(plain.tools.map(t => t.name)).not.toContain('attach_picture');
+
+    const pic = 'https://blossom.holons.io/aa.jpg';
+    const source = fakeToolSource(
+      [
+        ...FAKE_TOOLS,
+        {
+          name: 'task_get',
+          description: 'Get a task',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              holon: { type: 'string' },
+              taskId: { type: 'string' },
+            },
+          },
+        },
+      ],
+      { task_get: { id: 't1', title: 'Gate', picture: pic } }
+    );
+    const media = new TurnMedia();
+    const s = createSandboxSession({
+      source,
+      holonId: HOLON,
+      actor: member,
+      media,
+      renderQr: async () => new Uint8Array([1]),
+    });
+    expect(s.tools.map(t => t.name)).toEqual(
+      expect.arrayContaining(['attach_picture', 'send_qr_code'])
+    );
+    // A made-up URL is refused; a looked-up record's picture is attached.
+    const bad = await s.dispatch({
+      id: '1',
+      name: 'attach_picture',
+      input: { picture: 'https://evil.example/x.jpg' },
+    });
+    expect(bad.isError).toBe(true);
+    await s.dispatch({ id: '2', name: 'task_get', input: { taskId: 't1' } });
+    const good = await s.dispatch({
+      id: '3',
+      name: 'attach_picture',
+      input: { picture: 't1' },
+    });
+    expect(good.isError).toBe(false);
+    const qr = await s.dispatch({
+      id: '4',
+      name: 'send_qr_code',
+      input: { text: 'https://dashboard.holons.io/holon_garden/' },
+    });
+    expect(qr.isError).toBe(false);
+    expect(media.images()).toEqual([
+      { kind: 'url', url: pic },
+      { kind: 'bytes', bytes: new Uint8Array([1]), type: 'image/png' },
+    ]);
+    // UI tools never reach the tool source.
+    expect(source.calls.map(c => c.name)).toEqual(['task_get']);
   });
 });

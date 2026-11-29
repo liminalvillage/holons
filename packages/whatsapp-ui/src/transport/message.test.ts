@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   contextInfoOf,
   extractText,
+  hasImage,
+  imageSize,
   isVoiceNote,
+  quotedImage,
   stripBotMentions,
 } from './message.js';
 
@@ -37,5 +40,41 @@ describe('message reading', () => {
       stripBotMentions('@393515758241 add milk', ['393515758241', '777'])
     ).toBe('add milk');
     expect(stripBotMentions('hey @777, tasks?', ['777'])).toBe('hey , tasks?');
+  });
+});
+
+describe('photos', () => {
+  it('spots a photo, its size, and a quoted photo', () => {
+    const photo = { imageMessage: { caption: 'gate', fileLength: 2048 } };
+    expect(hasImage(photo)).toBe(true);
+    expect(hasImage({ ephemeralMessage: { message: photo } })).toBe(true);
+    expect(imageSize(photo)).toBe(2048);
+    expect(
+      imageSize({ imageMessage: { fileLength: { toNumber: () => 7 } } })
+    ).toBe(7);
+    expect(hasImage({ conversation: 'hi' })).toBe(false);
+
+    const reply = {
+      extendedTextMessage: {
+        text: 'add this picture to the task',
+        contextInfo: {
+          stanzaId: 'abc',
+          participant: '111@lid',
+          quotedMessage: photo,
+        },
+      },
+    };
+    expect(quotedImage({ remoteJid: 'g@g.us' }, reply)).toEqual({
+      key: {
+        remoteJid: 'g@g.us',
+        id: 'abc',
+        participant: '111@lid',
+        fromMe: false,
+      },
+      message: photo,
+    });
+    expect(
+      quotedImage({ remoteJid: 'g@g.us' }, { conversation: 'x' })
+    ).toBeNull();
   });
 });

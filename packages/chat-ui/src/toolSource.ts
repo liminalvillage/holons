@@ -14,12 +14,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import {
-  registerAllTools,
-  type ToolDeps,
-} from '@holons/mcp-ui/src/tools/index.js';
+import type { ToolDeps } from '@holons/mcp-ui/src/tools/index.js';
 import type { SandboxTool } from '@holons/core/sandbox';
-import type { SandboxActor } from '../types.js';
+import type { SandboxActor } from './types.js';
 
 export interface ToolCallOutcome {
   content: string;
@@ -55,7 +52,10 @@ function render(res: {
 export async function createInProcessToolSource(options: {
   holosphere: unknown;
   signerSecret: string | null;
+  /** MCP client/server name, e.g. "holons-whatsapp-ui". */
+  name?: string;
 }): Promise<ToolSource> {
+  const name = options.name ?? 'holons-chat-ui';
   const actors = new AsyncLocalStorage<SandboxActor>();
   const deps: ToolDeps = {
     getHoloSphere: async () => options.holosphere,
@@ -67,14 +67,15 @@ export async function createInProcessToolSource(options: {
     },
     getSignerSecret: () => options.signerSecret,
   };
-  const server = new McpServer({
-    name: 'holons-whatsapp-ui',
-    version: '0.1.0',
-  });
+  const server = new McpServer({ name, version: '0.1.0' });
+  // Loaded on demand: importing the bot's UI (or its tests) must not pull in
+  // every tool module.
+  const { registerAllTools } =
+    await import('@holons/mcp-ui/src/tools/index.js');
   await registerAllTools(server, deps);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
-  const client = new Client({ name: 'holons-whatsapp-ui', version: '0.1.0' });
+  const client = new Client({ name, version: '0.1.0' });
   await client.connect(clientSide);
   const listed = await client.listTools();
   const tools: SandboxTool[] = listed.tools.map(t => ({
@@ -88,10 +89,10 @@ export async function createInProcessToolSource(options: {
 
   return {
     tools,
-    async call(name, input, actor) {
+    async call(tool, input, actor) {
       try {
         const res = (await actors.run(actor, () =>
-          client.callTool({ name, arguments: input })
+          client.callTool({ name: tool, arguments: input })
         )) as { content?: McpContentPart[]; isError?: boolean };
         return { content: render(res), isError: res.isError === true };
       } catch (err) {

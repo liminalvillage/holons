@@ -11,6 +11,12 @@
  *
  * Direct messages — ignored unless from an operator (WHATSAPP_ADMINS), who
  * gets a minimal admin surface (which groups are bound to which holons).
+ *
+ * Pictures — a photo sent with (or replied to by) a request is hosted on
+ * Blossom and handed to the agent; the agent's reply images (a record's
+ * picture, a QR code) go out as WhatsApp image messages, resolved behind the
+ * media-host guard in `@holons/chat-ui`; anything that cannot be sent
+ * falls back to a link in the text.
  */
 import {
   canLinkHolon,
@@ -21,8 +27,18 @@ import {
   type ChatParticipant,
   type LinkRefusal,
 } from '@holons/core/sandbox';
-import type { Transcriber } from '../ai/voice.js';
-import type { ReplyInput } from '../ai/agent.js';
+import {
+  resolveReply,
+  textReply,
+  type ChatReply,
+  type GroupHistories,
+  type HostOutcome,
+  type InboundPicture,
+  type MediaFetchOptions,
+  type ReplyInput,
+  type Transcriber,
+} from '@holons/chat-ui';
+import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
 import {
   idsOf,
   isGroupJid,
@@ -33,7 +49,10 @@ import {
 import {
   contextInfoOf,
   extractText,
+  hasImage,
+  imageSize,
   isVoiceNote,
+  quotedImage,
   stripBotMentions,
   unwrap,
   type MessageLike,
@@ -46,7 +65,6 @@ import {
   shouldRespondInGroup,
 } from './gating.js';
 import type { GroupDirectory, RawGroupMetadata } from './groupDirectory.js';
-import type { GroupHistories } from './history.js';
 import { PROVIDER, type ChatBindingStore } from './holonBinding.js';
 import type { MembershipSync } from './membership.js';
 
@@ -69,11 +87,18 @@ export interface SocketLike {
   user?: { id: string; lid?: string } | undefined;
   sendMessage(
     jid: string,
-    content: { text: string },
+    content: OutgoingContent,
     options?: { quoted?: unknown }
   ): Promise<unknown>;
   ev: { on(event: string, listener: (arg: any) => void): void };
 }
+
+/** What the UI sends: text, or an image with an optional caption. */
+export type OutgoingContent =
+  { text: string } | { image: Buffer; caption?: string; mimetype?: string };
+
+/** A WhatsApp caption longer than this goes out as a separate text. */
+export const MAX_CAPTION_CHARS = 1000;
 
 export interface WhatsAppUIDeps {
   admins: ReadonlySet<string>;
@@ -83,12 +108,16 @@ export interface WhatsAppUIDeps {
   directory: GroupDirectory;
   histories: GroupHistories;
   membership: MembershipSync;
-  agent: { reply(input: ReplyInput): Promise<string> };
+  agent: { reply(input: ReplyInput): Promise<ChatReply> };
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
-  /** Download a voice note's bytes (Baileys `downloadMediaMessage`). */
+  /** Download a voice note's or photo's bytes (Baileys `downloadMediaMessage`). */
   download?: (msg: IncomingMessage) => Promise<Buffer>;
+  /** Host a received photo (Blossom via `@holons/chat-ui`); off when absent. */
+  hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+  /** Where reply pictures may be fetched from (MEDIA_SERVERS) and how. */
+  media?: MediaFetchOptions;
   /** Phone number behind a LID, when the socket knows it. */
   phoneForLid?: (jid: string) => Promise<string | null>;
   log?: Log;
@@ -245,7 +274,8 @@ export class WhatsAppUI {
       }
       text = heard;
     }
-    if (!text) return;
+    const pictures = await this.inboundPictures(msg);
+    if (!text && !pictures.length) return;
 
     const actor: SandboxActor = {
       id: this.deps.membership.memberKey(participant),
@@ -258,8 +288,44 @@ export class WhatsAppUI {
       holonName: binding.chatName,
       actor,
       text,
+      ...(pictures.length ? { pictures } : {}),
     });
-    if (answer.trim()) await this.reply(jid, msg, answer.trim());
+    await this.send(jid, msg, answer);
+  }
+
+  /** The photo sent with the message, or the one it replies to, hosted. */
+  private async inboundPictures(
+    msg: IncomingMessage
+  ): Promise<InboundPicture[]> {
+    const own = hasImage(msg.message) ? msg : null;
+    const quoted = own ? null : quotedImage(msg.key, msg.message);
+    const source = (own ?? quoted) as IncomingMessage | null;
+    if (!source || !source.message) return [];
+    if (!this.deps.download || !this.deps.hostImage)
+      return [{ failed: 'pictures are not enabled on this bot' }];
+    if (imageSize(source.message) > MAX_CHAT_IMAGE_BYTES)
+      return [{ failed: 'the photo is too large' }];
+    try {
+      const bytes = await this.deps.download(source);
+      const hosted = await this.deps.hostImage(new Uint8Array(bytes));
+      if (hosted.ok) return [{ url: hosted.url }];
+      this.deps.log?.warn('Could not host a received photo', {
+        reason: hosted.reason,
+      });
+      return [
+        {
+          failed:
+            hosted.reason === 'not-an-image' || hosted.reason === 'too-large'
+              ? 'it is not a supported picture'
+              : 'the picture server did not take it',
+        },
+      ];
+    } catch (err) {
+      this.deps.log?.warn('Could not download a received photo', {
+        error: String(err),
+      });
+      return [{ failed: 'it could not be downloaded' }];
+    }
   }
 
   /** Returns true when the text was a command (handled), false to fall through to the agent. */
@@ -484,7 +550,57 @@ export class WhatsAppUI {
     quoted: IncomingMessage,
     text: string
   ): Promise<void> {
+    await this.send(jid, quoted, textReply(text));
+  }
+
+  /**
+   * Send an agent reply. One picture with a short text goes out as one
+   * captioned image; otherwise the text first, then each picture. A picture
+   * that fails to send leaves the text standing (its link was already added
+   * when it could not be fetched).
+   */
+  private async send(
+    jid: string,
+    quoted: IncomingMessage,
+    reply: ChatReply
+  ): Promise<void> {
     if (!this.sock) return;
-    await this.sock.sendMessage(jid, { text }, { quoted });
+    const sock = this.sock;
+    const { text: rawText, images } = reply.images.length
+      ? await resolveReply(reply, {
+          ...this.deps.media,
+          onFailure: reason =>
+            this.deps.log?.warn('Reply picture not sent', { reason }),
+        })
+      : { text: reply.text, images: [] };
+    const text = rawText.trim();
+    const image = (i: (typeof images)[number], caption?: string) =>
+      sock.sendMessage(
+        jid,
+        {
+          image: Buffer.from(i.bytes),
+          mimetype: i.type,
+          ...(caption ? { caption } : {}),
+        },
+        { quoted }
+      );
+    if (images.length === 1 && text.length <= MAX_CAPTION_CHARS) {
+      try {
+        await image(images[0], text || images[0].caption);
+        return;
+      } catch (err) {
+        this.deps.log?.warn('Sending a picture failed', { error: String(err) });
+        if (text) await sock.sendMessage(jid, { text }, { quoted });
+        return;
+      }
+    }
+    if (text) await sock.sendMessage(jid, { text }, { quoted });
+    for (const i of images) {
+      try {
+        await image(i, i.caption);
+      } catch (err) {
+        this.deps.log?.warn('Sending a picture failed', { error: String(err) });
+      }
+    }
   }
 }

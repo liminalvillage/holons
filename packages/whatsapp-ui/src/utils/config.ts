@@ -42,6 +42,12 @@ export interface WhatsAppConfig {
   readonly timeZone: string;
   /** Voice-note transcription: 'openai' (needs OPENAI_API_KEY) or 'off'. */
   readonly stt: 'openai' | 'off';
+  /** Blossom servers photos are hosted on and reply pictures fetched from. */
+  readonly mediaServers: string | undefined;
+  /** Host received photos so the agent can use them (WHATSAPP_PICTURES). */
+  readonly pictures: boolean;
+  /** Web dashboard base, for holon links and QR codes. */
+  readonly dashboardUrl: string;
 }
 
 function flag(raw: string | undefined, fallback: boolean): boolean {
@@ -70,5 +76,9 @@ export function loadConfig(
       'openai'
         ? 'openai'
         : 'off',
+    mediaServers: env.MEDIA_SERVERS?.trim() || undefined,
+    pictures: flag(env.WHATSAPP_PICTURES, true),
+    dashboardUrl:
+      env.DASHBOARD_ADDRESS?.trim() || 'https://dashboard.holons.io',
   };
 }

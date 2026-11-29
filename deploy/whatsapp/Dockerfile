@@ -15,8 +15,8 @@ RUN corepack enable
 WORKDIR /app
 COPY . .
 
-# Only the bot and its workspace dependencies (core, ai-ui, mcp-ui, voice-ui,
-# holosphere). The lockfile is not committed in this repo.
+# Only the bot and its workspace dependencies (chat-ui, core, ai-ui, mcp-ui,
+# voice-ui, holosphere). The lockfile is not committed in this repo.
 RUN pnpm install --filter "@holons/whatsapp-ui..." \
  && pnpm -F @holons/core -F @holons/ai-ui build
 

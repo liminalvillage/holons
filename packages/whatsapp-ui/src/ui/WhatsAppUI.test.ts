@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReplyInput } from '../ai/agent.js';
-import { memoryStore } from '../testing.js';
+import {
+  GroupHistories,
+  type ChatReply,
+  type HostOutcome,
+  type ReplyInput,
+} from '@holons/chat-ui';
+import { JPEG_BYTES, PNG_BYTES, memoryStore } from '@holons/chat-ui/testing';
 import { GroupDirectory, type RawGroupMetadata } from './groupDirectory.js';
-import { GroupHistories } from './history.js';
 import { HolosphereChatBindings } from './holonBinding.js';
 import { MembershipSync, type MembershipOps } from './membership.js';
 import {
@@ -42,6 +46,9 @@ function setup(
     requireMention?: boolean;
     autoCreate?: boolean;
     roles?: Map<string, 'admin' | 'member'>;
+    answer?: (input: ReplyInput) => ChatReply;
+    hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+    fetch?: typeof fetch;
   } = {}
 ) {
   const groups = new Map<string, RawGroupMetadata>([
@@ -59,12 +66,17 @@ function setup(
     if (!g) throw new Error('no group');
     return structuredClone(g);
   });
-  const sent: Array<{ jid: string; text: string }> = [];
+  const sent: Array<{
+    jid: string;
+    text?: string;
+    image?: Buffer;
+    caption?: string;
+  }> = [];
   const listeners = new Map<string, (arg: any) => void>();
   const sock: SocketLike = {
     user: { id: `${BOT_PN}:7@s.whatsapp.net`, lid: '900:7@lid' },
     async sendMessage(jid, content) {
-      sent.push({ jid, text: content.text });
+      sent.push({ jid, ...content });
     },
     ev: { on: (e, l) => void listeners.set(e, l) },
   };
@@ -86,9 +98,14 @@ function setup(
   const membership = new MembershipSync(ops, 'secret');
   const replies: ReplyInput[] = [];
   const agent = {
-    reply: vi.fn(async (input: ReplyInput) => {
+    reply: vi.fn(async (input: ReplyInput): Promise<ChatReply> => {
       replies.push(input);
-      return `ok for ${input.holonId}`;
+      return (
+        opts.answer?.(input) ?? {
+          text: `ok for ${input.holonId}`,
+          images: [],
+        }
+      );
     }),
   };
   let n = 0;
@@ -107,6 +124,16 @@ function setup(
     agent,
     createHolon,
     transcriber: null,
+    download: vi.fn(async () => Buffer.from(JPEG_BYTES)),
+    hostImage: opts.hostImage,
+    media: {
+      servers: 'https://blossom.holons.io',
+      fetch:
+        opts.fetch ??
+        (vi.fn(
+          async () => new Response(PNG_BYTES as unknown as BodyInit)
+        ) as unknown as typeof fetch),
+    },
   });
   ui.attach(sock);
   return {
@@ -334,5 +361,130 @@ describe('WhatsAppUI — direct messages', () => {
     const t = setup();
     await t.ui.handleMessage(dm(`${OPERATOR_PN}@s.whatsapp.net`, 'hi'));
     expect(t.sent[0].text).toMatch(/groups/);
+  });
+});
+
+describe('WhatsAppUI — pictures', () => {
+  const PIC = 'https://blossom.holons.io/abc.png';
+  const mention = { mentionedJid: [`${BOT_PN}@s.whatsapp.net`] };
+
+  it('sends a reply picture as one captioned image', async () => {
+    const t = setup({
+      answer: () => ({
+        text: 'The gate task.',
+        images: [{ kind: 'url', url: PIC }],
+      }),
+    });
+    await t.ui.handleMessage(groupMsg(G1, ADA, 'show the gate task'));
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].caption).toBe('The gate task.');
+    expect(Array.from(t.sent[0].image!.subarray(0, 4))).toEqual([
+      0x89, 0x50, 0x4e, 0x47,
+    ]);
+  });
+
+  it('falls back to text with a link when the picture cannot be fetched', async () => {
+    const fetchMock = vi.fn(async () => new Response('', { status: 404 }));
+    const t = setup({
+      answer: () => ({ text: 'Here.', images: [{ kind: 'url', url: PIC }] }),
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+    await t.ui.handleMessage(groupMsg(G1, ADA, 'show it'));
+    expect(t.sent).toEqual([{ jid: G1, text: `Here.\n\n🖼 ${PIC}` }]);
+  });
+
+  it('never fetches a picture from a host outside MEDIA_SERVERS', async () => {
+    const fetchMock = vi.fn();
+    const t = setup({
+      answer: () => ({
+        text: 'Here.',
+        images: [{ kind: 'url', url: 'http://169.254.169.254/x.png' }],
+      }),
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+    await t.ui.handleMessage(groupMsg(G1, ADA, 'show it'));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(t.sent[0].image).toBeUndefined();
+  });
+
+  it('sends long text first, then the pictures', async () => {
+    const t = setup({
+      answer: () => ({
+        text: 'x'.repeat(1500),
+        images: [
+          { kind: 'bytes', bytes: PNG_BYTES, type: 'image/png' },
+          { kind: 'bytes', bytes: PNG_BYTES, type: 'image/png', caption: 'QR' },
+        ],
+      }),
+    });
+    await t.ui.handleMessage(groupMsg(G1, ADA, 'details'));
+    expect(
+      t.sent.map(s => (s.image ? `img:${s.caption ?? ''}` : 'text'))
+    ).toEqual(['text', 'img:', 'img:QR']);
+  });
+
+  it('hosts a photo sent with a request and hands its URL to the agent', async () => {
+    const hostImage = vi.fn(async (): Promise<HostOutcome> => ({
+      ok: true,
+      url: PIC,
+      type: 'image/jpeg',
+    }));
+    const t = setup({ hostImage });
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'p1' },
+      message: {
+        imageMessage: {
+          caption: `@${BOT_PN} add this picture to the gate task`,
+          contextInfo: mention,
+        },
+      },
+    });
+    expect(hostImage).toHaveBeenCalledTimes(1);
+    expect(Array.from(hostImage.mock.calls[0][0] as Uint8Array)).toEqual(
+      Array.from(JPEG_BYTES)
+    );
+    expect(t.replies[0]).toMatchObject({
+      text: 'add this picture to the gate task',
+      pictures: [{ url: PIC }],
+    });
+  });
+
+  it('uses the photo a request replies to', async () => {
+    const hostImage = vi.fn(async (): Promise<HostOutcome> => ({
+      ok: true,
+      url: PIC,
+      type: 'image/jpeg',
+    }));
+    const t = setup({ hostImage });
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: BO, id: 'p2' },
+      message: {
+        extendedTextMessage: {
+          text: `@${BOT_PN} put this on the gate task`,
+          contextInfo: {
+            ...mention,
+            stanzaId: 'photo1',
+            participant: ADA,
+            quotedMessage: { imageMessage: { caption: '' } },
+          },
+        },
+      },
+    });
+    expect(t.replies[0].pictures).toEqual([{ url: PIC }]);
+  });
+
+  it('tells the agent when a photo could not be stored', async () => {
+    const t = setup({
+      hostImage: async () => ({ ok: false, reason: 'upload-failed: 500' }),
+    });
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'p3' },
+      message: {
+        imageMessage: { caption: `@${BOT_PN} save this`, contextInfo: mention },
+      },
+    });
+    expect(t.replies[0].pictures).toEqual([
+      { failed: 'the picture server did not take it' },
+    ]);
   });
 });
