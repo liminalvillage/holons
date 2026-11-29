@@ -25,7 +25,7 @@
     // But always show primary pages (standalone routes)
 	$: filteredData = data.filter(item => {
         // Always show standalone routes (primary pages)
-        if (item.link === '/' || item.link === '/sdgs') {
+        if (item.link === '/') {
 			return true;
 		}
 		// Only show other items when a holon is selected
@@ -35,7 +35,7 @@
 	// Reactive active states for each item
     $: activeStates = filteredData.map(item => {
         // Handle standalone routes (primary pages) vs holon-specific routes
-        const isStandaloneRoute = item.link === '/' || item.link === '/sdgs';
+        const isStandaloneRoute = item.link === '/';
 		const itemPath = isStandaloneRoute ? item.link : '/' + holonId + item.link;
 		let isActive = false;
 		

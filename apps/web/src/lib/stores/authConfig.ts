@@ -6,30 +6,21 @@
 // policy; this store only lets the UI render it (which sign-in buttons, whether
 // "Export key" / "Switch identity" exist).
 //
-// Until the config arrives: a community build assumes today's UI; an org
-// build (VITE_HOLONS_EDITION=org) assumes the strict policy, so a key-export
-// button never flashes up on a custodial-only deployment.
+// Until the config arrives the UI assumes the org (Business) edition's strict
+// policy — the web app is always that edition — so a key-export button never
+// flashes up.
 
 import { derived, get, writable } from "svelte/store";
 import { browser } from "$app/environment";
-import {
-  DEFAULT_PUBLIC_AUTH_CONFIG,
-  type LoginMethod,
-  type PublicAuthConfig,
-} from "@holons/core/auth";
-import { parseEdition } from "@holons/core/edition";
+import { type LoginMethod, type PublicAuthConfig } from "@holons/core/auth";
 
-const ORG_BUILD = parseEdition(import.meta.env.VITE_HOLONS_EDITION) === "org";
-
-const INITIAL: PublicAuthConfig = ORG_BUILD
-  ? {
-      edition: "org",
-      methods: [],
-      oidcProviders: [],
-      allowKeyExport: false,
-      custodialOnly: true,
-    }
-  : DEFAULT_PUBLIC_AUTH_CONFIG;
+const INITIAL: PublicAuthConfig = {
+  edition: "org",
+  methods: [],
+  oidcProviders: [],
+  allowKeyExport: false,
+  custodialOnly: true,
+};
 
 export const authConfig = writable<PublicAuthConfig>(INITIAL);
 /** Has the server's answer arrived (vs. the build-time assumption)? */

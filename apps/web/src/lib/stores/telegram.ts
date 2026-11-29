@@ -121,7 +121,7 @@ function createTelegramStore() {
     subscribe,
 
     // Restore an existing session via the cookie. In dev the server mints a
-    // session for VITE_DEV_TELEGRAM_USER_ID. Returns the AuthResult or null:
+    // session for DEV_TELEGRAM_USER. Returns the AuthResult or null:
     // a Telegram session (with `user`), or an email/OIDC one (`user: null`,
     // `identity` + key) for the caller to adopt through authStore.
     init: async (): Promise<AuthResult | null> => {

@@ -52,18 +52,14 @@ page shows it. Threat model: [`tenant-isolation.md`](./tenant-isolation.md).
 
 ## Enabling it
 
-One variable selects the edition on every surface. `core/edition`
-`parseEdition` is the only parser; it accepts `org` and also the spellings
-`organization`, `organisation` and `business`.
+The web dashboard (`apps/web`) IS the Business edition and the kiosk is the
+community edition; neither can be switched ([editions](../editions.md)). The
+bot and MCP server take `HOLONS_EDITION=org` (`core/edition` `parseEdition`
+accepts `org`, `organization`, `organisation` and `business`).
 
-| Where | Key |
-| --- | --- |
-| Server, bot, MCP, auth policy, API guard, tenant profile | `HOLONS_EDITION=org` |
-| Browser builds (web, kiosk) | `VITE_HOLONS_EDITION=org` |
-| One holon on a mixed deployment | guarded `settings.edition = 'org'` (admin) |
-
-With `HOLONS_EDITION=org` the deployment also needs the following, or the apps
-refuse to start (this fails closed on purpose):
+A web deployment therefore always needs the following (and the same keys with a
+`VITE_` prefix at build time), or it refuses to start (this fails closed on
+purpose):
 
 - `HOLONS_TENANT=<slug>`: the tenant id.
 - `HOLOSPHERE_RELAYS=wss://…`: the tenant's own relay. There is no fallback to
@@ -73,14 +69,14 @@ refuse to start (this fails closed on purpose):
   `HOLONS_PUBLISH=federation,h3,projections` (each is off by default), and
   `HOLONS_TENANT_CONFIG` (JSON).
 - Sign-in:
-  - Email: `EMAIL_TRANSPORT` (`smtp`/`webhook`) and `SMTP_*`.
+  - Email: `SMTP_*`, or `EMAIL_WEBHOOK_URL` (the transport is inferred).
   - Work accounts: `AUTH_OIDC_PROVIDERS` and `AUTH_OIDC_<ID>_*`.
   - Key custody: the tenant NIP-46 signer, configured with `SIGNER_URL`,
     `SIGNER_API_SECRET` and `SIGNER_PUBKEY` on the web server. The signer
     service has its own `SIGNER_*` keys, including the KEK custody
-    `SIGNER_KEY_CUSTODY` (`env`/`aws-kms`/`gcp-kms`). `AUTH_KEY_CUSTODY=derived`
-    is an explicit opt-out back to the derived keys (`KEY_CUSTODY`,
-    `NOSTR_DERIVATION_SECRET`).
+    `SIGNER_KEY_CUSTODY` (`env`/`aws-kms`/`gcp-kms`). `KEY_CUSTODY=env` (or
+    `aws-kms`/`gcp-kms`) is an explicit opt-out back to derived keys
+    (`NOSTR_DERIVATION_SECRET`).
   - Sessions: `AUTH_*`.
 - Environment: `HOLONS_ENV=production|staging|development`. Outside
   production, the guard refuses the live `Holons` namespace.
@@ -190,7 +186,7 @@ sides (`parseGenesisAuthorities`, `GENESIS_AUTHORITIES_ENV_KEY`,
 
 ### Email, sign-in and custody
 
-- [ ] Pick a mail provider. Set `SMTP_*` (or `EMAIL_TRANSPORT=webhook`) and
+- [ ] Pick a mail provider. Set `SMTP_*` (or `EMAIL_WEBHOOK_URL`) and
       configure SPF and DKIM for the sender domain.
 - [ ] Add double opt-in for self-declared notification email addresses before
       mailing arbitrary addresses.

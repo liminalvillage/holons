@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Server-side operations wiring for the kiosk: error reporter (inert unless
-// SENTRY_DSN is set) and the API guard (rate limits; session requirement when
-// HOLONS_EDITION=org). Logic lives in @holons/core/ops.
+// SENTRY_DSN is set) and the API guard (rate limits). Logic lives in @holons/core/ops.
 
 import { env } from "$env/dynamic/private";
 import { createApiGuardFromEnv, createErrorReporter } from "@holons/core/ops";
+import { withEdition } from "$lib/editionEnv";
 
 export const startedAt = Date.now();
 
@@ -17,9 +17,7 @@ export const reporter = createErrorReporter({
   release: env.SENTRY_RELEASE || env.COMMIT_REF,
 });
 
-// Kiosk boards are public read-only displays, so the business edition gates
-// only the spend/proxy endpoints (AI, OpenCollective), not image/avatar.
+// The kiosk is the community edition: rate limits only, no session gate.
 export const apiGuard = createApiGuardFromEnv(
-  env as Record<string, string | undefined>,
-  { businessPrefixes: ["/api/ai", "/api/opencollective"] },
+  withEdition(env) as Record<string, string | undefined>,
 );

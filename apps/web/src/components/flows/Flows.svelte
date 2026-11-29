@@ -14,12 +14,10 @@
   //              owes, the fewest transfers that square everyone, and the way
   //              to add an expense or record a repayment.
   //   ALLOCATION where the holon's resources are committed — the interior /
-  //              exterior split Flow Management pushes on-chain, editable here
-  //              off-chain.
+  //              exterior split, kept off-chain in the settings lens.
   //   LEDGER     every entry the diagrams are drawn from, one row each.
   //
-  // Distinct from /[id]/flow, the concentric editor: reading here needs no
-  // wallet, and only pushing the split on-chain asks for one.
+  // The Business edition has no on-chain rail: nothing here needs a wallet.
   //
   // Units never mix: no exchange rates exist in this repo, so each unit gets
   // its own track and each currency its own balance sheet.
@@ -77,7 +75,6 @@
     usageUnits,
     FLOW_CLAIMS_LENS,
     FLOW_MINTS_LENS,
-    readPotRecord,
     buildClaim,
     buildTransfer,
     buildClaimVerdict,
@@ -143,7 +140,6 @@
   import PillSwitch from "./PillSwitch.svelte";
   import Sheet from "./Sheet.svelte";
   import BalancesPanel from "./BalancesPanel.svelte";
-  import PotPanel from "./PotPanel.svelte";
   import LedgerPanel from "./LedgerPanel.svelte";
   import { dateFmt, formatter, trackKey, trackLabel, type Formatter } from "./format";
 
@@ -378,17 +374,10 @@
   // What there is to divide, per unit: the collective's money, what was minted
   // here, what reaches here. One unit is drawn at a time.
   let potUnitPick = "";
-  // The holon's Pot, when it has one: what it received on chain is the pot
-  // in those units, and a right in them is collected from the Pot by its
-  // table, never claimed in the log (`held` below). The panel reads the chain.
-  $: potRecord = readPotRecord(settings);
-  let potChain: Record<string, number> = {};
-  $: if (!potRecord && Object.keys(potChain).length) potChain = {};
   $: potSources = {
     collective: collective ? { currency: collective.currency, balance: collective.balance } : null,
     mints: mintsCtx?.folded ?? null,
     inbound,
-    chain: potChain,
   };
   $: potUnitList = potUnits(potSources);
   $: potUnit = potUnitPick && potUnitList.includes(potUnitPick) ? potUnitPick : (potUnitList[0] ?? "");
@@ -945,7 +934,7 @@
   // draws outside the log (core `claimCeilings`).
   $: rights = cascade ? cascadeRights(cascade) : allocationResult;
   $: potByUnit = Object.fromEntries(potUnitList.map((u) => [u, potTotal(u, potSources, usage)])) as Record<string, number>;
-  $: ceilings = claimCeilings({ shares: rights, pots: potByUnit, usage, claims: claimsShape?.folded ?? null, held: Object.keys(potChain) });
+  $: ceilings = claimCeilings({ shares: rights, pots: potByUnit, usage, claims: claimsShape?.folded ?? null });
   $: myShare = selfId && cascadeShape ? (cascadeShape.leaves[selfId]?.percentage ?? 0) : 0;
   $: claimMax = selfId && claimUnit ? claimHeadroom(ceilings, claimsCtx?.folded, selfId, claimUnit) : null;
   $: claimTooBig = !fitsHeadroom(claimMax, Number(String(claimAmount).replace(",", ".")));
@@ -972,7 +961,6 @@
         sources: potSources,
         usage: usageJudged,
         credit: creditByUnit,
-        held: Object.keys(potChain),
         ceilings,
         claims: claimsCtx?.folded ?? null,
       })
@@ -1982,23 +1970,6 @@
           {/if}
           {#if mintError}<p class="note warn">{mintError}</p>{/if}
         </div>
-        <!-- The Pot: value held on chain, divided by a rights table committed
-             once per lunation; collect in one transaction. -->
-        <PotPanel
-          {holosphere}
-          {holonID}
-          pot={potRecord}
-          {settings}
-          {usersById}
-          {membersLog}
-          policyEntries={[...policyEntries.values()]}
-          {attestations}
-          {selfId}
-          {myShare}
-          {canAttest}
-          {partyName}
-          on:receipts={(e) => (potChain = e.detail)}
-        />
         <!-- Claims on the fund: signed entries in the holon's own log, judged
              by its attesters, folded the same way on every surface. -->
         <div class="claims-panel">

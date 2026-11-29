@@ -15,8 +15,7 @@
   // `linkDetails`, since only the parent knows whether it is looking at a
   // ledger or an allocation.
   //
-  // Deliberately NOT the d3 `ConcentricZoneChart` next door: that one is the
-  // editable on-chain control at /[id]/flow. This is a picture.
+  // A picture, not an editor: the split is edited in the allocation panel.
   //
   // The viewBox is measured from the container so one SVG unit is one CSS
   // pixel: ribbons fill the width and label text stays the size it claims.

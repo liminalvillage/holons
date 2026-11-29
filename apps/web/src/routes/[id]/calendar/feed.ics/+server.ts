@@ -8,6 +8,7 @@ import { generateICalFeed } from "$lib/services/icalGenerator";
 import type { HoloSphere } from "holosphere";
 import { createHoloSphere, resolveEnforce } from "@holons/core/holosphere";
 import { tenantFactoryOptions } from "@holons/core/tenant";
+import { withEdition } from "$lib/editionEnv";
 import { loadSettings } from "@holons/core/settings";
 import { resolveFeedAppName } from "$lib/server/feedEnv";
 
@@ -27,7 +28,7 @@ function getHolosphere() {
     // by the sync timeout).
     holosphere = createHoloSphere({
       appName: resolveFeedAppName(env),
-      ...tenantFactoryOptions({ env }),
+      ...tenantFactoryOptions({ env: withEdition(env) }),
       store: { adapter: "memory" },
       enforce: resolveEnforce(env.HOLOSPHERE_ENFORCE),
     });

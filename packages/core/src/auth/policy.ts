@@ -112,6 +112,10 @@ function num(v: string | undefined): number | undefined {
  *   AUTH_ALLOW_KEY_EXPORT   true|false (default = !custodialOnly)
  *   AUTH_EMAIL_DOMAINS      "acme.coop,acme.it"
  *   AUTH_SESSION_IDLE_TTL_S, AUTH_SESSION_MAX_AGE_S (0 = no absolute cap)
+ *   KEY_CUSTODY             signer → keys live in the tenant NIP-46 signer;
+ *                           env | aws-kms | gcp-kms → derived here by that
+ *                           adapter (custodyFromEnv). Unset → edition default
+ *                           (org: signer, community: env).
  */
 export function authPolicyFromEnv(env: EnvLike): AuthPolicy {
   const edition = parseEdition((env.HOLONS_EDITION || env.VITE_HOLONS_EDITION || '').trim().toLowerCase());
@@ -130,15 +134,15 @@ export function authPolicyFromEnv(env: EnvLike): AuthPolicy {
     allowKeyExport: bool(env.AUTH_ALLOW_KEY_EXPORT),
     emailDomains: (env.AUTH_EMAIL_DOMAINS || '').split(','),
     session: { idleTtlS: num(env.AUTH_SESSION_IDLE_TTL_S), absoluteTtlS: num(env.AUTH_SESSION_MAX_AGE_S) },
-    keyCustody: keyCustodyMode(env.AUTH_KEY_CUSTODY),
+    keyCustody: keyCustodyMode(env.KEY_CUSTODY),
   });
 }
 
+/** KEY_CUSTODY → where keys live. Any adapter name means "derived here". */
 function keyCustodyMode(v: string | undefined): KeyCustodyMode | undefined {
   const s = (v || '').trim().toLowerCase();
-  if (s === 'signer' || s === 'nip46' || s === 'remote') return 'signer';
-  if (s === 'derived' || s === 'server') return 'derived';
-  return undefined;
+  if (!s) return undefined;
+  return s === 'signer' ? 'signer' : 'derived';
 }
 
 export function isMethodAllowed(policy: AuthPolicy, method: LoginMethod): boolean {

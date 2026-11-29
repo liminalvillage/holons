@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Server-side operations wiring for the web app: error reporter (inert unless
-// SENTRY_DSN is set) and the API guard (rate limits; session requirement when
-// HOLONS_EDITION=org). Logic lives in @holons/core/ops.
+// SENTRY_DSN is set) and the API guard (rate limits; session required on the
+// Business endpoints — the web app is always the org edition). Logic lives in @holons/core/ops.
 
 import { env } from "$env/dynamic/private";
 import { createApiGuardFromEnv, createErrorReporter } from "@holons/core/ops";
+import { withEdition } from "$lib/editionEnv";
 
 export const startedAt = Date.now();
 
@@ -18,5 +19,5 @@ export const reporter = createErrorReporter({
 });
 
 export const apiGuard = createApiGuardFromEnv(
-  env as Record<string, string | undefined>,
+  withEdition(env) as Record<string, string | undefined>,
 );

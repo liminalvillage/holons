@@ -66,6 +66,13 @@ describe("email transports", () => {
         { production: false },
       ).transport,
     ).not.toBeNull();
+    // A webhook URL alone implies the webhook transport.
+    expect(
+      emailTransportFromEnv(
+        { EMAIL_WEBHOOK_URL: "https://mail.example/send" },
+        { production: true },
+      ).transport,
+    ).not.toBeNull();
     expect(
       emailTransportFromEnv(
         { EMAIL_TRANSPORT: "carrier-pigeon" },

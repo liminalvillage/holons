@@ -62,7 +62,7 @@
 	const nav = navItems(data);
 	const stopEditionSync = startEditionSync();
 	onDestroy(stopEditionSync);
-	// Direct URL to a module the edition hides (e.g. /<holon>/flow in org) -> holon root.
+	// Direct URL to a module that is off for this holon (e.g. /<holon>/library) -> holon root.
 	$: if (browser) {
 		const [holon, segment] = $page.url.pathname.split('/').filter(Boolean);
 		if (holon && segment && !$routeEnabled(segment)) goto('/' + holon, { replaceState: true });
@@ -126,8 +126,8 @@
 			</RouteTransition>
 		</main>
 	</div>
-	<!-- Feedback overlay rides along even on the bare QR route — beta
-	     disclaimer skipped here so the QR view stays distraction-free. -->
+	<!-- Feedback overlay rides along even on the bare QR route — the
+	     early-access notice is skipped here so the QR view stays distraction-free. -->
 	<FeedbackButton />
 {:else}
 	<!-- New layout: Sidebar full height on left, TopBar + Content on right -->
@@ -155,7 +155,7 @@
 			<!-- TopBar as tab navigation -->
 			<TopBar on:toggleBrowser={toggleBrowser} />
 
-			<!-- Beta disclaimer (dismissible — persists via localStorage) -->
+			<!-- Early-access notice (dismissible — persists via localStorage) -->
 			<BetaDisclaimer />
 
 			<!-- Offline indicator (only rendered when navigator.onLine is false) -->

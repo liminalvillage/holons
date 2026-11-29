@@ -7,18 +7,11 @@
 	import {
 		publishToFederation,
 		getFederationSnapshot,
-		readSettingsHex,
 		type PublishTarget,
 		type PublishOutcome
 	} from '$lib/holosphere/publish';
 	import { awaitName } from '$lib/stores/nameResolver';
 	import { share, isLocked } from '@holons/core/privacy';
-	import Modal from './Modal.svelte';
-	// HexPicker pulls in mapbox-gl (~1.9 MB). It's only shown when the user
-	// opens the picker, so load it lazily (see the {#await} in the markup) to
-	// keep mapbox out of the initial bundle this button is statically reachable from.
-	// @ts-ignore — h3-js has no published types in this repo's tsconfig
-	import * as h3 from 'h3-js';
 
 	export let holonId: string;
 	export let lens: string;
@@ -39,17 +32,12 @@
 	let outcome: PublishOutcome | null = null;
 
 	let popoverOpen = false;
-	// When publishing to a picked location, also propagate the hologram up the
-	// parent chain so it surfaces at wider zoom levels (not just the exact spot).
-	let upcastOnPublish = true;
 	let popoverEl: HTMLDivElement | null = null;
 	let buttonWrapperEl: HTMLDivElement | null = null;
 	let popoverStyle = '';
-	let hexPickerOpen = false;
 
 	let federationLoaded = false;
 	let partners: Array<{ id: string; name: string }> = [];
-	let settingsHex: string | null = null;
 	// A private item: a partner receives a pointer it cannot open unless it is
 	// in the item's audience. On by default — publishing means "let them see".
 	let lensPrivate = false;
@@ -65,11 +53,7 @@
 			return;
 		}
 		try {
-			const [snap, hex] = await Promise.all([
-				getFederationSnapshot(holosphere, holonId),
-				readSettingsHex(holosphere, holonId)
-			]);
-			settingsHex = hex;
+			const snap = await getFederationSnapshot(holosphere, holonId);
 			try {
 				lensPrivate = item?.id != null && await isLocked(holosphere, { holon: holonId, lens, item: String(item.id) });
 			} catch { lensPrivate = false; }
@@ -83,7 +67,6 @@
 		} catch (err) {
 			console.warn('[PublishButton] Failed to load federation', err);
 			partners = [];
-			settingsHex = null;
 		} finally {
 			federationLoaded = true;
 		}
@@ -189,12 +172,8 @@
 		if (!federationLoaded) await loadFederation();
 
 		const partnerCount = partners.length;
-		if (partnerCount === 0 && !settingsHex) {
+		if (partnerCount === 0) {
 			openPicker();
-			return;
-		}
-		if (partnerCount === 0 && settingsHex) {
-			runPublish({ kind: 'all' });
 			return;
 		}
 		if (partnerCount === 1) {
@@ -204,10 +183,7 @@
 		openPicker();
 	}
 
-	async function runPublish(
-		target: PublishTarget,
-		extraOpts: { upcast?: boolean; upcastLevels?: number } = {}
-	) {
+	async function runPublish(target: PublishTarget) {
 		if (!holosphere) return;
 		closePicker();
 		phase = 'publishing';
@@ -218,7 +194,7 @@
 				target,
 				// Federation holograms are opt-in; this is a manual "publish as
 				// hologram" action, so keep that behavior.
-				{ ...extraOpts, useHolograms: true }
+				{ useHolograms: true }
 			);
 			outcome = result;
 			// A partner publish of a private item also lets the partner read it,
@@ -235,8 +211,8 @@
 			if (result.publishedTo > 0) {
 				phase = 'success';
 				statusMessage = result.errors.length
-					? `Published to ${result.publishedTo} location(s) (with some errors)`
-					: `Published to ${result.publishedTo} location(s)`;
+					? `Published to ${result.publishedTo} partner(s) (with some errors)`
+					: `Published to ${result.publishedTo} partner(s)`;
 				if (result.errors.length) console.warn('[PublishButton] partial errors', result.errors);
 				onPublished?.(result);
 			} else {
@@ -266,22 +242,6 @@
 	function pickPartner(holonId: string) {
 		runPublish({ kind: 'partner', holonId });
 	}
-	function openHexPicker() {
-		closePicker();
-		hexPickerOpen = true;
-	}
-	function onHexSelect(e: CustomEvent<{ hex: string }>) {
-		hexPickerOpen = false;
-		const cell = e.detail.hex;
-		// Climb every level above the picked cell so it shows at all zooms.
-		let upcastLevels: number | undefined;
-		try { upcastLevels = h3.getResolution(cell); } catch { /* leave default */ }
-		runPublish({ kind: 'hex', cell }, { upcast: upcastOnPublish, upcastLevels });
-	}
-	function onHexCancel() {
-		hexPickerOpen = false;
-	}
-
 	/**
 	 * Move the popover element to `document.body` so it escapes any ancestor
 	 * that establishes a containing block for `position: fixed` (transform,
@@ -309,7 +269,7 @@
 		}
 		if (alreadyPublished && item.publishedAt) {
 			const when = new Date(item.publishedAt).toLocaleString();
-			return `Published to ${item.publishedTo ?? '?'} location(s) on ${when} — click to publish again`;
+			return `Published to ${item.publishedTo ?? '?'} partner(s) on ${when} — click to publish again`;
 		}
 		return label;
 	}
@@ -391,7 +351,7 @@
 			{#if partners.length === 0}
 				<div class="ptf-empty">
 					No federated partners.<br />
-					<span class="ptf-empty__hint">Pick a location below, or set up federation in Settings.</span>
+					<span class="ptf-empty__hint">Set up federation in the Federation tab.</span>
 				</div>
 			{:else}
 				{#each partners as p (p.id)}
@@ -402,22 +362,9 @@
 						<span class="ptf-row__label">{p.name}</span>
 					</button>
 				{/each}
-				<div class="ptf-divider"></div>
 			{/if}
-			<button class="ptf-row" type="button" on:click={openHexPicker}>
-				<span class="ptf-row__icon">
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-				</span>
-				<span class="ptf-row__label">Pick a location…</span>
-			</button>
-			<!-- Applies to a location publish: also propagate up so it shows at
-			     wider zoom levels. The label sits inside the popover, so the
-			     outside-click handler leaves the menu open while toggling. -->
-			<label class="ptf-toggle-row">
-				<input type="checkbox" bind:checked={upcastOnPublish} />
-				<span class="ptf-toggle-row__label">Upcast — show at wider zoom levels</span>
-			</label>
 			{#if lensPrivate}
+				<div class="ptf-divider"></div>
 				<label class="ptf-toggle-row">
 					<input type="checkbox" bind:checked={shareKey} />
 					<span class="ptf-toggle-row__label">🔑 Also let them read this locked item</span>
@@ -430,21 +377,6 @@
 		<div class="ptf-status ptf-status--{phase}">{statusMessage}</div>
 	{/if}
 </div>
-
-<Modal open={hexPickerOpen} title="Publish to a location" size="lg" on:close={onHexCancel}>
-	{#if hexPickerOpen}
-		<label class="ptf-upcast">
-			<input type="checkbox" bind:checked={upcastOnPublish} />
-			<span class="ptf-upcast__text">
-				<span class="ptf-upcast__title">Upcast</span>
-				<span class="ptf-upcast__hint">Also surface this at wider zoom levels, not only at the exact spot.</span>
-			</span>
-		</label>
-		{#await import('./HexPicker.svelte') then { default: HexPicker }}
-			<HexPicker on:select={onHexSelect} on:cancel={onHexCancel} />
-		{/await}
-	{/if}
-</Modal>
 
 <style>
 	.ptf-wrapper {
@@ -619,37 +551,6 @@
 	.ptf-toggle-row__label {
 		font-size: 0.8125rem;
 		color: var(--color-text-secondary, var(--color-text-secondary));
-	}
-
-	.ptf-upcast {
-		display: flex;
-		align-items: flex-start;
-		gap: 0.5rem;
-		margin-bottom: 0.75rem;
-		padding: 0.625rem 0.75rem;
-		border: 1px solid var(--color-border, var(--color-bg-tertiary));
-		border-radius: 0.5rem;
-		background: var(--color-bg-primary, rgba(0, 0, 0, 0.15));
-		cursor: pointer;
-	}
-	.ptf-upcast input {
-		margin-top: 0.15rem;
-		flex-shrink: 0;
-	}
-	.ptf-upcast__text {
-		display: flex;
-		flex-direction: column;
-		gap: 0.125rem;
-		min-width: 0;
-	}
-	.ptf-upcast__title {
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--color-text-primary, #fff);
-	}
-	.ptf-upcast__hint {
-		font-size: 0.75rem;
-		color: var(--color-text-muted);
 	}
 
 	.ptf-status {

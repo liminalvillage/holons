@@ -24,7 +24,6 @@
 		'roles',
 		'expenses',
 		'events',
-		'map',
 		'schedule',
 		'settings'
 	];

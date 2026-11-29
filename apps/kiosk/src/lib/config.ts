@@ -17,6 +17,7 @@
 // URL survives reloads and power-cycles of the entrance display.
 
 import { holonForHost, holonForPath } from "./holons";
+import { withEdition } from "./editionEnv";
 import { holonForLaunch, miniAppLaunch } from "./miniapp";
 import {
   DEFAULT_WINDOW_PRESET,
@@ -231,11 +232,10 @@ export function resolveEnforceReads(): boolean {
 }
 
 export function resolveTenantOptions(): TenantFactoryOptions {
-  // The tenant profile (VITE_HOLONS_EDITION=org…: own relay, NIP-42 AUTH,
-  // sealed by default) comes along with the relays.
+  // The kiosk is the community edition: no tenant profile, just the relays.
   return tenantFactoryOptions({
     prefix: "VITE_",
-    env: import.meta.env,
+    env: withEdition(import.meta.env),
     relays: (import.meta.env.VITE_KIOSK_RELAYS as string | undefined) || null,
   });
 }

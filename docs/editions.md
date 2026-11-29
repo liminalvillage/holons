@@ -1,21 +1,26 @@
 # Editions: community and org (Business)
 
-Holons ships one codebase with two editions. `community` is the default and
-unchanged. `org` is the Business edition for companies, cooperatives and
-self-managed teams.
+Holons ships one codebase with two editions. `community` is for commons,
+villages and networks. `org` is the Business edition for companies,
+cooperatives and self-managed teams.
 
-## Resolution (one place)
+## Which app is which (no switch)
 
-`resolveEdition()` in `@holons/core/edition`: the holon's `settings.edition`
-wins, then the deployment default, then `community`.
+Each app IS one edition; nothing switches it at run time.
 
-| Surface | Deployment default |
-| --- | --- |
-| web, kiosk | `VITE_HOLONS_EDITION=org` |
-| MCP server, Telegram bot | `HOLONS_EDITION=org` |
+| Surface | Edition | Where it is pinned |
+| --- | --- | --- |
+| web dashboard (`apps/web`) | `org` (Business) | `apps/web/src/lib/editionEnv.ts` |
+| kiosk (`apps/kiosk`) | `community` | `apps/kiosk/src/lib/editionEnv.ts` |
+| MCP server, Telegram bot | deployment-wide, `HOLONS_EDITION=org` or community (default) | `resolveEdition()` in `@holons/core/edition` |
 
-The web and kiosk also read the displayed holon's `settings.edition` and
-`settings.features` (admin toggles). The MCP server and bot are deployment-wide.
+Each app's `withEdition(env)` overrides any `HOLONS_EDITION` /
+`VITE_HOLONS_EDITION` before the env reaches core (auth policy, API guard,
+tenant profile), so a web deployment always needs the org tenant settings
+(`HOLONS_TENANT`, relay tier, signer) and a kiosk never runs as a tenant. Both
+apps still read the displayed holon's `settings.features` (admin module
+toggles). Local: `pnpm dev` / `pnpm dev:business` runs the web with its relay
+and signer (scripts/dev-business.mjs); `pnpm dev:kiosk` runs the community app.
 
 ## Feature registry
 
@@ -24,8 +29,9 @@ says what each edition shows. Surfaces call `surfaceEnabled(edition, tabOrRoute)
 (see `SURFACE_FEATURES`) or `featureEnabled(edition, feature, overrides)`.
 
 Org hides: on-chain (Pot, Bundles, EVO, wallet binding, mints/claims, the
-`/flow` editor), lunations, h3/hex scales (map, navigator), DNA/SDGs, library
-(admin may enable), leaderboards and scoring (admin may enable). `budgets`
+`/flow` editor), lunations, h3/hex scales (map, navigator), DNA/SDGs — the web
+dashboard does not contain these at all — and library, offers & needs,
+leaderboards and scoring (admin may enable). `budgets`
 (Flows) stays as an off-chain budget / bonus-pool calculator. `onchain` is not
 admin-toggleable in org.
 
@@ -35,9 +41,8 @@ admin-toggleable in org.
 (quest to task, hologram to linked item, lunation to cycle, ambassador to admin,
 flow to budget, holon to organization, link to invite, appreciation to kudos).
 `term()` gives a concept word; `localize()` rewrites free text (commands such as
-`/quests`, handles and URL paths are left alone). Kiosk catalogs keep community
-strings and layer `i18n/business.ts` overrides (en/it/es) in the org edition.
-The MCP server localizes tool descriptions and disables hidden-module tools;
+`/quests`, handles and URL paths are left alone). The web dashboard always uses
+the `business` pack; the kiosk only the community catalogs. The MCP server localizes tool descriptions and disables hidden-module tools;
 the bot localizes outgoing message text at the `callApi` boundary.
 
 ## Adding a module
@@ -79,7 +84,6 @@ Add a `FeatureId` and its edition flags in `FEATURES`, map the tab/route id in
 
 ## Sign-in
 
-`HOLONS_EDITION=org` (or `VITE_HOLONS_EDITION=org`) also makes sign-in
-custodial-only: email magic links and OIDC work accounts are on, raw-key,
+The web dashboard (org) signs in custodial-only: email magic links and OIDC work accounts are on, raw-key,
 passkey and wallet logins are off, key export is hidden, and sessions are
 shorter. See [identity-custody.md](./identity-custody.md).

@@ -16,6 +16,7 @@ import type { HoloSphere } from "holosphere";
 import { createHoloSphere, resolveEnforce } from "@holons/core/holosphere";
 import { joinedKeysOf, seatsOf } from "@holons/core/org";
 import { resolveTenant, tenantFactoryOptions } from "@holons/core/tenant";
+import { withEdition } from "$lib/editionEnv";
 import { authContext } from "$lib/server/auth/context";
 import { readSession, SESSION_COOKIE } from "$lib/server/auth/session";
 import { OffboardRefused, offboardSignerKey } from "$lib/server/auth/offboard";
@@ -26,7 +27,7 @@ let reader: HoloSphere | null = null;
 function getReader(): HoloSphere {
   return (reader ??= createHoloSphere({
     appName: resolveFeedAppName(env),
-    ...tenantFactoryOptions({ env }),
+    ...tenantFactoryOptions({ env: withEdition(env) }),
     store: { adapter: "memory" },
     enforce: resolveEnforce(env.HOLOSPHERE_ENFORCE),
   }));
@@ -36,8 +37,8 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
   const ctx = authContext();
   let shared = false;
   try {
-    const t = resolveTenant({ env });
-    shared = t.edition === "org" && t.relayMode === "shared";
+    const t = resolveTenant({ env: withEdition(env) });
+    shared = t.relayMode === "shared";
   } catch {
     shared = false;
   }

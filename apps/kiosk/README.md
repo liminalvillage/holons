@@ -162,7 +162,7 @@ gets a name (`liminal.hubs.network`) instead of a number; `www`, `api`,
 Widget. The bot's login domain must be registered as **`hubs.network`** via
 `@BotFather` `/setdomain` — Telegram honours that domain and all its subdomains,
 so a single `/setdomain hubs.network` authorises every `*.hubs.network` kiosk.
-In dev, `VITE_DEV_TELEGRAM_USER_*` auto-signs-in so you can exercise editing
+In dev, `DEV_TELEGRAM_USER=<id>:<first name>` auto-signs-in so you can exercise editing
 without the widget.
 
 `VITE_KIOSK_LOGIN` picks which logins the card offers — `telegram`, `nostr`,

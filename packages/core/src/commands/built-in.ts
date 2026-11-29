@@ -46,15 +46,26 @@ function todo(domain: string, unit: string, detail: string): Error {
 }
 
 /**
- * Load a sibling domain module via relative path so the import resolves
- * against the built `dist/<domain>/index.js` (or `src/<domain>/index.ts` under
- * a TS-aware loader). Throws a clear TODO error if the sibling unit hasn't
- * shipped yet so failures are loud and self-explanatory.
+ * The sibling domains commands may load, each a literal import. A template
+ * `import(\`../${domain}/index.js\`)` made bundlers (Vite) pull EVERY domain
+ * into browser builds, including server-only ones (ops → node:net).
+ */
+const DOMAIN_LOADERS: Record<string, () => Promise<unknown>> = {
+	scoring: () => import('../scoring/index.js'),
+	shopping: () => import('../shopping/index.js'),
+	tasks: () => import('../tasks/index.js'),
+};
+
+/**
+ * Load a sibling domain module. Throws a clear TODO error if the domain is not
+ * listed or not importable, so failures are loud and self-explanatory.
  */
 async function loadDomain(domain: string, unit: string): Promise<DomainModule> {
 	let mod: DomainModule;
 	try {
-		mod = (await import(`../${domain}/index.js`)) as DomainModule;
+		const load = DOMAIN_LOADERS[domain];
+		if (!load) throw new Error(`no loader for domain "${domain}"`);
+		mod = (await load()) as DomainModule;
 	} catch (err) {
 		throw todo(
 			domain,

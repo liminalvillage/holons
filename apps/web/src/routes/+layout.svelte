@@ -7,6 +7,7 @@
 	import { browser } from '$app/environment';
 	import { createHoloSphere, resolveEnforce } from '@holons/core/holosphere';
 	import { tenantFactoryOptions } from '@holons/core/tenant';
+	import { withEdition } from '$lib/editionEnv';
 	import { hexToBytes } from '@noble/hashes/utils';
 	import Layout from '../dashboard/Layout.svelte';
 	import Splash from '../components/Splash.svelte';
@@ -294,7 +295,7 @@
 			const currentPath = $page.url.pathname;
 			const pathParts = currentPath.split('/').filter(Boolean);
 			const holonIdInUrl = pathParts.length > 0 &&
-				!['federated', 'navigator', 'global', 'sdgs', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
+				!['federated', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
 				? pathParts[0]
 				: null;
 
@@ -327,7 +328,7 @@
 			const currentPath = $page.url.pathname;
 			const pathParts = currentPath.split('/').filter(Boolean);
 			const holonIdInUrl = pathParts.length > 0 &&
-				!['federated', 'navigator', 'global', 'sdgs', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
+				!['federated', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
 				? pathParts[0]
 				: null;
 
@@ -365,7 +366,7 @@
 		const currentPath = $page.url.pathname;
 		const pathParts = currentPath.split('/').filter(Boolean);
 		const holonIdInUrl = pathParts.length > 0 &&
-			!['federated', 'navigator', 'global', 'sdgs', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
+			!['federated', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
 			? pathParts[0]
 			: null;
 
@@ -399,9 +400,9 @@
 		//   VITE_HOLOSPHERE_PROJECTIONS = all (default) | off | quests,…
 		// Every write is signed by the user's key and published; there is no
 		// signing mode to pick.
-		// The relays and, for an organisation tenant (VITE_HOLONS_EDITION=org…),
-		// its profile: own relay, NIP-42 AUTH, sealed by default, nothing public.
-		const tenantOptions = tenantFactoryOptions({ prefix: 'VITE_', env: import.meta.env });
+		// The relays and the organisation tenant profile (the web app is always
+		// the org edition): own relay, NIP-42 AUTH, sealed by default, nothing public.
+		const tenantOptions = tenantFactoryOptions({ prefix: 'VITE_', env: withEdition(import.meta.env) });
 		// Standard-kind projections (on for every lens by default): writes are
 		// ALSO published as their standard Nostr kind next to the 30078 record. The logged-in user's own
 		// key signs their kind-0 profile / RSVPs; nobody else's. See
@@ -515,10 +516,7 @@
 		if (browser) {
 			const currentPath = window.location.pathname;
 			console.log('Current path on init:', currentPath);
-			if (!currentPath.startsWith('/global') &&
-			    !currentPath.startsWith('/federated') &&
-			    !currentPath.startsWith('/navigator') &&
-			    !currentPath.startsWith('/sdgs')) {
+			if (!currentPath.startsWith('/federated')) {
 				// Route synchronously, then reconcile in the background. The
 				// holon namespace is fully determined by the telegram id (or
 				// pubkey) and the URL — none of it needs the relay. Doing the

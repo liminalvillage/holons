@@ -1,6 +1,5 @@
 import HomeIcon from "./icons/HomeIcon.svelte";
 import StatusIcon from "./icons/StatusIcon.svelte";
-import GlobeIcon from "./icons/MapIcon.svelte";
 import CreditsIcon from "./icons/CreditsIcon.svelte";
 import ArchivesIcon from "./icons/ArchivesIcon.svelte";
 import SettingsIcon from "./icons/SettingsIcon.svelte";
@@ -40,11 +39,6 @@ export const data = [
     link: "/roles",
   },
   {
-    title: "Map",
-    icon: GlobeIcon,
-    link: "/map",
-  },
-  {
     title: "Offers & Needs",
     icon: OffersIcon,
     link: "/offers",
@@ -78,14 +72,6 @@ export const data = [
     title: "Federation",
     icon: FederationIcon,
     link: "/federation",
-  },
-  {
-    // The on-chain editor. "Value Flows" below is the read-only picture over
-    // the same split — distinct entries on purpose, so the one that moves real
-    // money is never opened by accident.
-    title: "Flow",
-    icon: FlowIcon,
-    link: "/flow",
   },
   {
     title: "Value Flows",

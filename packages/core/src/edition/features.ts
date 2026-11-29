@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Feature registry: ONE table says which product modules each edition shows.
+// The kiosk is the community edition and the web dashboard the org (Business)
+// edition; each app pins its own, admins toggle modules per holon.
 // Surfaces gate tabs/routes by asking `featureEnabled`, never with ad hoc
 // `if (edition === 'org')` checks.
 
@@ -18,6 +20,7 @@ export type FeatureId =
   | 'budgets'
   | 'library'
   | 'inventory'
+  | 'offers'
   | 'scoring'
   | 'leaderboards'
   | 'lunations'
@@ -62,6 +65,9 @@ export const FEATURES: readonly FeatureDef[] = [
   f('library', true, false, true, true),
   // Stock / inventory (core/inventory): a company's supplies, on in both.
   f('inventory', true, true, true, true),
+  // Offers & needs matched across holons and hex scales (core/offers): a
+  // community commons; a company may opt in.
+  f('offers', true, false, true, true),
   // Value-equation scoring: always on in community; opt-in, admin-controlled in org.
   f('scoring', true, false, false, true),
   f('leaderboards', true, false, false, true),
@@ -156,6 +162,7 @@ export const SURFACE_FEATURES: Readonly<Record<string, FeatureId>> = {
   roles: 'roles',
   status: 'leaderboards',
   flows: 'budgets',
+  offers: 'offers',
   // web routes
   stock: 'inventory',
   sdgs: 'dna',

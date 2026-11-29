@@ -245,8 +245,8 @@
     <section class="card">
       <h2>Not an organization</h2>
       <p class="muted">
-        This holon runs the community edition. An organization is a new holon your key founds and owns; its members, teams and
-        invitations are managed here.
+        This space is not set up as an organization yet. An organization is a new space your key founds and owns; its members,
+        teams and invitations are managed here.
       </p>
       <form class="row" onsubmit={(e) => { e.preventDefault(); found(); }}>
         <input placeholder="Organization name" bind:value={newOrgName} required />

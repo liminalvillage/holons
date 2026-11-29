@@ -1,63 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Web edition state. Resolution (holon setting → VITE_HOLONS_EDITION →
-// community) and the feature registry live in @holons/core/edition; this
-// module only holds the reactive result and filters/renames the navigation.
-import { derived, get, writable } from "svelte/store";
+// The web dashboard is the Business (org) edition — always (see
+// $lib/editionEnv). The feature registry lives in @holons/core/edition; this
+// module holds the holon's admin module toggles (`settings.features`) and
+// filters/renames the navigation with them.
+import { derived, get, readable, writable } from "svelte/store";
 import {
   parseFeatureOverrides,
-  resolveEdition,
   surfaceEnabled,
   type Edition,
   type FeatureOverrides,
 } from "@holons/core/edition";
-import { localize, packForEdition } from "@holons/core/vocabulary";
+import { localize } from "@holons/core/vocabulary";
 import { readHolonSettings } from "@holons/core/settings";
 import { holosphereStore } from "./holosphere";
 import { ID } from "../../dashboard/store";
+import { EDITION } from "../editionEnv";
 
-const ENV_EDITION: unknown = import.meta.env.VITE_HOLONS_EDITION;
-
-export const edition = writable<Edition>(
-  resolveEdition({ envDefault: ENV_EDITION }),
-);
+/** Always `org`; a readable store so components can keep `$edition`. */
+export const edition = readable<Edition>(EDITION);
 export const featureOverrides = writable<FeatureOverrides>({});
 
-/** Apply a holon's raw settings doc (null → deployment default). */
+/** Apply a holon's raw settings doc: its module toggles (null → none). */
 export function applyHolonEdition(raw: unknown): void {
-  const doc = (raw ?? null) as { edition?: unknown; features?: unknown } | null;
-  edition.set(resolveEdition({ envDefault: ENV_EDITION, settings: doc }));
+  const doc = (raw ?? null) as { features?: unknown } | null;
   featureOverrides.set(parseFeatureOverrides(doc?.features));
 }
 
-/** Translate community wording in a string into the current edition's pack. */
-export const vocab = derived(
-  edition,
-  ($e) => (text: string) => localize(text, packForEdition($e)),
-);
+/** Translate community wording in a string into the business term pack. */
+export const vocab = readable((text: string) => localize(text, "business"));
 
-/** Is this route segment ("library", "status", …) shown in this edition? */
+/** Is this route segment ("library", "status", …) on for this holon? */
 export const routeEnabled = derived(
-  [edition, featureOverrides],
-  ([$e, $o]) =>
-    (segment: string) =>
-      surfaceEnabled($e, segment, $o),
+  featureOverrides,
+  ($o) => (segment: string) => surfaceEnabled(EDITION, segment, $o),
 );
 
 /** Filter + rename sidebar/top-nav entries (`link: "/library"`, `title`). */
 export const navItems = <T extends { title: string; link: string }>(
   items: readonly T[],
 ) =>
-  derived([edition, featureOverrides], ([$e, $o]) =>
+  derived(featureOverrides, ($o) =>
     items
-      .filter((i) => surfaceEnabled($e, i.link.replace(/^\//, ""), $o))
-      .map((i) => ({ ...i, title: localize(i.title, packForEdition($e)) })),
+      .filter((i) => surfaceEnabled(EDITION, i.link.replace(/^\//, ""), $o))
+      .map((i) => ({ ...i, title: localize(i.title, "business") })),
   );
 
 /**
  * Follow the active holon: reload its settings doc whenever the holon or the
  * holosphere changes. Returns an unsubscribe. Best-effort — a failed read
- * keeps the deployment default.
+ * keeps the current toggles.
  */
 export function startEditionSync(): () => void {
   let seq = 0;
@@ -70,7 +62,7 @@ export function startEditionSync(): () => void {
       const raw = await readHolonSettings(hs, id);
       if (mine === seq) applyHolonEdition(raw);
     } catch {
-      /* keep the current edition */
+      /* keep the current toggles */
     }
   };
   const offs = [ID.subscribe(run), holosphereStore.subscribe(run)];

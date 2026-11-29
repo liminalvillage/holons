@@ -79,9 +79,14 @@ describe('org (business) edition', () => {
 
 describe('key custody mode', () => {
   it('org keys live in the NIP-46 signer unless a deployment opts back into derivation', () => {
-    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_KEY_CUSTODY: 'derived' }).keyCustody).toBe('derived');
-    expect(authPolicyFromEnv({ AUTH_KEY_CUSTODY: 'nip46' }).keyCustody).toBe('signer');
-    expect(authPolicyFromEnv({ AUTH_KEY_CUSTODY: 'nonsense' }).keyCustody).toBe('derived');
+    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org' }).keyCustody).toBe('signer');
+    expect(authPolicyFromEnv({}).keyCustody).toBe('derived');
+    // KEY_CUSTODY is the one switch: an adapter name derives here, `signer` doesn't.
+    for (const k of ['env', 'aws-kms', 'gcp-kms'])
+      expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', KEY_CUSTODY: k }).keyCustody).toBe('derived');
+    expect(authPolicyFromEnv({ KEY_CUSTODY: 'signer' }).keyCustody).toBe('signer');
+    // The retired AUTH_KEY_CUSTODY is not read.
+    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_KEY_CUSTODY: 'derived' }).keyCustody).toBe('signer');
   });
 });
 

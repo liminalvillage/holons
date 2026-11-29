@@ -17,14 +17,12 @@
     } from "$lib/stores/nameResolver";
     import TitleBar from "./shared/TitleBar.svelte";
     import FeatureToolbar from "./shared/FeatureToolbar.svelte";
-    import HomeHexCard from "./federation/HomeHexCard.svelte";
     import {
         FEDERATION_REQUESTS_LENS,
         answerFederationRequest,
         federationLinkState,
         laneState,
         pendingFederationRequests,
-        readSettingsHex,
         removeFederationPartner,
         setFederationPartner,
         type FederationLinkOutcome,
@@ -106,12 +104,6 @@
     let currentHolonId = '';
     let federationInfo: FederationInfo | null = null;
     let federatedHolons: FederatedHolon[] = [];
-    /**
-     * The home hex, when one is set. It is a federation partner like any other,
-     * but it gets its own card above — a place has a reach, and rendering it in
-     * the peer grid would show the same link twice with half its config missing.
-     */
-    let homeHexCell: string | null = null;
     let loading = true;
     let saving = false;
     let showAddDialog = false;
@@ -228,9 +220,8 @@
         if (!holosphere || !currentHolonId) return;
         loading = true;
         try {
-            [federationInfo, homeHexCell] = await Promise.all([
+            [federationInfo] = await Promise.all([
                 holosphere.getFederation(currentHolonId),
-                readSettingsHex(holosphere, currentHolonId).catch(() => null),
                 loadStanding()
             ]);
 
@@ -264,7 +255,6 @@
 
             // `federated` is the canonical partner list; iterate it to render one card per partner.
             for (const id of federationInfo.federated || []) {
-                if (homeHexCell && id === homeHexCell) continue; // owned by HomeHexCard
                 await pushHolon(id);
             }
 
@@ -596,7 +586,6 @@
             {/if}
         </div>
 
-        <HomeHexCard lenses={ALL_LENSES} {lensIcon} />
     {/if}
 
     {#if currentHolonId && viewMode === 'list' && incoming.length && canEdit}
@@ -653,9 +642,6 @@
     {:else if totalFederations === 0}
         <div class="empty-state">
             <Globe size="40" />
-            <!-- Says "holon", not "federation": the home hex above is a
-                 federation too, and a linked one made the old heading a
-                 flat contradiction with the card right next to it. -->
             <h3>No {words.holon} partners yet</h3>
             <p>Federate with another {words.holon} to share data directly.</p>
             <button

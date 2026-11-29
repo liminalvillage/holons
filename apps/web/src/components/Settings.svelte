@@ -40,15 +40,11 @@
   } from '@holons/core/protocol';
   import { nostrUtils } from 'holosphere';
   import TitleBar from './shared/TitleBar.svelte';
-  import Modal from './shared/Modal.svelte';
-  // HexPicker pulls in mapbox-gl (~1.9 MB); load it lazily (see {#await} below)
-  // so it only downloads when the picker is actually opened.
   import {
     Plus,
     Settings as SettingsIcon,
     Users as UsersIcon,
     Globe as GlobeIcon,
-    Map as MapIcon,
     X as XIcon
   } from 'svelte-feathers';
 
@@ -111,16 +107,15 @@
   let settings: Settings = getDefaultSettings('');
 
   // UI state
-  type TabId = 'general' | 'community' | 'members';
+  type TabId = 'general' | 'purpose' | 'members';
   let activeTab: TabId = 'general';
   let newItemInputs: Record<string, string> = {};
   let realUserCount: number = 0;
   let realUsers: User[] = [];
-  let hexPickerOpen = false;
 
   const tabs: Array<{ id: TabId; label: string; icon: any }> = [
     { id: 'general', label: 'General', icon: SettingsIcon },
-    { id: 'community', label: 'Community', icon: GlobeIcon },
+    { id: 'purpose', label: 'Purpose', icon: GlobeIcon },
     { id: 'members', label: 'Members', icon: UsersIcon }
   ];
 
@@ -546,11 +541,6 @@
     return timezone ? timezone.split('/')[1].replace('_', ' ') : 'Not set';
   }
 
-  function handleHexSelect(e: CustomEvent<{ hex: string }>) {
-    settings = { ...settings, hex: e.detail.hex };
-    hexPickerOpen = false;
-    saveSettings();
-  }
 </script>
 
 <div class="space-y-4 pb-8">
@@ -635,28 +625,6 @@
               />
             </div>
 
-            <div class="settings-field">
-              <span class="settings-field__label">Hex Address</span>
-              <button type="button" class="hex-field" on:click={() => (hexPickerOpen = true)}>
-                <MapIcon size="14" />
-                {#if settings.hex}
-                  <code class="hex-field__value" title={settings.hex}>{settings.hex}</code>
-                {:else}
-                  <span class="hex-field__placeholder">Pick a hex on the map…</span>
-                {/if}
-                <span class="hex-field__action">{settings.hex ? 'Change' : 'Pick'}</span>
-              </button>
-              {#if settings.hex}
-                <button
-                  type="button"
-                  class="settings-field__inline-clear"
-                  on:click={() => updateSetting('hex', '')}
-                  title="Clear hex"
-                >
-                  <XIcon size="12" /> clear
-                </button>
-              {/if}
-            </div>
           </section>
 
           <!-- Localization -->
@@ -789,7 +757,7 @@
             </div>
           </section>
 
-        {:else if activeTab === 'community'}
+        {:else if activeTab === 'purpose'}
           <!-- Purpose -->
           <section class="settings-section">
             <h3 class="settings-section__title">Purpose</h3>
@@ -1088,19 +1056,6 @@
   {/if}
 </div>
 
-<!-- Hex picker popup -->
-<Modal bind:open={hexPickerOpen} title="Select Hex Address" size="lg">
-  {#if hexPickerOpen}
-    {#await import('./shared/HexPicker.svelte') then { default: HexPicker }}
-      <HexPicker
-        value={settings.hex}
-        on:select={handleHexSelect}
-        on:cancel={() => (hexPickerOpen = false)}
-      />
-    {/await}
-  {/if}
-</Modal>
-
 <style>
   /* States */
   .settings-state {
@@ -1261,72 +1216,7 @@
     text-overflow: ellipsis;
   }
 
-  .settings-field__inline-clear {
-    align-self: flex-start;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.125rem 0.375rem;
-    background: transparent;
-    border: none;
-    color: var(--color-text-muted, var(--color-text-muted));
-    font-size: 0.7rem;
-    cursor: pointer;
-  }
 
-  .settings-field__inline-clear:hover {
-    color: var(--color-error, #ef4444);
-  }
-
-  /* Hex picker trigger field */
-  .hex-field {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    padding: 0.55rem 0.75rem;
-    background: var(--color-bg-primary, var(--color-bg-primary));
-    border: 1px solid var(--color-border, var(--color-bg-tertiary));
-    border-radius: 0.5rem;
-    color: var(--color-text-primary, #fff);
-    font-size: 0.875rem;
-    cursor: pointer;
-    transition: border-color 150ms ease, background-color 150ms ease;
-    text-align: left;
-  }
-
-  .hex-field:hover {
-    border-color: var(--color-accent, var(--color-accent-light));
-    background: var(--color-bg-secondary, var(--color-bg-secondary));
-  }
-
-  .hex-field__value {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--color-text-primary, #fff);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .hex-field__placeholder {
-    color: var(--color-text-muted, var(--color-text-muted));
-    flex: 1;
-    min-width: 0;
-  }
-
-  .hex-field__action {
-    margin-left: auto;
-    padding: 0.125rem 0.5rem;
-    border-radius: 9999px;
-    background: var(--color-accent, var(--color-accent-light));
-    color: var(--color-text-primary);
-    font-size: 0.7rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
 
   /* Theme chips */
   .theme-row {

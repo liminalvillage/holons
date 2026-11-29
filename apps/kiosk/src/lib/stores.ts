@@ -13,7 +13,8 @@ import type { Checklist } from "@holons/core/checklists";
 import type { ShiftOccurrence, ShiftRsvp } from "@holons/core/shifts";
 import type { FlowsWindowChoice } from "@holons/core/flows";
 import { surfaceEnabled } from "@holons/core/edition";
-import { edition, featureOverrides } from "./edition";
+import { featureOverrides } from "./edition";
+import { EDITION } from "./editionEnv";
 import {
   toEvents,
   toBacklog,
@@ -826,7 +827,6 @@ export const visibleTabs = derived(
     stockEnabled,
     offersEnabled,
     appService,
-    edition,
     featureOverrides,
   ],
   ([
@@ -842,19 +842,18 @@ export const visibleTabs = derived(
     $stock,
     $offers,
     $app,
-    $edition,
     $overrides,
   ]) =>
-    // The edition's feature registry gates first (community passes every
-    // tab through); a Mini App is then its one service, whatever this
+    // The holon's module toggles gate first (core's community feature
+    // table); a Mini App is then its one service, whatever this
     // device's switches say, and otherwise per-device preferences narrow.
     $app
       ? $tabs.filter(
-          (t) => t.id === $app && surfaceEnabled($edition, t.id, $overrides),
+          (t) => t.id === $app && surfaceEnabled(EDITION, t.id, $overrides),
         )
       : $tabs.filter(
           (t) =>
-            surfaceEnabled($edition, t.id, $overrides) &&
+            surfaceEnabled(EDITION, t.id, $overrides) &&
             (t.id !== "tasks" || $tasks) &&
             (t.id !== "calendar" || $calendar) &&
             (t.id !== "library" || $library) &&
@@ -870,12 +869,12 @@ export const visibleTabs = derived(
 
 /** The tabs a caretaker could add back: in order, not currently shown. */
 export const hiddenTabs = derived(
-  [orderedTabs, visibleTabs, edition, featureOverrides],
-  ([$all, $shown, $edition, $overrides]) =>
-    // A tab the edition hides is not the caretaker's to add back.
+  [orderedTabs, visibleTabs, featureOverrides],
+  ([$all, $shown, $overrides]) =>
+    // A module the holon's admins switched off is not the caretaker's to add back.
     $all.filter(
       (t) =>
-        surfaceEnabled($edition, t.id, $overrides) &&
+        surfaceEnabled(EDITION, t.id, $overrides) &&
         !$shown.some((s) => s.id === t.id),
     ),
 );

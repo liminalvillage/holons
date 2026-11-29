@@ -4,10 +4,8 @@
     import type { HoloSphere } from "holosphere";
     import { ID } from "../dashboard/store";
     import Timeline from './Timeline.svelte';
-    import { lunationAt } from '@holons/core/flows';
     import CalendarSettings from './CalendarSettings.svelte';
     import { formatDate } from "../utils/date";
-    import * as d3 from "d3";
     import { fetchAndParseICalFeed, filterEventsByDateRange, type ExternalCalendarEvent } from '../lib/services/icalParser';
     import TitleBar from "./shared/TitleBar.svelte";
     import FeatureToolbar from "./shared/FeatureToolbar.svelte";
@@ -24,13 +22,7 @@
     import { subscribeHolonUsers } from '$lib/util/usersWithSelf';
     import {
         advanceOccurrence,
-        isQuestCompleted,
-        isRecurring,
-        orbitAngle,
-        orbitPhase,
-        orbitRing,
         questFrequency,
-        type QuestFrequency,
     } from '@holons/core/tasks';
 
     interface CalendarEvents {
@@ -85,8 +77,8 @@
     let monthProfiles: any[] = [];
     let selectedTask: { id: string; task: any; occurrenceWhen?: string } | null = null;
     
-    // View options: 'month', 'week', 'day', 'orbits'
-    let viewMode: 'grid' | 'list' | 'canvas' | 'month' | 'week' | 'day' | 'orbits' = 'day';
+    // View options: 'month', 'week', 'day'
+    let viewMode: 'grid' | 'list' | 'canvas' | 'month' | 'week' | 'day' = 'day';
 
     // Per-feature filters (search). Federation/hologram toggles are global —
     // see $lib/stores/lensFilters; rendered by TitleBar.
@@ -267,15 +259,6 @@
         : allExpandedTaskEntries;
     $: expandedTasksRecord = Object.fromEntries(expandedTaskEntries.map(e => [e.key, e.task]));
 
-    // The lunation running now, for the close-up under the year timeline
-    // (`to` is the cycle's last ms; the line's span ends at the next new moon).
-    const lunation = lunationAt();
-    const lunationRange = { from: lunation.from, to: lunation.to + 1 };
-    const lunationTitle = (() => {
-        const fmt = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-        return `Lunation ${lunation.index} · ${fmt(lunationRange.from)} – ${fmt(lunationRange.to)}`;
-    })();
-
     function resolveOriginalKey(keyOrInstance: string, task?: any): string {
         if (task?._originalKey) return task._originalKey;
         if (typeof keyOrInstance === 'string' && keyOrInstance.includes('::')) return keyOrInstance.split('::')[0];
@@ -313,29 +296,6 @@
     let syncInterval: NodeJS.Timeout | number | null = null;
     const SYNC_INTERVAL_MS = 10 * 60 * 1000; // Sync every 10 minutes
 
-    // Orbital visualization: one planet per recurring series. Where it sits
-    // on its ring is core's rule (`orbitPhase`), shared with the kiosk.
-    interface RecurringTask {
-        id: string;
-        title: string;
-        frequency: QuestFrequency;
-        quest: any;
-    }
-
-    interface OrbitStore {
-        [key: string]: RecurringTask;
-    }
-
-    // D3 visualization variables
-    let svg: d3.Selection<SVGSVGElement, unknown, null, undefined>;
-    let container: HTMLDivElement;
-    let width = 800; // Default width, will be updated when container is available
-    let height = 600; // Default height, will be updated when container is available
-    let centerX = width / 2;
-    let centerY = height / 2;
-
-    // Orbital state
-    let orbitStore: OrbitStore = {};
     let questsUnsubscribe: (() => void) | undefined;
 
     // Watch for month changes to update data
@@ -398,9 +358,6 @@
             syncAllCalendars();
         }, SYNC_INTERVAL_MS);
 
-        // Add resize listener for orbital view
-        window.addEventListener('resize', handleResize);
-
         // Detect touch-primary devices so we can disable native HTML5 drag
         // (which intercepts long-press on Android with a context menu) and
         // route everything through pointer events instead.
@@ -419,9 +376,6 @@
     });
 
     onDestroy(() => {
-        // Remove resize listener
-        window.removeEventListener('resize', handleResize);
-
         // Clear sync interval
         if (syncInterval) {
             clearInterval(syncInterval);
@@ -469,40 +423,21 @@
             case 'day':
                 navigateDay(direction);
                 break;
-            case 'orbits':
-                // For orbits view, navigate by days to allow fine-grained control
-                navigateDay(direction);
-                break;
         }
         
         // Reload data for all views
-        if (viewMode === 'orbits') {
-            // For orbits, just update the visualization since data is already loaded
-            if (svg) {
-                updateVisualization();
-            }
-        } else {
-            reloadData();
-        }
+        reloadData();
     }
 
     function goToToday() {
         currentDate = new Date();
-        if (viewMode === 'orbits') {
-            if (svg) updateVisualization();
-        } else {
-            reloadData();
-        }
+        reloadData();
     }
 
     // Update view mode changes to trigger data reload
-    function handleViewModeChange(mode: 'month' | 'week' | 'day' | 'orbits') {
+    function handleViewModeChange(mode: 'month' | 'week' | 'day') {
         viewMode = mode;
-        if (mode === 'orbits') {
-            loadOrbitData();
-        } else {
-            reloadData();
-        }
+        reloadData();
     }
 
     // Profile-fetch dedup: only request each user's profile once per session
@@ -1717,361 +1652,6 @@
             isVisible: now.getHours() >= 6 && now.getHours() < 24
         };
     }
-
-    // ORBITAL VISUALIZATION FUNCTIONS
-    
-    // Reactive statement to reinitialize visualization when switching to orbits view
-    $: if (viewMode === 'orbits' && container) {
-        setTimeout(() => {
-            // Ensure container is visible before initializing
-            const containerRect = container.getBoundingClientRect();
-            if (containerRect.width > 0 && containerRect.height > 0) {
-                // Update dimensions before initializing
-                width = containerRect.width;
-                height = containerRect.height;
-                centerX = width / 2;
-                centerY = height / 2;
-                initializeVisualization();
-            } else {
-                // If container not ready, try again after a short delay
-                setTimeout(() => {
-                    const rect = container.getBoundingClientRect();
-                    if (rect.width > 0 && rect.height > 0) {
-                        width = rect.width;
-                        height = rect.height;
-                        centerX = width / 2;
-                        centerY = height / 2;
-                        initializeVisualization();
-                    }
-                }, 200);
-            }
-        }, 100); // Small delay to ensure DOM is ready
-    }
-    
-    // Reactive statement to update visualization when store changes
-    $: if (svg && Object.keys(orbitStore).length > 0) {
-        updateVisualization();
-    }
-    
-    // Reactive statement to update orbital visualization when currentDate changes
-    $: if (viewMode === 'orbits' && svg && currentDate) {
-        updateVisualization();
-    }
-
-    // Load orbital data: the holon's recurring series that are still running.
-    async function loadOrbitData() {
-        if (!holosphere || !$ID) return;
-        try {
-            const quests = (await holosphere.getAll($ID, "quests")) || [];
-            const next: OrbitStore = {};
-            for (const quest of quests as any[]) {
-                if (!quest?.id || !isRecurring(quest) || isQuestCompleted(quest)) continue;
-                next[quest.id] = {
-                    id: quest.id,
-                    title: quest.title || 'Untitled Task',
-                    frequency: questFrequency(quest) as QuestFrequency,
-                    quest,
-                };
-            }
-            orbitStore = next;
-            if (svg) initializeVisualization();
-        } catch (error) {
-            console.error('Error loading orbital data:', error);
-        }
-    }
-
-    // One ring per cadence that has series, fastest nearest the sun, spread
-    // over the space between the sun and the edge.
-    function ringRadii(): Map<QuestFrequency, number> {
-        const freqs = [...new Set(Object.values(orbitStore).map((t) => t.frequency))]
-            .sort((a, b) => orbitRing(a) - orbitRing(b));
-        const inner = 70;
-        const outer = Math.max(inner + 40, Math.min(centerX, centerY) - 40);
-        return new Map(freqs.map((f, i) => [
-            f,
-            freqs.length === 1 ? (inner + outer) / 2 : inner + ((outer - inner) * i) / (freqs.length - 1),
-        ]));
-    }
-
-    // Format time duration
-    function formatDuration(ms: number): string {
-        const days = Math.floor(ms / (24 * 60 * 60 * 1000));
-        const hours = Math.floor((ms % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
-        const minutes = Math.floor((ms % (60 * 60 * 1000)) / (60 * 1000));
-
-        if (days > 0) return `${days}d ${hours}h`;
-        if (hours > 0) return `${hours}h ${minutes}m`;
-        return `${minutes}m`;
-    }
-
-    // Handle window resize to make visualization responsive
-    function handleResize() {
-        if (container) {
-            const containerRect = container.getBoundingClientRect();
-            width = containerRect.width || 800;
-            height = containerRect.height || 600;
-            centerX = width / 2;
-            centerY = height / 2;
-            
-            if (svg) {
-                initializeVisualization();
-            }
-        }
-    }
-
-    // Draw a deterministic starfield + a few constellation lines on the SVG background.
-    function drawStarfield(svgEl: any, w: number, h: number) {
-        // Tiny seeded PRNG so the pattern is stable across re-renders.
-        let seed = 0xdeadbeef;
-        const rand = () => {
-            seed ^= seed << 13;
-            seed ^= seed >>> 17;
-            seed ^= seed << 5;
-            return ((seed >>> 0) % 10000) / 10000;
-        };
-
-        const starLayer = svgEl.append('g').attr('class', 'starfield').attr('pointer-events', 'none');
-
-        // Stars
-        const starCount = Math.max(60, Math.min(180, Math.floor((w * h) / 9000)));
-        const stars: Array<{ x: number; y: number; r: number; opacity: number }> = [];
-        for (let i = 0; i < starCount; i++) {
-            const x = rand() * w;
-            const y = rand() * h;
-            const r = 0.5 + rand() * 1.3;
-            const opacity = 0.3 + rand() * 0.5;
-            stars.push({ x, y, r, opacity });
-            starLayer.append('circle')
-                .attr('cx', x)
-                .attr('cy', y)
-                .attr('r', r)
-                .attr('fill', '#e0e7ff')
-                .attr('opacity', opacity);
-        }
-
-        // A few brighter "accent" stars with a subtle twinkle via drop-shadow
-        for (let i = 0; i < 6; i++) {
-            const s = stars[Math.floor(rand() * stars.length)];
-            starLayer.append('circle')
-                .attr('cx', s.x)
-                .attr('cy', s.y)
-                .attr('r', s.r + 0.8)
-                .attr('fill', '#ffffff')
-                .attr('opacity', 0.9)
-                .style('filter', 'drop-shadow(0 0 2px rgba(224, 231, 255, 0.9))');
-        }
-    }
-
-    // Initialize D3 visualization
-    function initializeVisualization() {
-        if (!container) return;
-        
-        // Get actual container dimensions instead of window dimensions
-        const containerRect = container.getBoundingClientRect();
-        width = containerRect.width || 800; // fallback width
-        height = containerRect.height || 600; // fallback height
-        centerX = width / 2;
-        centerY = height / 2;
-
-        // Clear existing SVG
-        d3.select(container).selectAll('*').remove();
-
-        // Create SVG (match calendar's flat gray-800 surface)
-        svg = d3.select(container)
-            .append('svg')
-            .attr('width', width)
-            .attr('height', height)
-            .attr('viewBox', `0 0 ${width} ${height}`)
-            .style('background', '#1f2937');
-
-        // Starfield + constellations (deterministic so stars don't jitter between renders)
-        drawStarfield(svg, width, height);
-
-        // Add orbital rings
-        [...ringRadii().values()].forEach(radius => {
-            svg.append('circle')
-                .attr('cx', centerX)
-                .attr('cy', centerY)
-                .attr('r', radius)
-                .attr('fill', 'none')
-                .attr('stroke', '#374151') // gray-700
-                .attr('stroke-width', 1)
-                .attr('stroke-dasharray', '4,4')
-                .attr('opacity', 0.8);
-        });
-
-        // Sun at the center — radial gradient core + layered halos + rays
-        const defs = svg.append('defs');
-        const gradId = 'sun-core-gradient';
-        const grad = defs.append('radialGradient')
-            .attr('id', gradId)
-            .attr('cx', '50%').attr('cy', '50%').attr('r', '50%');
-        grad.append('stop').attr('offset', '0%').attr('stop-color', '#fff8dc');
-        grad.append('stop').attr('offset', '55%').attr('stop-color', '#fbbf24'); // amber-400
-        grad.append('stop').attr('offset', '100%').attr('stop-color', '#f59e0b'); // amber-500
-
-        const sun = svg.append('g').attr('class', 'sun').attr('pointer-events', 'none');
-
-        // Outer soft halo
-        sun.append('circle')
-            .attr('cx', centerX).attr('cy', centerY).attr('r', 28)
-            .attr('fill', '#fbbf24').attr('opacity', 0.08);
-        sun.append('circle')
-            .attr('cx', centerX).attr('cy', centerY).attr('r', 20)
-            .attr('fill', '#fbbf24').attr('opacity', 0.18);
-        sun.append('circle')
-            .attr('cx', centerX).attr('cy', centerY).attr('r', 14)
-            .attr('fill', '#fbbf24').attr('opacity', 0.28);
-
-        // Corona rays
-        const rayCount = 12;
-        for (let i = 0; i < rayCount; i++) {
-            const angle = (i / rayCount) * 2 * Math.PI;
-            const inner = 11;
-            const outer = 18;
-            sun.append('line')
-                .attr('x1', centerX + inner * Math.cos(angle))
-                .attr('y1', centerY + inner * Math.sin(angle))
-                .attr('x2', centerX + outer * Math.cos(angle))
-                .attr('y2', centerY + outer * Math.sin(angle))
-                .attr('stroke', '#fbbf24')
-                .attr('stroke-width', 1.2)
-                .attr('stroke-linecap', 'round')
-                .attr('opacity', 0.7);
-        }
-
-        // Core with gradient + subtle glow
-        sun.append('circle')
-            .attr('cx', centerX).attr('cy', centerY).attr('r', 9)
-            .attr('fill', `url(#${gradId})`)
-            .style('filter', 'drop-shadow(0 0 6px rgba(251, 191, 36, 0.6))');
-
-        // "NOW" indicator line — matches the red current-time line in day/week views
-        const edgeY = Math.min(50, centerY - 50);
-        svg.append('line')
-            .attr('x1', centerX)
-            .attr('y1', centerY)
-            .attr('x2', centerX)
-            .attr('y2', edgeY)
-            .attr('stroke', '#ef4444') // red-500
-            .attr('stroke-width', 1.5)
-            .attr('stroke-dasharray', '4,4')
-            .attr('opacity', 0.8);
-
-        svg.append('text')
-            .attr('x', centerX)
-            .attr('y', edgeY - 8)
-            .attr('fill', '#ef4444')
-            .attr('font-size', '11px')
-            .attr('font-weight', '500')
-            .attr('text-anchor', 'middle')
-            .text('NOW');
-
-
-
-        updateVisualization();
-    }
-
-    // Update visualization with current task positions
-    function updateVisualization() {
-        if (!svg) return;
-
-        // Remove existing planets
-        svg.selectAll('.planet').remove();
-        svg.selectAll('.orbit-trail').remove();
-
-        // Use the selected calendar date for orbital calculations
-        const visualizationTime = new Date(currentDate);
-        // If we're looking at today, use current time for more accurate positioning
-        if (currentDate.toDateString() === new Date().toDateString()) {
-            visualizationTime.setHours(new Date().getHours());
-            visualizationTime.setMinutes(new Date().getMinutes());
-            visualizationTime.setSeconds(new Date().getSeconds());
-        }
-
-        // Add planets for each task
-        const radii = ringRadii();
-        Object.values(orbitStore).forEach(task => {
-            const phase = orbitPhase(task.quest, visualizationTime);
-            if (!phase) return; // nothing open ahead
-            const radius = radii.get(task.frequency) ?? 70;
-            const angle = orbitAngle(phase) - Math.PI / 2; // 0 at 12 o'clock
-            const position = {
-                x: centerX + radius * Math.cos(angle),
-                y: centerY + radius * Math.sin(angle),
-                progress: phase.progress,
-            };
-            const timeToOccurrence = Math.max(0, phase.next.getTime() - visualizationTime.getTime());
-            const categoryColor = questColor(task.quest);
-
-            // Orbit trail (subtle tint of the series' colour)
-            svg.append('circle')
-                .attr('cx', centerX)
-                .attr('cy', centerY)
-                .attr('r', radius)
-                .attr('fill', 'none')
-                .attr('stroke', categoryColor)
-                .attr('stroke-width', 1.5)
-                .attr('opacity', 0.25)
-                .attr('stroke-dasharray', '6,6')
-                .classed('orbit-trail', true);
-
-            // Planet group
-            const planetGroup = svg.append('g')
-                .classed('planet', true)
-                .attr('transform', `translate(${position.x}, ${position.y})`);
-
-            // Planet body
-            planetGroup.append('circle')
-                .attr('r', 10)
-                .attr('fill', categoryColor)
-                .attr('stroke', '#ffffff')
-                .attr('stroke-width', 1.5);
-
-            // Task title
-            planetGroup.append('text')
-                .attr('x', 0)
-                .attr('y', -16)
-                .attr('fill', '#ffffff')
-                .attr('font-size', '10px')
-                .attr('text-anchor', 'middle')
-                .attr('font-weight', '500')
-                .text(task.title.length > 12 ? task.title.substring(0, 12) + '...' : task.title);
-
-            // Time to occurrence indicator (muted gray, red near zero — mirrors day view "now" treatment)
-            const timeText = formatDuration(timeToOccurrence);
-            const timeColor = phase.due ? '#ef4444' : '#9ca3af'; // gray-400
-
-            planetGroup.append('text')
-                .attr('x', 0)
-                .attr('y', 26)
-                .attr('fill', timeColor)
-                .attr('font-size', '9px')
-                .attr('text-anchor', 'middle')
-                .attr('font-weight', phase.due ? '600' : '400')
-                .text(phase.due ? 'due' : timeText);
-
-            // Progress indicator (ring outside planet body)
-            const progressRadius = 14;
-            const circumference = 2 * Math.PI * progressRadius;
-            const progressAngle = position.progress * 360;
-            planetGroup.append('circle')
-                .attr('r', progressRadius)
-                .attr('fill', 'none')
-                .attr('stroke', '#ffffff')
-                .attr('stroke-width', 1)
-                .attr('opacity', 0.6)
-                .attr('stroke-dasharray', `${progressAngle / 360 * circumference}, ${circumference}`)
-                .attr('transform', 'rotate(-90)'); // Start at 12 o'clock (top)
-
-            // Add click event
-            planetGroup.style('cursor', 'pointer')
-                .on('click', () => {
-                    selectedTask = { id: task.id, task: task.quest, occurrenceWhen: phase.nextWhen };
-                });
-        });
-    }
-
 </script>
 
 <div class="space-y-4">
@@ -2088,20 +1668,6 @@
 
     <Timeline
         currentDate={currentDate}
-        profiles={profiles}
-        users={users}
-        tasks={expandedTasksRecord}
-        externalEvents={visibleExternalEvents}
-        spans={allSpans}
-        on:dateSelect={handleTimelineDateSelect}
-        on:taskClick={(e) => handleTaskClick(e.detail.key, e.detail.task)}
-    />
-
-    <!-- The lunation we're in, close up: the same line, new moon to new moon -->
-    <Timeline
-        currentDate={currentDate}
-        range={lunationRange}
-        title={lunationTitle}
         profiles={profiles}
         users={users}
         tasks={expandedTasksRecord}
@@ -2177,7 +1743,6 @@
                     { value: 'day', label: 'Day' },
                     { value: 'week', label: 'Week' },
                     { value: 'month', label: 'Month' },
-                    { value: 'orbits', label: 'Orbits' },
                 ] as option}
                     {@const isActive = viewMode === option.value}
                     <button
@@ -2185,7 +1750,7 @@
                         role="tab"
                         aria-selected={isActive}
                         class="px-2.5 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors {isActive ? 'bg-gray-900 text-white shadow' : 'text-gray-300 hover:text-white'}"
-                        onclick={() => handleViewModeChange(option.value as 'day' | 'week' | 'month' | 'orbits')}
+                        onclick={() => handleViewModeChange(option.value as 'day' | 'week' | 'month')}
                     >
                         {option.label}
                     </button>
@@ -2823,16 +2388,6 @@
                     {/if}
                 {/if}
             </div>
-        </div>
-    {:else if viewMode === 'orbits'}
-        <!-- Orbital Visualization View -->
-        <div class="bg-gray-800">
-            <div
-                class="w-full"
-                style="min-height: calc(100vh - 400px); height: 600px;"
-                bind:this={container}
-            ></div>
-
         </div>
     {/if}
 

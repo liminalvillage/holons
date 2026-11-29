@@ -1,6 +1,5 @@
 <script lang="ts">
     import { createEventDispatcher } from 'svelte';
-    import { phase } from 'lune';
     import type { ExternalCalendarEvent } from '../lib/services/icalParser';
     import { questColor } from '$lib/util/questColors';
 
@@ -48,21 +47,14 @@
         color: string;
         [key: string]: any;
     }> = [];
-    // A span to draw instead of the year, [from, to) in ms — e.g. one
-    // lunation, new moon to new moon. The line then covers exactly that span
-    // and the header names it (`title`) instead of offering year navigation.
-    export let range: { from: number; to: number } | null = null;
-    export let title: string | null = null;
-
-    // The span on the line: the displayed year, or `range`.
-    $: rangeStart = range ? range.from : new Date(currentDate.getFullYear(), 0, 1).getTime();
-    $: rangeEnd = range ? range.to : new Date(currentDate.getFullYear() + 1, 0, 1).getTime();
+    // The span on the line: the displayed year.
+    $: rangeStart = new Date(currentDate.getFullYear(), 0, 1).getTime();
+    $: rangeEnd = new Date(currentDate.getFullYear() + 1, 0, 1).getTime();
     $: dayStr = (ms: number) => {
         const d = new Date(ms);
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     };
 
-    const DAY_MS = 24 * 60 * 60 * 1000;
 
     // Layout constants — keep in sync with the {#each} square-stacking styles below.
     const MIN_HEIGHT_PX = 128; // matches the original h-32
@@ -249,17 +241,6 @@
         });
     }
 
-    function getMoonPhaseIcon(phaseValue: number) {
-        if (phaseValue < 0.125) return '🌑';
-        if (phaseValue < 0.25) return '🌒';
-        if (phaseValue < 0.375) return '🌓';
-        if (phaseValue < 0.5) return '🌔';
-        if (phaseValue < 0.625) return '🌕';
-        if (phaseValue < 0.75) return '🌖';
-        if (phaseValue < 0.875) return '🌗';
-        return '🌘';
-    }
-
     // Calculate marker position as percentage of the span (none when the
     // selected date lies outside it)
     $: markerPosition =
@@ -276,48 +257,7 @@
         ];
     }
 
-    function getMoonPhases(from: number, to: number) {
-        const phases: Array<{date: Date, isNew: boolean}> = [];
-        const startDate = new Date(from);
-        const endDate = new Date(to);
-        
-        let currentDate = new Date(startDate);
-        
-        while (currentDate < endDate) {
-            const phaseInfo = phase(currentDate);
-            
-            if (phaseInfo.phase < 0.025 || (phaseInfo.phase > 0.475 && phaseInfo.phase < 0.525)) {
-                const isDuplicate = phases.some(p => 
-                    Math.abs(p.date.getTime() - currentDate.getTime()) < 10 * 24 * 60 * 60 * 1000
-                );
-                
-                if (!isDuplicate) {
-                    phases.push({
-                        date: new Date(currentDate),
-                        isNew: phaseInfo.phase < 0.025
-                    });
-                }
-            }
-            
-            currentDate = new Date(currentDate.getTime() + 6 * 60 * 60 * 1000);
-        }
-        
-        return phases;
-    }
-
-    // Moons for the span. A lunation's edges are its new moons, exactly:
-    // pin them there rather than trusting the scan's 6-hour steps.
-    $: moonPhases = range
-        ? [
-            { date: new Date(rangeStart), isNew: true },
-            ...getMoonPhases(rangeStart + 2 * DAY_MS, rangeEnd - 2 * DAY_MS),
-            { date: new Date(rangeEnd), isNew: true }
-        ]
-        : getMoonPhases(rangeStart, rangeEnd);
-    $: solarEvents = [
-        ...getSolarEvents(new Date(rangeStart).getFullYear()),
-        ...(range ? getSolarEvents(new Date(rangeEnd).getFullYear()) : [])
-    ].filter(([, date]) => date.getTime() >= rangeStart && date.getTime() < rangeEnd);
+    $: solarEvents = getSolarEvents(new Date(rangeStart).getFullYear()).filter(([, date]) => date.getTime() >= rangeStart && date.getTime() < rangeEnd);
 
     // Month starts inside the span (plus the month it opens in), for the grid.
     $: months = (() => {
@@ -331,26 +271,9 @@
         return list;
     })();
 
-    // Day ticks when the span is short enough to tell days apart (a lunation).
-    $: dayTicks = (() => {
-        if (rangeEnd - rangeStart > 62 * DAY_MS) return [];
-        const ticks: Array<{ date: Date; pos: number }> = [];
-        const first = new Date(rangeStart);
-        const cursor = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 1);
-        while (cursor.getTime() < rangeEnd) {
-            if (cursor.getDate() !== 1) ticks.push({ date: new Date(cursor), pos: positionInDisplayedYear(cursor) });
-            cursor.setDate(cursor.getDate() + 1);
-        }
-        return ticks;
-    })();
 </script>
 
 <div class="bg-gray-800 rounded-3xl p-6 mb-6">
-    {#if title}
-    <h3 class="text-base sm:text-lg font-medium text-white mb-4 flex items-center gap-2">
-        <span>🌒</span><span>{title}</span>
-    </h3>
-    {:else}
     <div class="flex justify-between items-center mb-4">
         <button 
             class="p-2 rounded-lg bg-gray-700 text-white hover:bg-gray-600 transition-colors"
@@ -364,9 +287,6 @@
         
         <h3 class="text-base sm:text-lg font-medium text-white text-center whitespace-nowrap flex items-center gap-2">
             <span>{formatDateDisplay(currentDate)}</span>
-            <span class="text-base" title="Current moon phase">
-                {getMoonPhaseIcon(phase(currentDate).phase)}
-            </span>
         </h3>
         
         <button 
@@ -379,7 +299,6 @@
             </svg>
         </button>
     </div>
-    {/if}
     
     <div
         class="relative select-none"
@@ -411,14 +330,6 @@
             </div>
         {/each}
 
-        <!-- Day ticks (short spans only) -->
-        {#each dayTicks as d (d.date.getTime())}
-            <div class="absolute pointer-events-none" style="left: {d.pos}%; top: 26px;">
-                <div class="w-px h-2 bg-gray-600"></div>
-                <div class="absolute text-[10px] text-gray-500" style="top: 8px; transform: translateX(-50%)">{d.date.getDate()}</div>
-            </div>
-        {/each}
-
         <!-- Solar events -->
         {#each solarEvents as [name, date]}
             <div
@@ -442,24 +353,6 @@
                 <!-- Tooltip -->
                 <div class="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
                     {name.replace(/([A-Z])/g, ' $1').trim()}: {date.toLocaleDateString()}
-                </div>
-            </div>
-        {/each}
-
-        <!-- Moon phases -->
-        {#each moonPhases as { date, isNew }}
-            <div 
-                class="absolute top-1/2 transform -translate-y-1/2 group"
-                style="left: {positionInDisplayedYear(date)}%"
-            >
-                <div 
-                    class="w-2 h-2 rounded-full border border-gray-400"
-                    class:bg-gray-800={isNew}
-                    class:bg-gray-300={!isNew}
-                ></div>
-                <!-- Tooltip -->
-                <div class="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-                    {isNew ? '🌑 New Moon' : '🌕 Full Moon'}: {date.toLocaleDateString()}
                 </div>
             </div>
         {/each}

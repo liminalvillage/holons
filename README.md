@@ -90,13 +90,13 @@ pnpm -r build                # build every package (apps consume core's compiled
 pnpm test                    # run every package's test suite — no network needed
 
 cp .env.example .env         # ONE root .env serves every app; fill in only what you run
-pnpm dev                     # start the web UI  → http://localhost:5173
+pnpm dev                     # Business web dashboard + local relay + signer → http://localhost:5175
 ```
 
 Run any single interface:
 
 ```bash
-pnpm dev:kiosk                                # hub kiosk → http://localhost:5273/<holon id>
+pnpm dev:kiosk                                # community kiosk → http://localhost:5273/<holon id>
 pnpm dev:bot                                  # Telegram bot (BOT_TOKEN, HOLOSPHERE_NSEC)
 pnpm dev:discord                              # Discord bot
 pnpm -F @holons/text-ui  exec holons --help   # CLI

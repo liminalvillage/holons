@@ -10,12 +10,13 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { env } from "$env/dynamic/private";
 import { resolveTenant, tenantPublicInfo } from "@holons/core/tenant";
+import { withEdition } from "$lib/editionEnv";
 import { authContext, publicConfigOf } from "$lib/server/auth/context";
 
 /** The tier (community, private or shared relay) and, for shared, what the relay sees. Null when the tenant env is misconfigured. */
 function tenantInfo() {
   try {
-    return tenantPublicInfo(resolveTenant({ env }));
+    return tenantPublicInfo(resolveTenant({ env: withEdition(env) }));
   } catch {
     return null;
   }

@@ -5,13 +5,12 @@
   //
   // The allocation split, made editable where it is read.
   //
-  // Flow Management (/[id]/flow) is the concentric editor: drag a partner onto
-  // a ring, watch the geometry. This is the same split expressed as controls
-  // next to the Sankey it feeds — move a slider and the diagram above answers
-  // immediately, because the parent's `allocate()` runs off these very values.
+  // The split expressed as controls next to the Sankey it feeds — move a
+  // slider and the diagram above answers immediately, because the parent's
+  // `allocate()` runs off these very values.
   //
   // Save writes the settings lens and nothing else: the split lives in one
-  // place, and every surface — and the Pot's rights table — reads it there.
+  // place, and every surface reads it there.
 
   import { createEventDispatcher } from "svelte";
   import type { HoloSphere } from "holosphere";

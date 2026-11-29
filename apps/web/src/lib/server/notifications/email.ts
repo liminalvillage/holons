@@ -9,7 +9,9 @@
 //                             From: SMTP_FROM. Implied when SMTP_HOST is set
 //                             and EMAIL_TRANSPORT is not.
 //   EMAIL_TRANSPORT=webhook   POST {to, subject, text, html} as JSON to
-//                             EMAIL_WEBHOOK_URL (Bearer EMAIL_WEBHOOK_TOKEN)
+//                             EMAIL_WEBHOOK_URL (Bearer EMAIL_WEBHOOK_TOKEN).
+//                             Implied when EMAIL_WEBHOOK_URL is set (and
+//                             SMTP_HOST and EMAIL_TRANSPORT are not).
 //   EMAIL_TRANSPORT=console   log the message (dev only — refused in prod,
 //                             because a logged magic link is a usable login)
 //   (none of the above)       no transport: email sign-in is not offered
@@ -81,6 +83,7 @@ export function emailTransportFromEnv(
 ): { transport: EmailTransport | null; error?: string } {
   let kind = (env.EMAIL_TRANSPORT || "").trim().toLowerCase();
   if (!kind && (env.SMTP_HOST || "").trim()) kind = "smtp";
+  if (!kind && (env.EMAIL_WEBHOOK_URL || "").trim()) kind = "webhook";
   if (!kind) return { transport: null };
   if (kind === "smtp") {
     if (!(env.SMTP_HOST || "").trim())

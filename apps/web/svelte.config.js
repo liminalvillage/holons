@@ -3,7 +3,8 @@ import nodeAdapter from "@sveltejs/adapter-node";
 
 // Netlify by default; SVELTE_ADAPTER=node builds a standalone Node server
 // (the self-hosted Business edition, e.g. on the relay droplet).
-const adapter = process.env.SVELTE_ADAPTER === "node" ? nodeAdapter : netlifyAdapter;
+const adapter =
+  process.env.SVELTE_ADAPTER === "node" ? nodeAdapter : netlifyAdapter;
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
 /** @type {import('@sveltejs/kit').Config} */

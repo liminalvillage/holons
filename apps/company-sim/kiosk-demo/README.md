@@ -33,7 +33,7 @@ node dist/verify.cjs          # scores, mints, the company cascade, Lena's inbou
 
 # 3. the kiosk, on that relay (a throwaway session secret; no dev Telegram user)
 cd ../../kiosk
-AUTH_JWT_SECRET=$(openssl rand -hex 32) VITE_DEV_TELEGRAM_USER_ID= \
+AUTH_JWT_SECRET=$(openssl rand -hex 32) DEV_TELEGRAM_USER= \
 VITE_KIOSK_APP=MeridianSim VITE_KIOSK_RELAYS=ws://127.0.0.1:7787 \
   pnpm exec vite dev --port 5291
 ```

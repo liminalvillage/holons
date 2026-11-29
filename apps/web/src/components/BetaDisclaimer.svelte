@@ -2,10 +2,10 @@
 	import { browser } from '$app/environment';
 	import { onMount } from 'svelte';
 
-	// localStorage flag — once the user clicks "Got it" we don't show the
-	// banner again on this device. New devices / cleared storage will see
-	// it again, which is the desired behavior for a beta-software warning.
-	const STORAGE_KEY = 'holons.betaDisclaimerDismissed';
+	// Early-access notice for the Business edition. Once the user clicks
+	// "Got it" we don't show it again on this device (new devices / cleared
+	// storage see it again).
+	const STORAGE_KEY = 'holons.earlyAccessNoticeDismissed';
 
 	let dismissed = true; // start hidden so SSR / pre-mount doesn't flash the banner
 
@@ -27,11 +27,11 @@
 </script>
 
 {#if !dismissed}
-	<div class="beta-disclaimer" role="alert">
-		<span class="beta-disclaimer__badge">BETA</span>
+	<div class="beta-disclaimer" role="status">
+		<span class="beta-disclaimer__badge">EARLY ACCESS</span>
 		<p class="beta-disclaimer__text">
-			This software is under active development. All data is public and may be
-			erased without notice. Don't store anything you can't afford to lose.
+			Holons Business is an early-access pilot: features may still change.
+			Your organization's records are encrypted by default.
 		</p>
 		<button type="button" class="beta-disclaimer__dismiss" on:click={dismiss}>
 			Got it

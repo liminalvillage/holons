@@ -35,11 +35,11 @@ describe('resolveEdition', () => {
 
 describe('featureEnabled', () => {
   it('community shows everything (unchanged default)', () => {
-    expect(enabledFeatures('community')).toHaveLength(14);
+    expect(enabledFeatures('community')).toHaveLength(15);
     expect(enabledFeatures('community')).not.toContain('admin');
   });
   it('org hides on-chain, lunations, hex, dna, library, scoring, leaderboards', () => {
-    for (const id of ['onchain', 'lunations', 'hexScales', 'dna', 'library', 'scoring', 'leaderboards'] as const) {
+    for (const id of ['onchain', 'lunations', 'hexScales', 'dna', 'library', 'scoring', 'leaderboards', 'offers'] as const) {
       expect(featureEnabled('org', id)).toBe(false);
     }
     expect(featureEnabled('org', 'budgets')).toBe(true);
@@ -48,6 +48,8 @@ describe('featureEnabled', () => {
   it('admin can opt in to scoring and library in org', () => {
     expect(featureEnabled('org', 'scoring', { scoring: true })).toBe(true);
     expect(featureEnabled('org', 'library', { library: true })).toBe(true);
+    expect(featureEnabled('org', 'offers', { offers: true })).toBe(true);
+    expect(surfaceEnabled('org', 'offers')).toBe(false);
   });
   it('non-toggleable features ignore overrides (on-chain stays off in org)', () => {
     expect(featureEnabled('org', 'onchain', { onchain: true })).toBe(false);

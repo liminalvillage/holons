@@ -3,7 +3,7 @@
 
 // Local Business edition in its deployed shape, one command:
 //
-//   pnpm dev:business
+//   pnpm dev            (alias: pnpm dev:business)
 //
 //   browser ──ws──▶ auth-gateway (NIP-42 + NIP-43 membership, :7779)
 //                        │                         ▲ NIP-46 (24133)
@@ -20,7 +20,7 @@
 //   the membership state is reset on every start.
 // - Signer: the tenant NIP-46 signer, embedded, JSON-file store. Users'
 //   keys live there; the browser only ever holds a per-tab client key.
-// - Web: HOLONS_EDITION=org, its own namespace (never prod "Holons"), email
+// - Web: the org edition (the web app always is), its own namespace (never prod "Holons"), email
 //   sign-in via the console transport — magic links are printed here.
 //
 // Dev-only secrets (relay key, bunker key, control-API secret, KEK) are
@@ -166,8 +166,6 @@ const env = {
   HOLONS_ENV: 'development',
   HOLONS_APP: namespace,
   VITE_HOLONS_APP: namespace,
-  HOLONS_EDITION: 'org',
-  VITE_HOLONS_EDITION: 'org',
   HOLONS_TENANT: tenant,
   VITE_HOLONS_TENANT: tenant,
   HOLOSPHERE_RELAYS: relay,
@@ -175,8 +173,7 @@ const env = {
   HOLONS_TENANT_RELAY: tier,
   VITE_HOLONS_TENANT_RELAY: tier,
   EMAIL_TRANSPORT: process.env.EMAIL_TRANSPORT || 'console',
-  AUTH_SESSION_STORE: 'memory',
-  AUTH_KEY_CUSTODY: 'signer',
+  KEY_CUSTODY: 'signer',
   SIGNER_URL: signer.url,
   SIGNER_API_SECRET: secrets.SIGNER_API_SECRET,
   SIGNER_PUBKEY: signer.service.bunkerPubkey,
