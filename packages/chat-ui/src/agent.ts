@@ -33,7 +33,11 @@ import type { Log, SandboxActor } from './types.js';
  * `emphasis`: whether the surface renders *bold* (WhatsApp does; the Signal
  * bot sends plain text).
  */
-export function systemPrompt(surface: string, emphasis = true): string {
+export function systemPrompt(
+  surface: string,
+  emphasis = true,
+  opts: { autoAttach?: boolean; boards?: boolean } = {}
+): string {
   return (
     `You are the Holons assistant inside a ${surface} group. The group is one ` +
     'holon (a community workspace): its tasks, shopping, calendar, expenses, ' +
@@ -47,9 +51,17 @@ export function systemPrompt(surface: string, emphasis = true): string {
       : 'markdown at all: no asterisks, tables or headings). ') +
     'If a request needs ' +
     'something you cannot do here, say so plainly. ' +
-    'Pictures: the picture of the one record your reply is about is attached ' +
-    'automatically; use attach_picture to show specific pictures you looked up, ' +
-    'and send_qr_code to send a link as a QR code. When the member sent a ' +
+    'Pictures: ' +
+    (opts.autoAttach === false
+      ? 'attach a picture only when someone asks to see it; '
+      : 'the picture of the one record your reply is about is attached automatically; ') +
+    'use attach_picture to show specific pictures you looked up, ' +
+    'and send_qr_code to send a link as a QR code. ' +
+    (opts.boards
+      ? 'To show the task list, the calendar or the roles, use send_task_board, ' +
+        'send_calendar or send_roles (an image) instead of a long text list. '
+      : '') +
+    'When the member sent a ' +
     'photo, its hosted URL is in the context: use it as the picture field when ' +
     'they ask to add it to something. Never paste picture URLs into the text.'
   );
@@ -72,6 +84,8 @@ export interface ReplyInput {
   text: string;
   /** Photos sent with the message. */
   pictures?: InboundPicture[];
+  /** Re-check, before any write, that the sender is still in the group. */
+  stillMember?: () => Promise<boolean>;
 }
 
 export interface SandboxAgentDeps {
@@ -87,7 +101,32 @@ export interface SandboxAgentDeps {
   /** Web dashboard base (DASHBOARD_ADDRESS) for links and QR codes. */
   dashboardUrl?: string;
   renderQr?: (text: string) => Promise<Uint8Array>;
+  /** Attach a looked-up record's picture unasked (CHAT_AUTO_ATTACH_PICTURES, default true). */
+  autoAttachPictures?: boolean;
+  /** Offer the rendered boards (task list, calendar, roles); default true. */
+  boards?: boolean;
+  /** SVG → PNG override for the boards (tests). */
+  renderBoard?: (svg: string) => Promise<Uint8Array>;
   log?: Log;
+}
+
+/** Now as a naive local ISO timestamp (`2026-11-29T15:02:00`) in a timezone. */
+export function localIso(timeZone: string, now = new Date()): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(now)
+      .map(p => [p.type, p.value])
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
 export class SandboxAgent {
@@ -96,7 +135,11 @@ export class SandboxAgent {
   constructor(private readonly deps: SandboxAgentDeps) {
     this.system = systemPrompt(
       deps.surface ?? 'WhatsApp',
-      deps.emphasis ?? true
+      deps.emphasis ?? true,
+      {
+        autoAttach: deps.autoAttachPictures ?? true,
+        boards: deps.boards ?? true,
+      }
     );
   }
 
@@ -134,7 +177,9 @@ export class SandboxAgent {
   }
 
   async reply(input: ReplyInput): Promise<ChatReply> {
-    const media = new TurnMedia();
+    const media = new TurnMedia({
+      autoAttach: this.deps.autoAttachPictures ?? true,
+    });
     for (const p of input.pictures ?? [])
       if ('url' in p) media.addInbound(p.url);
     const session = createSandboxSession({
@@ -142,6 +187,18 @@ export class SandboxAgent {
       holonId: input.holonId,
       actor: input.actor,
       media,
+      ...((this.deps.boards ?? true)
+        ? {
+            boards: {
+              holonName: input.holonName ?? input.holonId,
+              nowLocal: () => localIso(this.deps.timeZone),
+              ...(this.deps.renderBoard
+                ? { render: this.deps.renderBoard }
+                : {}),
+            },
+          }
+        : {}),
+      ...(input.stillMember ? { stillMember: input.stillMember } : {}),
       renderQr: this.deps.renderQr,
       onToolCall: (name, outcome) =>
         this.deps.log?.debug('tool', { name, outcome }),

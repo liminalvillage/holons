@@ -115,3 +115,69 @@ describe('membership sync', () => {
     expect(await m.holonRole('holon_x', bo)).toBeNull();
   });
 });
+
+describe('moving members from their phone-number key to their LID key', () => {
+  const pnKey = key('393330000001');
+  const lidKey = key('111@lid');
+  const adaBoth = {
+    id: '111@lid',
+    aliases: ['393330000001'],
+    name: 'Ada',
+    admin: true,
+  };
+
+  it('moves a PN-derived seat to the LID key once, keeping role and name', async () => {
+    const seated = new Map<string, 'admin' | 'member'>([
+      ['bot', 'admin'],
+      [pnKey, 'admin'],
+    ]);
+    const f = fakeOps(seated);
+    f.profiles.set(pnKey, { id: pnKey, first_name: 'Ada L' });
+    const sync = new MembershipSync(f.ops, key, undefined, {
+      migrateAliasKeys: true,
+    });
+    expect(await sync.migrateKeys(created, [adaBoth])).toBe(1);
+    expect(f.syncs[0]).toMatchObject({
+      desired: new Map([[lidKey, 'admin']]),
+      opts: { prune: false, founding: false },
+    });
+    expect(f.removed).toEqual([pnKey]);
+    expect(f.profiles.get(lidKey)).toEqual({ id: lidKey, first_name: 'Ada L' });
+    // Once per process: a second pass does not even look.
+    expect(await sync.migrateKeys(created, [adaBoth])).toBe(0);
+    expect(f.removed).toHaveLength(1);
+  });
+
+  it('does nothing when the old key is not seated, or when switched off', async () => {
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    expect(
+      await new MembershipSync(f.ops, key, undefined, {
+        migrateAliasKeys: true,
+      }).migrateKeys(created, [adaBoth])
+    ).toBe(0);
+    const g = fakeOps(
+      new Map([
+        ['bot', 'admin'],
+        [pnKey, 'member'],
+      ])
+    );
+    expect(
+      await new MembershipSync(g.ops, key).migrateKeys(created, [adaBoth])
+    ).toBe(0);
+    expect(g.removed).toEqual([]);
+  });
+
+  it('runs before the roster sync', async () => {
+    const f = fakeOps(
+      new Map([
+        ['bot', 'admin'],
+        [pnKey, 'member'],
+      ])
+    );
+    await new MembershipSync(f.ops, key, undefined, {
+      migrateAliasKeys: true,
+    }).syncGroup(created, [adaBoth]);
+    expect(f.removed).toEqual([pnKey]);
+    expect(f.syncs.at(-1)?.desired.has(pnKey)).toBe(false);
+  });
+});

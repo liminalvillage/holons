@@ -11,6 +11,7 @@
 export {
   SandboxAgent,
   SYSTEM_PROMPT,
+  localIso,
   systemPrompt,
   type InboundPicture,
   type ReplyInput,
@@ -18,17 +19,34 @@ export {
 } from './agent.js';
 export {
   GroupHistories,
+  HISTORY_TTL_MS,
+  type GroupHistoriesOptions,
   MAX_HISTORY_CHARS,
   MAX_HISTORY_MESSAGES,
   MAX_MESSAGE_CHARS,
 } from './history.js';
-export { createSandboxSession, type SandboxSession } from './sandbox.js';
+export {
+  createSandboxSession,
+  type BoardOptions,
+  type SandboxSession,
+} from './sandbox.js';
 export {
   createInProcessToolSource,
   type ToolCallOutcome,
   type ToolSource,
 } from './toolSource.js';
-export { createTranscriber, whisperMime, type Transcriber } from './voice.js';
+export {
+  convertToOgg,
+  createTranscriber,
+  needsConversion,
+  transcriberFor,
+  whisperMime,
+  type FfmpegRunner,
+  type SttCall,
+  type Transcriber,
+  type TranscriberOptions,
+} from './voice.js';
+export { HolosphereLinkCodes, type LinkCodeStore } from './linkCodes.js';
 export type { HoloStore, Log, SandboxActor } from './types.js';
 export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
 export {
@@ -36,12 +54,14 @@ export {
   leavers,
   type ChatSandboxDeps,
   type GroupTurn,
+  type KnownChat,
 } from './chatSandbox.js';
 export { isDirectMessageAllowed, shouldRespondInGroup } from './gating.js';
 export {
   MembershipSync,
   coreMembershipOps,
   type MembershipOps,
+  type MembershipOptions,
 } from './membership.js';
 
 export {
@@ -51,7 +71,23 @@ export {
   type ReplyImage,
   type ResolvedImage,
 } from './media/reply.js';
-export { TurnMedia } from './media/turnMedia.js';
+export { TurnMedia, type TurnMediaOptions } from './media/turnMedia.js';
+export {
+  BOARD_TOOLS,
+  SEND_CALENDAR,
+  SEND_ROLES,
+  SEND_TASK_BOARD,
+  isBoardTool,
+  runBoardTool,
+  type BoardContext,
+} from './media/boardTools.js';
+export {
+  calendarSvg,
+  formatWhen,
+  rolesSvg,
+  svgToPng,
+  taskBoardSvg,
+} from './render/boards.js';
 export {
   ATTACH_PICTURE,
   CHAT_UI_TOOLS,

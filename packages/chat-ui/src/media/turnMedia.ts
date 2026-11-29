@@ -71,9 +71,22 @@ function toReplyImage(picture: string, caption?: string): ReplyImage | null {
   return null;
 }
 
+export interface TurnMediaOptions {
+  /**
+   * Attach the single looked-up record's picture when the model attached
+   * nothing (CHAT_AUTO_ATTACH_PICTURES, default true).
+   */
+  autoAttach?: boolean;
+}
+
 export class TurnMedia {
   private readonly known = new Map<string, Known>();
   private readonly chosen: ReplyImage[] = [];
+  private readonly autoAttach: boolean;
+
+  constructor(options: TurnMediaOptions = {}) {
+    this.autoAttach = options.autoAttach ?? true;
+  }
 
   /** Learn the pictures in a (successful, holon-scoped) tool result. */
   observeToolResult(content: string): void {
@@ -169,6 +182,7 @@ export class TurnMedia {
    * picture the turn saw, when it came from a single-record result.
    */
   automatic(): ReplyImage | null {
+    if (!this.autoAttach) return null;
     const fromTools = [...this.known.values()].filter(k => k.origin === 'tool');
     if (fromTools.length !== 1 || fromTools[0].inList) return null;
     return toReplyImage(fromTools[0].picture);

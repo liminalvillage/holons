@@ -13,7 +13,9 @@
  */
 import {
   desiredRoster,
+  planKeyMigration,
   rosterSyncOptions,
+  type KeyMigration,
   type ChatBinding,
   type ChatParticipant,
 } from '@holons/core/sandbox';
@@ -58,13 +60,95 @@ export async function coreMembershipOps(hs: any): Promise<MembershipOps> {
   };
 }
 
+export interface MembershipOptions {
+  /**
+   * Move members seated under a key derived from one of their aliases to
+   * the key of their canonical id, once (WhatsApp: phone number → LID).
+   */
+  migrateAliasKeys?: boolean;
+}
+
 export class MembershipSync {
+  /** `<holon> <old key>` pairs already moved (or found not seated). */
+  private readonly migrated = new Set<string>();
+
   constructor(
     private readonly ops: MembershipOps,
     /** The transport's key rule: participant id -> member pubkey. */
     private readonly keyOf: (participantId: string) => string,
-    private readonly log?: Log
+    private readonly log?: Log,
+    private readonly options: MembershipOptions = {}
   ) {}
+
+  /**
+   * Move people from alias-derived keys to their canonical key, through the
+   * core rule (`planKeyMigration`): the new key is seated with the old
+   * key's role, the old key unseated, the display name carried over. Each
+   * old key is handled once per process; a moved key is no longer seated,
+   * so running it again is a no-op. Returns how many keys moved.
+   */
+  async migrateKeys(
+    binding: ChatBinding,
+    participants: ChatParticipant[]
+  ): Promise<number> {
+    if (!this.options.migrateAliasKeys) return 0;
+    const holon = binding.holonId;
+    const pairs: KeyMigration[] = [];
+    for (const p of participants) {
+      const to = this.memberKey(p);
+      for (const alias of p.aliases ?? []) {
+        let from: string;
+        try {
+          from = this.keyOf(alias);
+        } catch {
+          continue;
+        }
+        if (from === to || this.migrated.has(`${holon} ${from}`)) continue;
+        pairs.push({ from, to });
+      }
+    }
+    if (!pairs.length || !(await this.botIsAdmin(holon))) return 0;
+    const seated = await this.ops.members(holon);
+    const plan = planKeyMigration(seated, pairs, [this.ops.botPubkey]);
+    if (plan.seat.size)
+      await this.ops.syncMembersLog(holon, plan.seat, {
+        prune: false,
+        founding: false,
+      });
+    for (const from of plan.unseat) {
+      const to = pairs.find(p => p.from.toLowerCase() === from)?.to;
+      try {
+        await this.ops.removeMember(holon, from);
+      } catch (err) {
+        this.log?.warn('Could not unseat an old member key', {
+          error: String(err),
+        });
+        continue;
+      }
+      if (to) await this.carryProfile(holon, from, to);
+    }
+    for (const p of pairs) this.migrated.add(`${holon} ${p.from}`);
+    if (plan.unseat.length)
+      this.log?.info('Moved members to their stable key', {
+        holon,
+        moved: plan.unseat.length,
+      });
+    return plan.unseat.length;
+  }
+
+  private async carryProfile(holon: string, from: string, to: string) {
+    try {
+      const [old, current] = await Promise.all([
+        this.ops.getProfile(holon, from),
+        this.ops.getProfile(holon, to),
+      ]);
+      const name = (old as { first_name?: unknown } | null)?.first_name;
+      if (!current && typeof name === 'string' && name.trim())
+        await this.ops.putProfile(holon, { id: to, first_name: name });
+    } catch (err) {
+      this.log?.debug('Profile carry-over skipped', { error: String(err) });
+    }
+  }
 
   /** A participant's member pubkey (stable per chat account). */
   memberKey(p: Pick<ChatParticipant, 'id'>): string {
@@ -113,6 +197,9 @@ export class MembershipSync {
       );
       return;
     }
+    await this.migrateKeys(binding, participants).catch(err =>
+      this.log?.warn('Key migration failed', { error: String(err) })
+    );
     const desired = desiredRoster(participants, p => this.memberKey(p), [
       this.ops.botPubkey,
     ]);

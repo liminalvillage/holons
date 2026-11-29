@@ -155,3 +155,154 @@ describe('sandbox tool scoping', () => {
     expect(source.calls.map(c => c.name)).toEqual(['task_get']);
   });
 });
+
+describe('sandbox: writes, attribution and boards', () => {
+  const S = { type: 'string' };
+  const tools = [
+    ...FAKE_TOOLS,
+    {
+      name: 'task_complete',
+      description: 'Complete',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          holon: S,
+          taskId: S,
+          completerId: S,
+          isAdmin: { type: 'boolean' },
+        },
+      },
+    },
+  ];
+
+  it('re-checks membership before a write, not before a read', async () => {
+    const source = fakeToolSource(tools);
+    let member = true;
+    const s = createSandboxSession({
+      source,
+      holonId: HOLON,
+      actor: member ? { ...memberActor } : memberActor,
+      stillMember: async () => member,
+    });
+    expect(
+      (
+        await s.dispatch({
+          id: '1',
+          name: 'task_create',
+          input: { title: 'x' },
+        })
+      ).isError
+    ).toBe(false);
+    member = false;
+    const r = await s.dispatch({
+      id: '2',
+      name: 'task_create',
+      input: { title: 'y' },
+    });
+    expect(r).toMatchObject({
+      isError: true,
+      content: expect.stringMatching(/no longer a member/),
+    });
+    expect(
+      (
+        await s.dispatch({
+          id: '3',
+          name: 'lens_get_all',
+          input: { lens: 'quests' },
+        })
+      ).isError
+    ).toBe(false);
+    expect(source.calls.map(c => c.name)).toEqual([
+      'task_create',
+      'lens_get_all',
+    ]);
+  });
+
+  it('a member completes tasks only as themself', async () => {
+    const source = fakeToolSource(tools);
+    const s = createSandboxSession({
+      source,
+      holonId: HOLON,
+      actor: memberActor,
+    });
+    const refused = await s.dispatch({
+      id: '1',
+      name: 'task_complete',
+      input: { taskId: 't', completerId: 'pk_other' },
+    });
+    expect(refused.isError).toBe(true);
+    await s.dispatch({
+      id: '2',
+      name: 'task_complete',
+      input: { taskId: 't' },
+    });
+    expect(source.calls[0].input).toEqual({
+      taskId: 't',
+      holon: HOLON,
+      isAdmin: false,
+      completerId: 'pk_member',
+    });
+  });
+
+  it('renders boards from the scoped lens read only', async () => {
+    const source = fakeToolSource(tools, {
+      lens_get_all: {
+        items: [
+          {
+            id: '1',
+            title: 'Fix the gate',
+            status: 'ongoing',
+            participants: [],
+          },
+        ],
+      },
+    });
+    const media = new TurnMedia();
+    const svgs: string[] = [];
+    const s = createSandboxSession({
+      source,
+      holonId: HOLON,
+      actor: memberActor,
+      media,
+      boards: {
+        holonName: 'Garden',
+        nowLocal: () => '2026-11-29T12:00:00',
+        render: async svg => {
+          svgs.push(svg);
+          return new Uint8Array([1]);
+        },
+      },
+    });
+    expect(s.tools.map(t => t.name)).toEqual(
+      expect.arrayContaining(['send_task_board', 'send_calendar', 'send_roles'])
+    );
+    const r = await s.dispatch({
+      id: '1',
+      name: 'send_task_board',
+      input: { holon: 'someone_else' },
+    });
+    expect(r.isError).toBe(false);
+    expect(source.calls).toEqual([
+      {
+        name: 'lens_get_all',
+        input: { lens: 'quests', holon: HOLON },
+        actor: memberActor,
+      },
+    ]);
+    expect(svgs[0]).toContain('Fix the gate');
+    expect(media.images()).toHaveLength(1);
+  });
+
+  it('offers no boards without a lens reader', () => {
+    const s = createSandboxSession({
+      source: fakeToolSource(FAKE_TOOLS.filter(t => t.name !== 'lens_get_all')),
+      holonId: HOLON,
+      actor: memberActor,
+      media: new TurnMedia(),
+      boards: { holonName: 'G', nowLocal: () => '2026-01-01T00:00:00' },
+    });
+    expect(s.tools.map(t => t.name)).not.toContain('send_task_board');
+  });
+});
+
+const memberActor = { id: 'pk_member', name: 'Ada', isAdmin: false };
