@@ -18,6 +18,7 @@ services:
       # Pinned inside the volume whatever .env says.
       WHATSAPP_AUTH_DIR: /data/whatsapp-auth
       HOLOSPHERE_STORE_DIR: /data/holosphere-store
+      CHAT_HISTORY_DIR: /data/history
       XDG_CONFIG_HOME: /data/config
     volumes:
       - whatsapp-data:/data

@@ -70,13 +70,25 @@ docker compose up -d --build
 docker compose logs -f signal
 ```
 
-Add the number to a Signal group (invitations are accepted automatically
-unless `SIGNAL_AUTO_JOIN=false`). On first contact the bot founds a holon
-named after the group and seats its members (group admins as holon admins).
-Mention it — `@Holons add a task to fix the gate` — or reply to one of its
-messages. A group admin who is also an admin of an existing holon can bind
-the group to it with `/link <holon id>`. Operators (`SIGNAL_ADMINS`) can DM
-it `groups`.
+Add the number to a Signal group. By default the bot accepts an invitation
+only when an operator (`SIGNAL_ADMINS`) sent it or already admins the group
+(`SIGNAL_AUTO_JOIN=admins`; `all` or `off` otherwise). It does **not**
+found holons by itself (`CHAT_AUTO_CREATE_HOLONS=false`): an unbound group
+gets one short answer, then
+
+- an operator DMs the bot `groups`, then `create <n>` or `link <n> <holon id>`
+  (or sends `/create` in the group);
+- a group admin who is an admin of an existing holon sends `/link <holon id>`;
+- **same community on WhatsApp?** An admin of the WhatsApp group sends
+  `/linkcode` there and gets a one-time code privately; a Signal group admin
+  sends `/linkcode <code>` here. Both groups then share one holon. Run both
+  bots with the same `HOLOSPHERE_NSEC` so either can seat members.
+
+Members are then seated (group admins as holon admins). Mention the bot —
+`@Holons add a task to fix the gate` — or reply to one of its messages; reply
+to a photo with `@Holons add this picture to the gate task` (photos are
+remembered for `CHAT_ATTACHMENT_CACHE_MINUTES`). Ask for the tasks, the
+calendar or the roles to get them as an image.
 
 ## Notes
 
@@ -85,7 +97,12 @@ it `groups`.
   written to the relays. Members whose ACI the API does not report cannot be
   seated (rare; it needs `?expand=true` support, present in current images).
 - Signal pushes no "member joined/left" events to the REST API: rosters are
-  re-read on group updates, when an unknown sender speaks, and every
-  `SIGNAL_GROUP_REFRESH_MINUTES` (default 10).
+  re-read on group updates, when an unknown sender speaks, every
+  `SIGNAL_GROUP_REFRESH_MINUTES` (default 10), and **right before any write**
+  if the roster is older than `CHAT_MEMBER_RECHECK_SECONDS` (default 60). If
+  that re-read fails, the write is refused.
+- Voice notes (AAC) are converted with ffmpeg (in the image) before
+  transcription; without ffmpeg the original is sent as m4a.
+- Group conversation memory is kept per group in `/data/history`.
 - Update: `docker compose pull signal-api && docker compose up -d` — Signal
   retires old client versions, so keep signal-api current.

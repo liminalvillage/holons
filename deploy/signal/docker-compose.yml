@@ -35,6 +35,7 @@ services:
       # Pinned inside the volume / network whatever .env says.
       SIGNAL_API_URL: http://signal-api:8080
       HOLOSPHERE_STORE_DIR: /data/holosphere-store
+      CHAT_HISTORY_DIR: /data/history
       XDG_CONFIG_HOME: /data/config
     volumes:
       - signal-bot-data:/data

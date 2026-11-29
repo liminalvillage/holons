@@ -48,16 +48,31 @@ starts a fresh link after 30 s: follow the steps above again.
 
 ## Using it
 
-- Add the bot's number to a group. On first contact it founds a holon named
-  after the group (`WHATSAPP_AUTO_CREATE=true`) and seats the participants
-  (group admins as holon admins).
+- Add the bot's number to a group. By default the bot does **not** found a
+  holon by itself: it answers once that the group needs linking. Then either
+  - an operator DMs the bot `groups`, then `create <n>` (found a holon named
+    after group n) or `link <n> <holon id>`; or sends `/create` in the group;
+  - a group admin who is an admin of an existing holon sends `/link <holon id>`;
+  - the community already has a Signal (or other WhatsApp) group on a holon:
+    an admin there sends `/linkcode`, gets a one-time code in a private
+    message, and a group admin here sends `/linkcode <code>`.
+  Participants are then seated (group admins as holon admins). Automatic
+  founding can be switched on with `CHAT_AUTO_CREATE_HOLONS=true`, limited by
+  `CHAT_AUTO_CREATE_ALLOWLIST` and `CHAT_AUTO_CREATE_PER_DAY`.
 - Mention it: *"@Holons add a task to fix the gate for Saturday"*,
   *"what's on the shopping list?"*, *"who owes what?"*.
 - `/holon` shows the group's holon. `/link <holon id>` binds the group to an
   existing holon instead — only a group admin who is also an admin of that
   holon (or an operator from `WHATSAPP_ADMINS`).
-- Operators can DM the bot `groups` to see which groups are bound to which holons.
-  Everyone else's DMs are ignored.
+- Ask for *"the tasks"*, *"the calendar"* or *"the roles"* to get them as an image.
+- Operators can DM the bot `groups` to see every group and its holon, and
+  `create <n>` / `link <n> <holon id>`. Everyone else's DMs are ignored.
+- Members are identified by their **LID** when WhatsApp knows it. Someone first
+  seated under a key derived from their phone number is moved to their LID key
+  once (role and name kept). Records they signed earlier stay attributed to
+  the old key.
+- Group conversation memory is kept per group in `/data/history`
+  (`CHAT_HISTORY_TTL_HOURS`, default 48 h).
 
 ## Environment
 

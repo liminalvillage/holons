@@ -11,6 +11,11 @@ ENV CI=true \
     PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 RUN corepack enable
+# ffmpeg converts AAC voice notes for transcription; DejaVu is the font of the rendered
+# task / calendar / roles images (resvg uses system fonts).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY . .
@@ -23,6 +28,7 @@ RUN pnpm install --filter "@holons/signal-ui..." \
 RUN mkdir -p /data && chown -R node:node /data
 ENV NODE_ENV=production \
     HOLOSPHERE_STORE_DIR=/data/holosphere-store \
+    CHAT_HISTORY_DIR=/data/history \
     XDG_CONFIG_HOME=/data/config
 VOLUME ["/data"]
 
