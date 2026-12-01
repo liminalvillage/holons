@@ -2281,7 +2281,8 @@ export const es: Record<MessageKey, Msg> = {
   "onb.title": "Acogida en {holon}",
   "onb.intro":
     "Recorre estos pasos; tu clave se vincula a {holon} cuando termines.",
-  "onb.loginFirst": "Inicia sesión para ver en qué punto estás con est{@g:e|a} {@holon}.",
+  "onb.loginFirst":
+    "Inicia sesión para ver en qué punto estás con est{@g:e|a} {@holon}.",
   "onb.declined": "Los embajadores de {holon} rechazaron tu solicitud.",
   "onb.askAgain": "Pedir de nuevo",
   "onb.login": "Iniciar sesión",
@@ -2606,7 +2607,8 @@ export const es: Record<MessageKey, Msg> = {
   "walk.sending": "Enviando…",
   "walk.sent": "Solicitud enviada. Próximos pasos:",
   "walk.next": "Próximos pasos:",
-  "walk.sentNone": "Solicitud enviada. Un embajador {@of_the_holon} te vinculará.",
+  "walk.sentNone":
+    "Solicitud enviada. Un embajador {@of_the_holon} te vinculará.",
   "walk.loginHint":
     "Tu solicitud se firma con tu clave: inicia sesión primero. Lo recorrido se guarda.",
   "walk.loginToSend": "Inicia sesión para enviar",

@@ -2292,8 +2292,10 @@ export const it: Record<MessageKey, Msg> = {
   "onb.title": "Accoglienza in {holon}",
   "onb.intro":
     "Percorri questi passi; la tua chiave viene collegata a {holon} quando hai finito.",
-  "onb.loginFirst": "Accedi per vedere a che punto sei con quest{@g:o|a} {@holon}.",
-  "onb.declined": "Gli ambasciatori di {holon} hanno rifiutato la tua richiesta.",
+  "onb.loginFirst":
+    "Accedi per vedere a che punto sei con quest{@g:o|a} {@holon}.",
+  "onb.declined":
+    "Gli ambasciatori di {holon} hanno rifiutato la tua richiesta.",
   "onb.askAgain": "Chiedi di nuovo",
   "onb.login": "Accedi",
   "onb.loading": "Caricamento…",
@@ -2616,7 +2618,8 @@ export const it: Record<MessageKey, Msg> = {
   "walk.sending": "Invio…",
   "walk.sent": "Richiesta inviata. Prossimi passi:",
   "walk.next": "Prossimi passi:",
-  "walk.sentNone": "Richiesta inviata. Un ambasciatore {@of_the_holon} ti collegherà.",
+  "walk.sentNone":
+    "Richiesta inviata. Un ambasciatore {@of_the_holon} ti collegherà.",
   "walk.loginHint":
     "La richiesta è firmata con la tua chiave: prima accedi. Il percorso fatto resta.",
   "walk.loginToSend": "Accedi per inviare",
