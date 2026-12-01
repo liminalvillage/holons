@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors -->
 <script lang="ts">
+	import { apiFetch, isNative } from '$lib/native/api';
 	import { words } from '$lib/vocabulary';
 	// The sign-in card. Your own key is the suggested path; passkey, your own Nostr
 	// key and an Ethereum wallet are equal secondary options. Every option ends
@@ -47,6 +48,14 @@
 
 	function oidc(id: string) {
 		if (busy) return;
+		// The app: the provider's pages run in the system browser and the
+		// session comes back through the app's URL scheme (native/login.ts).
+		if (isNative) {
+			void import('$lib/native/login')
+				.then((m) => m.nativeRedirectLogin(`/api/auth/oidc/${encodeURIComponent(id)}/login`))
+				.then((ok) => ok && window.location.reload());
+			return;
+		}
 		window.location.href = `/api/auth/oidc/${encodeURIComponent(id)}/login?returnTo=${encodeURIComponent(returnTo())}`;
 	}
 
@@ -57,7 +66,7 @@
 		busy = 'email';
 		error = '';
 		try {
-			const res = await fetch('/api/auth/email/start', {
+			const res = await apiFetch('/api/auth/email/start', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ email: email.trim(), returnTo: returnTo() })

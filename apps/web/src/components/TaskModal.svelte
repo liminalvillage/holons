@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { API_BASE } from '$lib/native/api';
+	import { apiFetch } from '$lib/native/api';
 	import { nn, words } from '$lib/vocabulary';
     import { createEventDispatcher, getContext, onMount } from "svelte";
     import { fade, scale } from "svelte/transition";
@@ -13,7 +15,8 @@
     import TaskChat from './TaskChat.svelte';
     import { formatDate } from "../utils/date";
     import { get } from "svelte/store";
-    import { pictureUrl, resolveMediaServers, uploadBlob } from "@holons/core/media";
+    import { resolveMediaServers, uploadBlob } from "@holons/core/media";
+    import { pictureUrl } from "$lib/native/api";
     import { signerFromSecretKey } from "@holons/core/holosphere";
     import { fileToDownscaledDataURL } from "../utils/imageCompression";
     import {
@@ -1157,7 +1160,7 @@
             const [taskContext] = toBreakdownContext([allQuests[0]], {
                 maxDescriptionChars: BREAKDOWN_MAX_GOAL_DESCRIPTION_CHARS,
             });
-            const res = await fetch('/api/ai/breakdown', {
+            const res = await apiFetch('/api/ai/breakdown', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -2062,7 +2065,7 @@
                                                 {/if}
                                             </div>
                                             <img
-                                                src={`/api/avatar?user_id=${user.id}`}
+                                                src={`${API_BASE}/api/avatar?user_id=${user.id}`}
                                                 alt={resolvedName(user.id, $nameMap, user)}
                                                 class="w-7 h-7 rounded-full"
                                                 loading="lazy"

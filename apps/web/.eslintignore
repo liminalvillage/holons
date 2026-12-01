@@ -7,3 +7,8 @@ static/
 build/
 dist/
 .netlify/
+
+# Native apps (Capacitor): the static bundle and the generated projects.
+build-native/
+ios/
+android/

@@ -20,6 +20,7 @@ import {
   type KeyProvider,
 } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";
+import { isNativeOrigin } from "@holons/auth-server";
 
 const PROVIDERS: KeyProvider[] = ["passkey", "nostr", "ethereum"];
 
@@ -69,5 +70,10 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
     token,
     sessionCookieOptions(url.protocol === "https:", expiresAt),
   );
-  return json({ ok: true, pubkey: verdict.pubkey, provider });
+  // A native app proves the key the same way but holds the session as a
+  // bearer token (its webview drops the cross-site cookie).
+  const native = isNativeOrigin(request.headers.get("origin"))
+    ? { session: { token, expiresAt } }
+    : {};
+  return json({ ok: true, pubkey: verdict.pubkey, provider, ...native });
 };

@@ -1,10 +1,11 @@
 <script lang="ts" context="module">
+  import { apiUrl } from "$lib/native/api";
   // Shared avatar primitives (also used by the detail modal's people chips).
 
   /** Telegram profile photo for a user id, resolved by the kiosk's own
    *  /api/avatar route through the Bot API (getUserProfilePhotos → getFile). */
   export function avatarUrl(id: string | number): string {
-    return `/api/avatar?user_id=${encodeURIComponent(String(id))}`;
+    return apiUrl(`/api/avatar?user_id=${encodeURIComponent(String(id))}`);
   }
   /** First letter of the human part of the name ("@user" → "U", not "@"). */
   export function avatarInitial(name: string): string {

@@ -12,6 +12,7 @@ import { buildAuthorizationUrl } from "@holons/auth-server";
 import { generatePkce, generateState } from "$lib/server/auth/oidc";
 import { transientCookieOptions } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";
+import { rememberNativeLogin } from "$lib/server/auth/native";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
   const ctx = authContext();
@@ -36,6 +37,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   if (returnTo) {
     cookies.set("tg_oidc_return", returnTo, opts);
   }
+
+  // Started by the native app in the system browser (`?native=<challenge>`).
+  rememberNativeLogin(url, cookies);
 
   const redirectUri = `${url.origin}/api/auth/telegram/callback`;
   const authUrl = buildAuthorizationUrl({

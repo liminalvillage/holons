@@ -29,7 +29,7 @@
   import type { TaskSort } from "$lib/data";
   import { isLoggedIn, loginOpen, currentUser } from "$lib/auth";
   import { getHolosphere, getWriter } from "$lib/holosphere";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import { hideImg } from "$lib/components/Avatars.svelte";
   import { checkComplete, recordCompletion } from "$lib/complete";
   import {

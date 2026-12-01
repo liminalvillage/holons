@@ -14,6 +14,7 @@
 // record, fetching through the same-origin proxy (calendar hosts send no CORS
 // headers), and shaping occurrences into the board's `CalendarEvent`.
 
+import { apiFetch, publicOrigin } from "$lib/native/api";
 import { writable, get } from "svelte/store";
 import {
   IMPORTED_CALENDARS_KEY,
@@ -126,9 +127,12 @@ async function readFeed(
   try {
     // Calendar hosts (Google, iCloud, Nextcloud) send no CORS headers, so the
     // request goes through our own endpoint rather than straight out.
-    const res = await fetch(`/api/ical-proxy?url=${encodeURIComponent(url)}`, {
-      headers: { Accept: "text/calendar, text/plain, */*" },
-    });
+    const res = await apiFetch(
+      `/api/ical-proxy?url=${encodeURIComponent(url)}`,
+      {
+        headers: { Accept: "text/calendar, text/plain, */*" },
+      },
+    );
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     const text = await res.text();
     // A share page or login wall answers 200 with HTML — not a calendar.
@@ -314,8 +318,7 @@ export function holonFeedUrl(
   federated: boolean,
   origin?: string,
 ): string {
-  const base =
-    origin ?? (typeof window !== "undefined" ? window.location.origin : "");
+  const base = origin ?? publicOrigin();
   const query = `holon=${encodeURIComponent(holon)}${federated ? "&federated=1" : ""}`;
   return `${base}/api/calendar/feed.ics?${query}`;
 }

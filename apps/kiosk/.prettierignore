@@ -4,3 +4,8 @@ build
 package
 node_modules
 pnpm-lock.yaml
+
+# Native apps (Capacitor): the static bundle and the generated projects.
+build-native/
+ios/
+android/

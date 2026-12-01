@@ -6,10 +6,39 @@
 import type { Handle, HandleServerError } from "@sveltejs/kit";
 import { apiGuard, reporter } from "$lib/server/ops";
 import { SESSION_COOKIE, verifySession } from "$lib/server/telegramAuth";
+import { bearerToken, nativeCorsHeaders } from "@holons/auth-server";
+
+/** Add the native apps' CORS headers to a response (none for browsers). */
+function withCors(response: Response, cors: Record<string, string>): Response {
+  for (const [k, v] of Object.entries(cors)) {
+    try {
+      response.headers.set(k, v);
+    } catch {
+      // Immutable headers (a fetched/redirect Response): copy it.
+      const copy = new Response(response.body, response);
+      for (const [k2, v2] of Object.entries(cors)) copy.headers.set(k2, v2);
+      return copy;
+    }
+  }
+  return response;
+}
 
 export const handle: Handle = async ({ event, resolve }) => {
   const path = event.url.pathname;
   if (path.startsWith("/api/")) {
+    // The native apps (capacitor://localhost, https://localhost) call the
+    // deploy cross-origin and carry their session as a bearer token
+    // (lib/native/api.ts). Answer their preflight, and let every route read
+    // the bearer exactly where it reads the cookie.
+    const cors = nativeCorsHeaders(event.request.headers.get("origin"));
+    if (
+      event.request.method === "OPTIONS" &&
+      cors["Access-Control-Allow-Origin"]
+    )
+      return new Response(null, { status: 204, headers: cors });
+    const bearer = bearerToken(event.request.headers.get("authorization"));
+    if (bearer && !event.cookies.get(SESSION_COOKIE))
+      event.cookies.set(SESSION_COOKIE, bearer, { path: "/" });
     let clientKey = "unknown";
     try {
       clientKey = event.getClientAddress();
@@ -25,7 +54,8 @@ export const handle: Handle = async ({ event, resolve }) => {
         !import.meta.env.PROD ||
         !!(await verifySession(event.cookies.get(SESSION_COOKIE))),
     });
-    if (blocked) return blocked;
+    if (blocked) return withCors(blocked, cors);
+    return withCors(await resolve(event), cors);
   }
   return resolve(event);
 };

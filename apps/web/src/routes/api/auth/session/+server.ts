@@ -31,7 +31,7 @@ import {
   type TelegramProfile,
 } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";
-import { buildSessionResponse } from "@holons/auth-server";
+import { buildSessionResponse, isNativeOrigin } from "@holons/auth-server";
 import { revokeSessionClients } from "$lib/server/auth/signer";
 
 function devProfile(): TelegramProfile | null {
@@ -39,7 +39,7 @@ function devProfile(): TelegramProfile | null {
   return parseDevTelegramUser(env.DEV_TELEGRAM_USER);
 }
 
-export const GET: RequestHandler = async ({ cookies, url }) => {
+export const GET: RequestHandler = async ({ cookies, url, request }) => {
   const ctx = authContext();
   const secure = url.protocol === "https:";
   const session = await readSession(cookies.get(SESSION_COOKIE), ctx.session);
@@ -79,6 +79,10 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
     session?.claims,
   );
   cookies.set(SESSION_COOKIE, token, sessionCookieOptions(secure, expiresAt));
+  // A native app holds its session as a bearer token, not the cookie: hand
+  // it the renewed one.
+  if (isNativeOrigin(request.headers.get("origin")))
+    return json({ ...body, session: { token, expiresAt } });
   return json(body);
 };
 

@@ -12,6 +12,7 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { verifyAuthEvent } from "@holons/core/auth";
+import { isNativeOrigin } from "@holons/auth-server";
 import {
   type KeyProvider,
   authContext,
@@ -49,10 +50,15 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
   const provider = PROVIDERS.includes(body.provider as KeyProvider)
     ? (body.provider as KeyProvider)
     : "nostr";
-  await setSessionCookie(cookies, url, {
+  const session = await setSessionCookie(cookies, url, {
     kind: "key",
     pubkey: verdict.pubkey,
     provider,
   });
-  return json({ ok: true, pubkey: verdict.pubkey, provider });
+  // A native app proves the key the same way but holds the session as a
+  // bearer token (its webview drops the cross-site cookie).
+  const native = isNativeOrigin(request.headers.get("origin"))
+    ? { session }
+    : {};
+  return json({ ok: true, pubkey: verdict.pubkey, provider, ...native });
 };

@@ -7,6 +7,7 @@
   renders and saves them in the user's own holon.
 -->
 <script lang="ts">
+	import { apiFetch } from '$lib/native/api';
   import { holosphereStore } from '$lib/stores/holosphere';
   import { homeHolonId } from '$lib/stores/homeHolonId';
   import {
@@ -69,7 +70,7 @@
     busy = true;
     status = '';
     try {
-      const res = await fetch('/api/notifications/test', {
+      const res = await apiFetch('/api/notifications/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: prefs.email }),

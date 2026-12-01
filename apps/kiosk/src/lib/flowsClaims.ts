@@ -45,6 +45,7 @@ import type { IdentityAttestation } from "@holons/core/shifts";
 import { currentUser } from "./auth";
 import { resolveAppName } from "./config";
 import { getSessionSecret } from "./sessionKey";
+import { apiFetch } from "$lib/native/api";
 
 export type { LogEvent };
 
@@ -215,7 +216,7 @@ export async function claimSigner(): Promise<{
       : null;
   }
   try {
-    const res = await fetch("/api/flows/log");
+    const res = await apiFetch("/api/flows/log");
     const body = res.ok ? await res.json() : null;
     return body?.pubkey
       ? { pubkey: body.pubkey, party: String(user.id), mode: "server" }
@@ -251,7 +252,7 @@ export async function recordLogEntry(
     await hs.appendSigned(event as never);
     return event;
   }
-  const res = await fetch("/api/flows/log", {
+  const res = await apiFetch("/api/flows/log", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ holon, lens, item: appendable.item, refs }),

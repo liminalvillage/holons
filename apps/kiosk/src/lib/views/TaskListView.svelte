@@ -8,7 +8,7 @@
   // the resulting order persists as each quest's orderIndex.
   import { glide } from "$lib/glide";
   import Avatars, { hideImg } from "$lib/components/Avatars.svelte";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import { currentUser } from "$lib/auth";
   import { sameId } from "$lib/ids";
   import type { BacklogTask } from "$lib/data";

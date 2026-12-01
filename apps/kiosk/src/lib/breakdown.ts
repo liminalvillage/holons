@@ -18,13 +18,14 @@ import {
   type Quest,
 } from "@holons/core/tasks";
 import { tr } from "./i18n";
+import { apiFetch } from "$lib/native/api";
 
 // Whether the deploy's serverless function holds the AI key, probed once
 // per page load. A static/self-hosted build without functions 404s → false.
 let serverProbe: Promise<boolean> | null = null;
 function serverConfigured(): Promise<boolean> {
   if (!serverProbe) {
-    serverProbe = fetch("/api/ai/breakdown")
+    serverProbe = apiFetch("/api/ai/breakdown")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => !!(d as { configured?: boolean } | null)?.configured)
       .catch(() => false);
@@ -82,7 +83,7 @@ export async function requestBreakdownProposal(
     );
   }
   const { task, allTasks } = compact(input);
-  const res = await fetch("/api/ai/breakdown", {
+  const res = await apiFetch("/api/ai/breakdown", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ task, allTasks, holonContext: input.holonContext }),

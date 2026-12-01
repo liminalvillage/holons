@@ -1,5 +1,6 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
+  import { publicOrigin } from "$lib/native/api";
   import Icon from "$lib/components/Icon.svelte";
   import Identicon from "$lib/components/Identicon.svelte";
   // Caretaker settings for the kiosk, in three groups: which holon the screen
@@ -245,7 +246,7 @@
   }
   $: inviteUrl =
     $holonId && typeof location !== "undefined"
-      ? `${location.origin}/${encodeURIComponent(segmentFor($holonId))}`
+      ? `${publicOrigin()}/${encodeURIComponent(segmentFor($holonId))}`
       : "";
   onDestroy(() => stopRequests?.());
   $: void loadPrivacy($holonId, $isLoggedIn, $sessionKeyPub);

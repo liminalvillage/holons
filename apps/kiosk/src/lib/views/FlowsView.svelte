@@ -48,6 +48,7 @@
   //   - every `await` is followed by a holon-identity check, so a holon switch
   //     mid-load cannot paint the previous holon's numbers.
   // `expenses` is small enough to subscribe to normally.
+  import { apiFetch } from "$lib/native/api";
 
   import { onDestroy, onMount } from "svelte";
   import { goto } from "$app/navigation";
@@ -2002,7 +2003,7 @@
    */
   async function loadCollective(slug: string, holon: string) {
     try {
-      const resp = await fetch(
+      const resp = await apiFetch(
         `/api/opencollective?slug=${encodeURIComponent(slug)}`,
       );
       if (hid !== holon) return;

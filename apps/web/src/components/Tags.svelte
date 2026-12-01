@@ -8,7 +8,7 @@
 	import type { HoloSphere } from "holosphere";
 	import TitleBar from "./shared/TitleBar.svelte";
 	import { nameMap, resolvedName, resolveName } from '$lib/stores/nameResolver';
-	import { pictureUrl } from '@holons/core/media';
+	import { pictureUrl } from '$lib/native/api';
 
 	let holosphere = getContext("holosphere") as HoloSphere;
 

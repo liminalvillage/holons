@@ -26,6 +26,7 @@
 	import { isValidHolonName, setName } from '$lib/stores/nameResolver';
 	import { getEffectiveAppName } from '$lib/stores/appName';
 	import { installQuietLogs } from '$lib/quietLogs';
+	import { startNative } from '$lib/native/platform';
 
 	// Import global design system styles
 	import '../styles/index.css';
@@ -625,6 +626,13 @@
 	function retryInit() {
 		if (browser) window.location.reload();
 	}
+
+	// The iOS/Android shell: status bar, safe areas, deep links, Back (web: nothing).
+	let stopNative: (() => void) | null = null;
+	onMount(() => {
+		void startNative().then((stop) => (stopNative = stop));
+		return () => stopNative?.();
+	});
 
 	onMount(async () => {
 		if (!browser) return;

@@ -51,6 +51,7 @@
     resolveLibraryCalendarView,
   } from "$lib/config";
   import { activeTheme, themeMode, startTheme } from "$lib/theme";
+  import { startNative } from "$lib/native/platform";
   import {
     langMode,
     holonLang,
@@ -841,6 +842,10 @@
       // relay, not Holosphere, so it lives outside refresh().
       startShifts(),
     ];
+    // The iOS/Android shell: status bar, deep links, Back (web: nothing).
+    let stopNative: (() => void) | null = null;
+    void startNative(activeTheme).then((stop) => (stopNative = stop));
+    teardown.push(() => stopNative?.());
     return () => {
       window.removeEventListener("kiosk:write", onLocalWrite);
       window.removeEventListener(

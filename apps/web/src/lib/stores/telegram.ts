@@ -1,4 +1,5 @@
 import { writable, derived, get } from "svelte/store";
+import { apiFetch, isNative, setNativeSession } from "$lib/native/api";
 import { browser } from "$app/environment";
 import { nostrStore } from "./nostr";
 import type { AuthIdentity } from "@holons/core/auth";
@@ -145,9 +146,14 @@ function createTelegramStore() {
       update((state) => ({ ...state, isTelegramWebApp: inTelegram }));
 
       try {
-        const res = await fetch("/api/auth/session", { method: "GET" });
+        const res = await apiFetch("/api/auth/session", { method: "GET" });
+        if (isNative && res.status === 401) await setNativeSession(null);
         if (res.ok) {
-          const body = (await res.json()) as AuthResult;
+          const body = (await res.json()) as AuthResult & {
+            session?: { token: string; expiresAt: number };
+          };
+          // The app holds its session as a bearer token: keep the renewed one.
+          if (body.session) await setNativeSession(body.session);
           const applied = applyAuthResult(body);
           if (applied) return applied;
           if (body.identity && (body.nostrPrivateKey || body.signer)) {
@@ -176,6 +182,16 @@ function createTelegramStore() {
     // returnTo), where init() picks it up.
     login: () => {
       if (!browser) return;
+      // The app: the round trip runs in the system browser and comes back
+      // through the app's URL scheme (native/login.ts); reload to restore.
+      if (isNative) {
+        void import("$lib/native/login")
+          .then((m) => m.nativeRedirectLogin("/api/auth/telegram/login"))
+          .then((ok) => {
+            if (ok) window.location.reload();
+          });
+        return;
+      }
       const returnTo =
         window.location.pathname +
         window.location.search +
@@ -186,7 +202,8 @@ function createTelegramStore() {
     logout: async () => {
       if (browser) {
         try {
-          await fetch("/api/auth/session", { method: "DELETE" });
+          await apiFetch("/api/auth/session", { method: "DELETE" });
+          await setNativeSession(null);
         } catch {
           /* best effort */
         }

@@ -19,6 +19,7 @@
 // "it" / "that one" something to resolve against. A new utterance or an
 // explicit barge-in aborts the in-flight turn's output.
 
+import { apiFetch } from "$lib/native/api";
 import { get } from "svelte/store";
 import {
   runAgentLoop,
@@ -112,7 +113,7 @@ let serverProbe: Promise<boolean> | null = null;
 let serverConfigured = false;
 export function serverVoiceConfigured(): Promise<boolean> {
   if (!serverProbe) {
-    serverProbe = fetch(VOICE_PROXY_BASE)
+    serverProbe = apiFetch(VOICE_PROXY_BASE)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => !!(d as { configured?: boolean } | null)?.configured)
       .catch(() => false)

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiFetch } from '$lib/native/api';
 	import { words } from '$lib/vocabulary';
   // SPDX-License-Identifier: AGPL-3.0-or-later
   //
@@ -1542,7 +1543,7 @@
   /** A failure here is never fatal — the movement half stands on its own. */
   async function loadCollective(slug: string, id: string) {
     try {
-      const resp = await fetch(
+      const resp = await apiFetch(
         `/api/opencollective?slug=${encodeURIComponent(slug)}`,
       );
       if (holonID !== id) return;

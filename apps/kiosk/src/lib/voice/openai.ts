@@ -6,6 +6,8 @@
 // CORS) with a client-held key, or this deploy's /api/ai/voice relay, which
 // injects its own server-side key (see $lib/voice/transport).
 
+import { apiFetch } from "$lib/native/api";
+
 /** PCM sample rate `response_format: "pcm"` streams at (16-bit mono). */
 export const TTS_PCM_SAMPLE_RATE = 24000;
 
@@ -25,6 +27,11 @@ export interface OpenAIVoiceOptions {
   language?: string;
 }
 
+/** The deploy's relay (a "/api/…" base) goes through apiFetch: on the app it
+ *  is cross-origin and needs the session's bearer token. */
+const fetchFor = (opts: OpenAIVoiceOptions) =>
+  opts.baseUrl.startsWith("/") ? apiFetch : fetch;
+
 function authHeaders(opts: OpenAIVoiceOptions): Record<string, string> {
   return opts.apiKey ? { Authorization: `Bearer ${opts.apiKey}` } : {};
 }
@@ -43,7 +50,7 @@ export async function transcribe(
   );
   form.append("model", opts.sttModel);
   if (opts.language) form.append("language", opts.language);
-  const resp = await fetch(`${opts.baseUrl}/audio/transcriptions`, {
+  const resp = await fetchFor(opts)(`${opts.baseUrl}/audio/transcriptions`, {
     method: "POST",
     headers: authHeaders(opts),
     body: form,
@@ -68,7 +75,7 @@ export async function* synthesizeSpeech(
   opts: OpenAIVoiceOptions,
   signal: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
-  const resp = await fetch(`${opts.baseUrl}/audio/speech`, {
+  const resp = await fetchFor(opts)(`${opts.baseUrl}/audio/speech`, {
     method: "POST",
     headers: {
       ...authHeaders(opts),

@@ -1,5 +1,6 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
+  import { publicOrigin } from "$lib/native/api";
   import Icon from "$lib/components/Icon.svelte";
   // The zoomed-forward detail card for a tapped post-it / library thing.
   //
@@ -69,7 +70,7 @@
   import { linkify } from "$lib/linkify";
   import { openBoard } from "$lib/taskchat";
   import TaskChat from "./TaskChat.svelte";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import { avatarUrl, avatarInitial, hideImg, showImg } from "./Avatars.svelte";
   import {
     bookItem,
@@ -882,7 +883,7 @@
   // address bar mirrors while the card is up. A local draft has none yet.
   $: linkUrl =
     sel && $holonId && typeof location !== "undefined"
-      ? selectionCardUrl(location.origin, segmentFor($holonId), sel)
+      ? selectionCardUrl(publicOrigin(), segmentFor($holonId), sel)
       : null;
   let copied = false;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;

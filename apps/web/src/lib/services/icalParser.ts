@@ -6,6 +6,7 @@
 // (same-origin proxy: almost no iCal host sends CORS headers) and re-exports
 // the core API so existing call sites keep their import path.
 
+import { apiFetch } from "$lib/native/api";
 import { parseICalText, normalizeICalUrl } from "@holons/core/calendar";
 import type { ParsedCalendar, ParseWindow } from "@holons/core/calendar";
 
@@ -40,13 +41,14 @@ export async function fetchAndParseICalFeed(
   // In the browser the request goes through our own endpoint; on the server
   // (SSR / the feed endpoint) there is no CORS to work around.
   const inBrowser = typeof globalThis.window !== "undefined";
-  const fetchUrl = inBrowser
-    ? `/api/ical-proxy?url=${encodeURIComponent(normalizedUrl)}`
-    : normalizedUrl;
-
-  const response = await fetch(fetchUrl, {
-    headers: { Accept: "text/calendar, text/plain, */*" },
-  });
+  const init = { headers: { Accept: "text/calendar, text/plain, */*" } };
+  // apiFetch: the app calls the deploy's proxy with its bearer session.
+  const response = inBrowser
+    ? await apiFetch(
+        `/api/ical-proxy?url=${encodeURIComponent(normalizedUrl)}`,
+        init,
+      )
+    : await fetch(normalizedUrl, init);
   if (!response.ok) {
     throw new Error(
       `Failed to fetch calendar: ${response.status} ${response.statusText}`,

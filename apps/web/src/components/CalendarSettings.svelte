@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { publicOrigin } from '$lib/native/api';
 	import { words } from '$lib/vocabulary';
     import { getContext, createEventDispatcher } from 'svelte';
     import type { HoloSphere } from "holosphere";
@@ -30,7 +31,7 @@
 
     // Get the export URL for this holon's calendar
     $: exportUrl = typeof window !== 'undefined'
-        ? `${window.location.origin}/${$ID}/calendar/feed.ics`
+        ? `${publicOrigin()}/${$ID}/calendar/feed.ics`
         : '';
 
     // Load imported calendars from holon data

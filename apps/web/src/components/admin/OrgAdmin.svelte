@@ -8,6 +8,7 @@
   // `@holons/core/org`'s; this only renders it and hands the clicks back.
   // Opening it as a steward (or a team manager) also seats any redeemed
   // invites the key may seat (`acceptRedemptions`).
+	import { apiFetch, publicOrigin } from '$lib/native/api';
   import { getContext, onMount } from "svelte";
   import { goto } from "$app/navigation";
   import type { HoloSphere } from "holosphere";
@@ -74,7 +75,7 @@
   let tenant = $state<TenantPublicInfo | null>(null);
   async function loadTenant() {
     try {
-      const res = await fetch("/api/auth/config");
+      const res = await apiFetch("/api/auth/config");
       if (res.ok) tenant = ((await res.json()) as { tenant?: TenantPublicInfo | null }).tenant ?? null;
     } catch {
       tenant = null;
@@ -179,7 +180,7 @@
       // Shared relay: no relay-side removal reaches the signer, so ask it
       // here to stop this key (the server re-checks our rank and the seat).
       if (tenant?.tier === "shared") {
-        const res = await fetch("/api/auth/signer/offboard", {
+        const res = await apiFetch("/api/auth/signer/offboard", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ org: holonId, pubkey: key }),
@@ -217,7 +218,7 @@
         role: inviteForm.role,
         team: inviteForm.team || null,
         message: inviteForm.message || undefined,
-        baseUrl: location.origin,
+        baseUrl: publicOrigin(),
       });
       lastLink = link ?? "";
       inviteForm = { ...inviteForm, email: "", message: "" };

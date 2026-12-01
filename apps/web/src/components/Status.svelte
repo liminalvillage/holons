@@ -1,5 +1,6 @@
 <script lang="ts">
 	// @ts-nocheck
+  import { API_BASE } from '$lib/native/api';
     import { onMount, getContext } from "svelte";
     import { ID, walletAddress } from "../dashboard/store";
     import { page } from "$app/stores";
@@ -840,7 +841,7 @@
             percentage,
             color: '',  // Will be assigned by the chart component
             breakdown,
-            avatarUrl: user.id ? `/api/avatar?user_id=${user.id}` : undefined
+            avatarUrl: user.id ? `${API_BASE}/api/avatar?user_id=${user.id}` : undefined
         };
     }).filter(user => user.percentage > 0); // Only include users with a non-zero percentage
     
@@ -1010,7 +1011,7 @@
                                             >
                                                 <div class="relative flex-shrink-0">
                                                     <img
-                                                        src={`/api/avatar?user_id=${user.id || userId}`}
+                                                        src={`${API_BASE}/api/avatar?user_id=${user.id || userId}`}
                                                         alt={resolvedName(user.id || userId, $nameMap, user)}
                                                         class="w-8 h-8 rounded-full object-cover border border-gray-500 aspect-square flex-shrink-0"
                                                         onerror={(e) => {

@@ -13,6 +13,7 @@
 // Logout sends the client pubkey to DELETE /api/auth/session so the signer
 // revokes it, then forgets the key here (NIP-46: clients delete their key).
 
+import { apiFetch } from "$lib/native/api";
 import { browser } from "$app/environment";
 import { schnorr } from "@noble/curves/secp256k1";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils";
@@ -92,7 +93,7 @@ export async function connectSessionSigner(
   }
   const sk = schnorr.utils.randomPrivateKey();
   const clientPubkey = bytesToHex(schnorr.getPublicKey(sk));
-  const res = await fetch("/api/auth/signer", {
+  const res = await apiFetch("/api/auth/signer", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ clientPubkey }),

@@ -39,7 +39,7 @@
   } from "$lib/stores";
   import { requestSwitch } from "$lib/dock";
   import { sameId } from "$lib/ids";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import {
     dealOrder,
     decide,

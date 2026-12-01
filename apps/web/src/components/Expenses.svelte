@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { API_BASE } from '$lib/native/api';
 	import { nn } from '$lib/vocabulary';
 	import { onMount, getContext } from "svelte";
 	import { ID } from "../dashboard/store";
@@ -32,7 +33,7 @@
 		return 0;
 	}
 
-	import { pictureUrl } from "@holons/core/media";
+	import { pictureUrl } from "$lib/native/api";
 	import { Plus } from 'svelte-feathers';
 	import FeatureToolbar from "./shared/FeatureToolbar.svelte";
 	import TitleBar from "./shared/TitleBar.svelte";
@@ -739,7 +740,7 @@
 								<span class="user-chip">
 									<img
 										class="user-avatar"
-										src={`/api/avatar?user_id=${user.id}`}
+										src={`${API_BASE}/api/avatar?user_id=${user.id}`}
 										alt=""
 										loading="lazy"
 										onerror={onAvatarError}
@@ -788,7 +789,7 @@
 									<span class="user-chip">
 										<img
 											class="user-avatar"
-											src={`/api/avatar?user_id=${expense.paidBy}`}
+											src={`${API_BASE}/api/avatar?user_id=${expense.paidBy}`}
 											alt=""
 											loading="lazy"
 											onerror={onAvatarError}
@@ -803,7 +804,7 @@
 										<span class="user-chip">
 											<img
 												class="user-avatar user-avatar--sm"
-												src={`/api/avatar?user_id=${id}`}
+												src={`${API_BASE}/api/avatar?user_id=${id}`}
 												alt=""
 												loading="lazy"
 												onerror={onAvatarError}
@@ -924,7 +925,7 @@
 								/>
 								<img
 									class="w-5 h-5 rounded-full object-cover"
-									src={`/api/avatar?user_id=${user.id}`}
+									src={`${API_BASE}/api/avatar?user_id=${user.id}`}
 									alt=""
 									loading="lazy"
 									onerror={onAvatarError}

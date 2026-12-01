@@ -13,11 +13,12 @@ import {
   type DraftValues,
 } from "@holons/core/drafting";
 import { tr } from "./i18n";
+import { apiFetch } from "$lib/native/api";
 
 let serverProbe: Promise<boolean> | null = null;
 function serverConfigured(): Promise<boolean> {
   if (!serverProbe) {
-    serverProbe = fetch("/api/ai/draft")
+    serverProbe = apiFetch("/api/ai/draft")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => !!(d as { configured?: boolean } | null)?.configured)
       .catch(() => false);
@@ -46,7 +47,7 @@ export async function requestDraft(
   input: DraftRequestInput,
 ): Promise<DraftValues> {
   if (!(await serverConfigured())) throw new Error(tr("draft.unavailable"));
-  const res = await fetch("/api/ai/draft", {
+  const res = await apiFetch("/api/ai/draft", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),

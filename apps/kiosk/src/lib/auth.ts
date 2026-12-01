@@ -30,6 +30,7 @@ import type { ProviderLogin } from "./login/types";
 import { importNostrKey } from "./login/nostrKey";
 import { forgetRememberedKey } from "./rememberKey";
 import { miniAppLaunch } from "./miniapp";
+import { apiFetch, apiUrl, isNative, setNativeSession } from "./native/api";
 import {
   isShortName,
   nameFor,
@@ -119,7 +120,7 @@ export async function initAuth(): Promise<void> {
     // opened it, whatever session this webview carried before.
     const launch = miniAppLaunch();
     let res = launch
-      ? await fetch("/api/auth/telegram/webapp", {
+      ? await apiFetch("/api/auth/telegram/webapp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ initData: launch.initData }),
@@ -142,9 +143,12 @@ export async function initAuth(): Promise<void> {
       currentUser.set(null);
       return;
     }
-    if (!res?.ok) res = await fetch("/api/auth/session");
+    if (!res?.ok) res = await apiFetch("/api/auth/session");
+    if (isNative && res.status === 401) await setNativeSession(null);
     if (res.ok) {
-      const { user, key, nostrPrivateKey } = await res.json();
+      const { user, key, nostrPrivateKey, session } = await res.json();
+      // The app holds its session as a bearer token: keep the renewed one.
+      if (session) await setNativeSession(session);
       currentUser.set(
         key ? keyUser(key.pubkey, key.provider) : normalize(user),
       );
@@ -173,6 +177,14 @@ export async function initAuth(): Promise<void> {
 export function login(): void {
   if (typeof window === "undefined") return;
   loginOpen.set(false);
+  // The app: the round trip runs in the system browser and comes back
+  // through the app's URL scheme (native/login.ts).
+  if (isNative) {
+    void import("./native/login")
+      .then((m) => m.nativeRedirectLogin("/api/auth/telegram/login"))
+      .then((ok) => (ok ? initAuth() : undefined));
+    return;
+  }
   const returnTo =
     window.location.pathname + window.location.search + window.location.hash;
   window.location.href =
@@ -188,12 +200,14 @@ export async function loginWithKey(
   providerLogin: ProviderLogin,
 ): Promise<void> {
   try {
-    const url = `${location.origin}/api/auth/key`;
+    // The NIP-98 proof names the route's absolute URL — the deploy's, from
+    // the app (native/api.ts), else this origin's.
+    const url = new URL(apiUrl("/api/auth/key"), location.href).href;
     const event = signAuthEvent(
       { url, method: "POST" },
       providerLogin.privateKey,
     );
-    await fetch(url, {
+    const res = await apiFetch("/api/auth/key", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -201,6 +215,10 @@ export async function loginWithKey(
         provider: providerLogin.identity.provider,
       }),
     });
+    if (isNative && res.ok) {
+      const { session } = await res.json();
+      if (session) await setNativeSession(session);
+    }
   } catch (err) {
     console.warn(
       "[kiosk] could not mint a server session (continuing locally):",
@@ -239,10 +257,11 @@ export async function resumeKeyLogin(
 
 export async function logout(): Promise<void> {
   try {
-    await fetch("/api/auth/session", { method: "DELETE" });
+    await apiFetch("/api/auth/session", { method: "DELETE" });
   } catch {
     /* best effort */
   }
+  await setNativeSession(null);
   // Leaving means leaving: a key remembered on this device goes too.
   forgetRememberedKey();
   currentUser.set(null);

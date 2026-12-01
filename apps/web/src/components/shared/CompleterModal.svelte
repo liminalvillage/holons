@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { API_BASE } from '$lib/native/api';
 	import { nn } from '$lib/vocabulary';
 	// SPDX-License-Identifier: AGPL-3.0-or-later
 	//
@@ -177,7 +178,7 @@
 				</div>
 				{#if row.participant?.id != null}
 					<img
-						src={`/api/avatar?user_id=${row.participant.id}`}
+						src={`${API_BASE}/api/avatar?user_id=${row.participant.id}`}
 						alt=""
 						class="w-9 h-9 rounded-full flex-shrink-0"
 						loading="lazy"

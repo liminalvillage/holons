@@ -39,6 +39,7 @@ import type { MessageKey } from "./i18n";
 import { getHolosphere } from "./holosphere";
 import { sessionSigner } from "./hubmembers";
 import { sessionKeyPub } from "./sessionKey";
+import { apiFetch } from "$lib/native/api";
 
 export type {
   OnboardingCardView,
@@ -112,7 +113,7 @@ export async function nudge(holon: string): Promise<void> {
   const pubkey = get(sessionKeyPub);
   if (!pubkey) return;
   try {
-    await fetch("/api/onboarding/nudge", {
+    await apiFetch("/api/onboarding/nudge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ holon, pubkey }),
@@ -198,7 +199,7 @@ export async function confirmOnboardingCard(
   });
   if (!result) return false;
   // The person's next cards may be the bot's to deal (a Telegram holon).
-  void fetch("/api/onboarding/nudge", {
+  void apiFetch("/api/onboarding/nudge", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ holon, pubkey: view.pubkey }),

@@ -11,6 +11,8 @@ node_modules
 
 # ── Build output ──────────────────────────────────────────────────────────
 build/
+# The native apps' static bundle (SVELTE_ADAPTER=static, Capacitor webDir).
+build-native/
 dist/
 .svelte-kit/
 .netlify/
@@ -59,3 +61,7 @@ docs/api/*
 
 # Local Business edition state (dev secrets, signer store) — scripts/dev-business.mjs
 .business-dev/
+
+# Store videos are regenerated from store/source (see store/README.md).
+apps/kiosk/store/video/
+apps/web/store/video/

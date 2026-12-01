@@ -13,9 +13,11 @@
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import {
+  NATIVE_LOGIN_COOKIE,
   buildAuthorizationUrl,
   generatePkce,
   generateState,
+  isNativeChallenge,
 } from "@holons/auth-server";
 import {
   transientCookieOptions,
@@ -56,6 +58,15 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
       ? returnTo
       : "/";
   cookies.set("tg_oidc_return", url.origin + path, opts);
+  // Started by the native app in the system browser (`?native=<challenge>`):
+  // the callback hands the session back to the app instead of this browser.
+  const native = url.searchParams.get("native");
+  if (isNativeChallenge(native)) cookies.set(NATIVE_LOGIN_COOKIE, native, opts);
+  else
+    cookies.delete(NATIVE_LOGIN_COOKIE, {
+      path: "/",
+      ...(domain ? { domain } : {}),
+    });
 
   const callbackOrigin = cfg.callbackOrigin || url.origin;
   redirect(

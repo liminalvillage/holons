@@ -10,6 +10,7 @@
 // policy — the web app is always that edition — so a key-export button never
 // flashes up.
 
+import { apiFetch } from "$lib/native/api";
 import { derived, get, writable } from "svelte/store";
 import { browser } from "$app/environment";
 import { type LoginMethod, type PublicAuthConfig } from "@holons/core/auth";
@@ -33,7 +34,7 @@ export function loadAuthConfig(): Promise<PublicAuthConfig> {
   if (!browser) return Promise.resolve(get(authConfig));
   pending ??= (async () => {
     try {
-      const res = await fetch("/api/auth/config", {
+      const res = await apiFetch("/api/auth/config", {
         headers: { Accept: "application/json" },
       });
       if (res.ok) {

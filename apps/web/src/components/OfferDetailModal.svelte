@@ -1,5 +1,6 @@
 <script lang="ts">
 	// @ts-nocheck
+	import { API_BASE } from '$lib/native/api';
 	import { createEventDispatcher } from 'svelte';
 	import Modal from './shared/Modal.svelte';
 	import DisplayName from './shared/DisplayName.svelte';
@@ -160,7 +161,7 @@
 					{#if item.initiator?.id}
 						<img
 							class="detail__avatar"
-							src={`/api/avatar?user_id=${item.initiator.id}`}
+							src={`${API_BASE}/api/avatar?user_id=${item.initiator.id}`}
 							alt={item.initiator.firstName || item.initiator.username || 'User'}
 						/>
 					{/if}
@@ -268,7 +269,7 @@
 								<li class="detail__participant detail__response">
 									<img
 										class="detail__user-avatar"
-										src={`/api/avatar?user_id=${response.responder?.id}`}
+										src={`${API_BASE}/api/avatar?user_id=${response.responder?.id}`}
 										alt={response.responder?.name || 'Responder'}
 									/>
 									<div class="detail__response-body">
@@ -403,7 +404,7 @@
 							>
 								<img
 									class="detail__user-avatar"
-									src={`/api/avatar?user_id=${user.id}`}
+									src={`${API_BASE}/api/avatar?user_id=${user.id}`}
 									alt={resolvedName(user.id, $nameMap, user)}
 								/>
 								<span class="detail__user-name">
@@ -423,7 +424,7 @@
 							<li class="detail__participant">
 								<img
 									class="detail__user-avatar"
-									src={`/api/avatar?user_id=${p.id}`}
+									src={`${API_BASE}/api/avatar?user_id=${p.id}`}
 									alt={resolvedName(p.id, $nameMap, { first_name: p.firstName, last_name: p.lastName, username: p.username })}
 								/>
 								<span class="detail__user-name">

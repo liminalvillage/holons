@@ -12,6 +12,7 @@
 import { json } from "@sveltejs/kit";
 import { env } from "$env/dynamic/private";
 import { parseDevTelegramUser } from "@holons/core/auth";
+import { isNativeOrigin } from "@holons/auth-server";
 import type { RequestHandler } from "./$types";
 import {
   cookieDomain,
@@ -34,18 +35,35 @@ function devProfile(): TelegramProfile | null {
   return parseDevTelegramUser(env.DEV_TELEGRAM_USER);
 }
 
-export const GET: RequestHandler = async ({ url, cookies }) => {
+export const GET: RequestHandler = async ({ url, cookies, request }) => {
   const session = await readKioskSession(cookies.get(SESSION_COOKIE));
   if (session) {
     const { identity } = session;
     // Sliding session: re-mint on every restore so active users never hit the
     // token's expiry — only the policy's idle time of complete absence logs
     // you out. The previous claims carry an absolute lifetime forward.
-    await setSessionCookie(cookies, url, identity, session.claims);
+    const renewed = await setSessionCookie(
+      cookies,
+      url,
+      identity,
+      session.claims,
+    );
+    // A native app holds its session as a bearer token, not the cookie:
+    // hand it the renewed one.
+    const native = isNativeOrigin(request.headers.get("origin"))
+      ? { session: renewed }
+      : {};
     return json(
       identity.kind === "telegram"
-        ? { user: identity.profile, ...(await memberKeyFor(identity.profile)) }
-        : { key: { pubkey: identity.pubkey, provider: identity.provider } },
+        ? {
+            user: identity.profile,
+            ...(await memberKeyFor(identity.profile)),
+            ...native,
+          }
+        : {
+            key: { pubkey: identity.pubkey, provider: identity.provider },
+            ...native,
+          },
     );
   }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
+  import { publicOrigin } from "$lib/native/api";
   import Icon from "$lib/components/Icon.svelte";
   //
   // The Needs & Offers board: the market, read demand first — what people
@@ -421,7 +422,7 @@
     if (!hid) return;
     try {
       await navigator.clipboard.writeText(
-        offerUrl(location.origin, segmentFor(hid), offerId),
+        offerUrl(publicOrigin(), segmentFor(hid), offerId),
       );
       copied = true;
       if (copyTimer) clearTimeout(copyTimer);

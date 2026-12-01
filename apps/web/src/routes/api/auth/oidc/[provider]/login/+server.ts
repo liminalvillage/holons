@@ -5,6 +5,7 @@
 // a configured OIDC provider (google, microsoft, or any AUTH_OIDC_PROVIDERS
 // id). PKCE verifier, state and nonce ride in short-lived httpOnly cookies.
 
+import { rememberNativeLogin } from "$lib/server/auth/native";
 import { error, redirect } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { isMethodAllowed, safeReturnTo } from "@holons/core/auth";
@@ -40,6 +41,8 @@ export const GET: RequestHandler = async ({ url, params, cookies }) => {
   cookies.set("oidc_verifier", verifier, opts);
   cookies.set("oidc_state", `${provider.id}:${state}`, opts);
   cookies.set("oidc_nonce", nonce, opts);
+  // Started by the native app in the system browser (`?native=<challenge>`).
+  rememberNativeLogin(url, cookies);
   const returnTo = safeReturnTo(url.searchParams.get("returnTo"));
   if (returnTo) cookies.set("oidc_return", returnTo, opts);
 

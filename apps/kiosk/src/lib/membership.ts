@@ -15,6 +15,7 @@ import {
 } from "@holons/core/tasks";
 import { writeAcceptance } from "@holons/core/holosphere";
 import { getHolosphere, getWriter } from "./holosphere";
+import { apiFetch } from "$lib/native/api";
 
 // A Telegram user id (number) or a key user's pubkey hex — core stores
 // QuestParticipant.id as string | number and compares identities stringified.
@@ -163,7 +164,7 @@ export async function refreshQuestMessages(
       .filter((chat) => mayAskQuestRefresh(chat, input.user.id));
     await Promise.all(
       chats.map((chatId) =>
-        fetch("/api/quest/refresh", {
+        apiFetch("/api/quest/refresh", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ chatId, questId: String(input.questId) }),

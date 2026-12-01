@@ -1,16 +1,32 @@
 import netlifyAdapter from "@sveltejs/adapter-netlify";
 import nodeAdapter from "@sveltejs/adapter-node";
+import staticAdapter from "@sveltejs/adapter-static";
 
 // Netlify by default; SVELTE_ADAPTER=node builds a standalone Node server
-// (the self-hosted Business edition, e.g. on the relay droplet).
-const adapter =
-  process.env.SVELTE_ADAPTER === "node" ? nodeAdapter : netlifyAdapter;
+// (the self-hosted Business edition, e.g. on the relay droplet);
+// SVELTE_ADAPTER=static builds the native apps' bundle (`pnpm cap:build`):
+// one SPA shell for every route, wrapped by Capacitor (capacitor.config.ts),
+// whose /api/* calls go to the deploy named by VITE_API_BASE (lib/native/api).
+const native = process.env.SVELTE_ADAPTER === "static";
+const adapter = native
+  ? () =>
+      staticAdapter({
+        pages: "build-native",
+        assets: "build-native",
+        fallback: "index.html",
+        strict: false,
+      })
+  : process.env.SVELTE_ADAPTER === "node"
+    ? nodeAdapter
+    : netlifyAdapter;
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   kit: {
     adapter: adapter(),
+    // A service worker has nothing to cache in an app that ships its files.
+    serviceWorker: { register: !native },
     // The monorepo keeps a single root .env (shared by web + bot). Point
     // SvelteKit's $env loader there so $env/dynamic/private sees server secrets
     // (TELEGRAM, AUTH_JWT_SECRET, NOSTR_DERIVATION_SECRET) in local dev. In

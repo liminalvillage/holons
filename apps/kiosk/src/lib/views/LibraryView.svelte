@@ -24,7 +24,7 @@
   import { type CalendarEvent, type LibraryThing, holoSeed } from "$lib/data";
   import Modal from "$lib/components/Modal.svelte";
   import { hideImg } from "$lib/components/Avatars.svelte";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import VoiceButtons from "$lib/components/VoiceButtons.svelte";
   import CalendarView from "./CalendarView.svelte";
   import {

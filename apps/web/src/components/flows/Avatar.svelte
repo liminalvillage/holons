@@ -1,6 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   // A round face for an id: the avatar route if it has one, an initial if not.
+  import { API_BASE } from "$lib/native/api";
   import { initial } from "./format";
 
   export let id: string;
@@ -24,7 +25,7 @@
     ⬡
   {:else if !failed}
     <img
-      src={`/api/avatar?user_id=${encodeURIComponent(id)}`}
+      src={`${API_BASE}/api/avatar?user_id=${encodeURIComponent(id)}`}
       alt=""
       loading="lazy"
       on:error={() => (failed = true)}

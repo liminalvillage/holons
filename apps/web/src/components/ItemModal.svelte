@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { API_BASE } from '$lib/native/api';
     import { createEventDispatcher, getContext, onMount } from 'svelte';
     import { fade, scale } from 'svelte/transition';
     import { goto } from '$app/navigation';
@@ -365,7 +366,7 @@
                                 <div class="flex items-center justify-between bg-gray-700 p-2 rounded-lg">
                                     <div class="flex items-center gap-2">
                                         <img
-                                            src={`/api/avatar?user_id=${participant.id}`}
+                                            src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
                                             alt={resolvedName(participant.id, $nameMap, participant)}
                                             class="w-8 h-8 rounded-full object-cover border border-gray-500"
                                             on:error={(e) => {
@@ -417,7 +418,7 @@
                                 >
                                     <div class="flex items-center gap-2 flex-1">
                                         <img
-                                            src={`/api/avatar?user_id=${user.id || userId}`}
+                                            src={`${API_BASE}/api/avatar?user_id=${user.id || userId}`}
                                             alt={resolvedName(user.id || userId, $nameMap, user)}
                                             class="w-6 h-6 rounded-full object-cover border border-gray-500"
                                             on:error={(e) => {

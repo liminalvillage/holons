@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { API_BASE } from '$lib/native/api';
 	import { onMount, getContext } from "svelte";
 	import { ID } from "../dashboard/store";
 	import { page } from "$app/stores";
@@ -108,7 +109,7 @@
 			{#each announcements.reverse() as [key, announcement]}
 				<div class="list-row list-row--static items-start">
 					<img
-						src="/api/avatar?user_id={announcement.user?.id}"
+						src="{API_BASE}/api/avatar?user_id={announcement.user?.id}"
 						alt="profile"
 						class="object-cover w-8 h-8 rounded-full flex-shrink-0"
 					/>

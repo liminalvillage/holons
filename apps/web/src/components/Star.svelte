@@ -1,5 +1,6 @@
 <script lang="ts">
 	// @ts-nocheck
+	import { API_BASE } from '$lib/native/api';
 	import { onMount, onDestroy, getContext } from "svelte";
 	import { ID } from "../dashboard/store";
 	import { formatDate, formatTime } from "../utils/date.js";
@@ -513,7 +514,7 @@
 													<div class="relative">
 														<img
 															class="w-6 h-6 rounded-full border-2 border-gray-300"
-															src={`/api/avatar?user_id=${participant.id}`}
+															src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
 															alt={participant.username}
 														/>
 														<div
@@ -727,7 +728,7 @@
 													<div class="relative">
 														<img
 															class="w-6 h-6 rounded-full border-2 border-gray-300"
-															src={`/api/avatar?user_id=${participant.id}`}
+															src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
 															alt={participant.username}
 														/>
 														<div

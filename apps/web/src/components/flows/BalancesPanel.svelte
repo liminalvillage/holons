@@ -37,7 +37,7 @@
   import { REAEventFactory } from "@holons/core/rea";
   import { getEventStore } from "../../lib/rea/eventStore";
   import { notifyWriteDenied } from "../../lib/stores/writeNotifications";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import PillSwitch from "./PillSwitch.svelte";
   import Sheet from "./Sheet.svelte";
   import Avatar from "./Avatar.svelte";

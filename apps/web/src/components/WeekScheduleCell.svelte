@@ -1,5 +1,6 @@
 <script lang="ts">
 	// @ts-nocheck
+	import { API_BASE } from '$lib/native/api';
 	import { createEventDispatcher, tick } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { nameMap, resolvedName, resolvedInitials } from '$lib/stores/nameResolver';
@@ -126,7 +127,7 @@
 			<div class="week-cell__user">
 				<img
 					class="week-cell__avatar"
-					src={`/api/avatar?user_id=${assignedUser.id}`}
+					src={`${API_BASE}/api/avatar?user_id=${assignedUser.id}`}
 					alt={assignedUser.username}
 					on:error={(e) => {
 						e.currentTarget.style.display = 'none';
@@ -190,7 +191,7 @@
 					>
 						<img
 							class="week-cell__dropdown-avatar"
-							src={`/api/avatar?user_id=${user.id || userId}`}
+							src={`${API_BASE}/api/avatar?user_id=${user.id || userId}`}
 							alt={resolvedName(user.id || userId, $nameMap, user)}
 							on:error={(e) => {
 								e.currentTarget.style.display = 'none';

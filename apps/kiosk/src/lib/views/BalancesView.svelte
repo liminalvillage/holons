@@ -36,7 +36,7 @@
   import { currentUser, loginOpen } from "$lib/auth";
   import { t, locale } from "$lib/i18n";
   import { getReaStore } from "$lib/holosphere";
-  import { pictureUrl } from "@holons/core/media";
+  import { pictureUrl } from "$lib/native/api";
   import {
     coerceSplitWith,
     expenseSharers,

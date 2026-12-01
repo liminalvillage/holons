@@ -17,6 +17,7 @@
 // The `groupId` of a shift IS the holon id (both are the Telegram chat id),
 // so the feed simply follows the displayed holon.
 
+import { apiFetch } from "$lib/native/api";
 import { nameFor } from "$lib/names";
 import {
   SHIFTS_LENS,
@@ -295,7 +296,7 @@ export function startShifts(): () => void {
       return;
     }
     try {
-      const res = await fetch("/api/shifts/rsvp");
+      const res = await apiFetch("/api/shifts/rsvp");
       const body = res.ok ? await res.json() : null;
       if (my !== signerSeq) return;
       shiftSigner.set(
@@ -309,7 +310,7 @@ export function startShifts(): () => void {
 
   async function resolveCoordinator(my: number) {
     try {
-      const res = await fetch("/api/shifts/occurrence");
+      const res = await apiFetch("/api/shifts/occurrence");
       const body = res.ok ? await res.json() : null;
       if (my !== signerSeq) return;
       shiftCoordinator.set(
@@ -388,7 +389,7 @@ export async function setShiftRsvp(
   let id = `local-${createdAt}-${Math.random().toString(36).slice(2, 8)}`;
 
   if (signer.mode === "server") {
-    const res = await fetch("/api/shifts/rsvp", {
+    const res = await apiFetch("/api/shifts/rsvp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: occurrence.address, status }),
@@ -546,7 +547,7 @@ export async function publishShiftOccurrences(
   failed: { key: string; error: string }[];
 }> {
   if (!inputs.length) return { published: [], failed: [] };
-  const res = await fetch("/api/shifts/occurrence", {
+  const res = await apiFetch("/api/shifts/occurrence", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ occurrences: inputs }),
@@ -578,7 +579,7 @@ export async function retractShiftOccurrences(
   reason?: string,
 ): Promise<void> {
   if (!occurrences.length) return;
-  const res = await fetch("/api/shifts/occurrence", {
+  const res = await apiFetch("/api/shifts/occurrence", {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

@@ -5,6 +5,7 @@
 // /api/client-error, which scrubs them and relays to Sentry only when
 // SENTRY_DSN is configured server-side. The DSN never reaches the browser.
 
+import { apiFetch, isNative } from "$lib/native/api";
 import type { HandleClientError } from "@sveltejs/kit";
 
 let sent = 0;
@@ -20,8 +21,9 @@ export const handleError: HandleClientError = ({ error, status }) => {
       stack: e.stack,
       path: location.pathname,
     });
-    if (!navigator.sendBeacon?.("/api/client-error", body)) {
-      void fetch("/api/client-error", {
+    // The app posts cross-origin, where a beacon cannot ask for CORS.
+    if (isNative || !navigator.sendBeacon?.("/api/client-error", body)) {
+      void apiFetch("/api/client-error", {
         method: "POST",
         body,
         keepalive: true,

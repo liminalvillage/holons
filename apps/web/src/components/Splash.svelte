@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiFetch } from '$lib/native/api';
 	import { onMount, createEventDispatcher } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { telegramStore, type TelegramUser } from '$lib/stores/telegram';
@@ -40,7 +41,7 @@
 		magicBusy = true;
 		error = '';
 		try {
-			const res = await fetch('/api/auth/email/verify', {
+			const res = await apiFetch('/api/auth/email/verify', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ token: magicToken })

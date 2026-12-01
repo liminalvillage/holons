@@ -16,6 +16,12 @@ import {
   type OidcIdentity,
 } from "@holons/core/auth";
 import { authContext } from "$lib/server/auth/context";
+import {
+  nativeFailureUrl,
+  nativeReturnUrl,
+  rememberNativeLogin,
+  takeNativeLogin,
+} from "$lib/server/auth/native";
 import { exchangeOidcCode } from "$lib/server/auth/oidc";
 import {
   mintSession,
@@ -32,10 +38,12 @@ export const GET: RequestHandler = async ({ url, params, cookies }) => {
   const savedReturnTo = cookies.get("oidc_return");
   for (const c of ["oidc_state", "oidc_verifier", "oidc_nonce", "oidc_return"])
     cookies.delete(c, { path: "/" });
+  const native = takeNativeLogin(cookies);
 
   if (!provider || !isMethodAllowed(ctx.policy, "oidc"))
     error(404, "Unknown sign-in provider");
   const oauthError = url.searchParams.get("error");
+  if (oauthError && native) redirect(303, nativeFailureUrl(oauthError));
   if (oauthError) error(401, `${provider.label} sign-in error: ${oauthError}`);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -88,5 +96,11 @@ export const GET: RequestHandler = async ({ url, params, cookies }) => {
     token,
     sessionCookieOptions(url.protocol === "https:", expiresAt),
   );
+  // The native app started this login: the session goes back into the app.
+  if (native)
+    redirect(
+      303,
+      await nativeReturnUrl(native, { token, expiresAt }, ctx.jwtSecret),
+    );
   redirect(303, safeReturnTo(savedReturnTo) ?? "/");
 };

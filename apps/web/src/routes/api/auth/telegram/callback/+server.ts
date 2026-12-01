@@ -17,6 +17,12 @@ import {
   type TelegramProfile,
 } from "$lib/server/auth/session";
 import { authContext } from "$lib/server/auth/context";
+import {
+  nativeFailureUrl,
+  nativeReturnUrl,
+  rememberNativeLogin,
+  takeNativeLogin,
+} from "$lib/server/auth/native";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
   const ctx = authContext();
@@ -32,8 +38,10 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   cookies.delete("tg_oidc_state", { path: "/" });
   cookies.delete("tg_oidc_verifier", { path: "/" });
   cookies.delete("tg_oidc_return", { path: "/" });
+  const native = takeNativeLogin(cookies);
 
   if (oauthError) {
+    if (native) redirect(303, nativeFailureUrl(oauthError));
     error(401, `Telegram login error: ${oauthError}`);
   }
   if (!code) error(400, "OAuth callback: missing ?code");
@@ -92,6 +100,13 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     token,
     sessionCookieOptions(url.protocol === "https:", expiresAt),
   );
+
+  // The native app started this login: the session goes back into the app.
+  if (native)
+    redirect(
+      303,
+      await nativeReturnUrl(native, { token, expiresAt }, cfg.jwtSecret),
+    );
 
   // Back to where login started (deep link into a holon), if we recorded one.
   // Re-validate: cookies are client-writable, so only same-origin relative

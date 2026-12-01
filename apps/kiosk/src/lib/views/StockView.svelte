@@ -1,5 +1,6 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
+  import { publicOrigin } from "$lib/native/api";
   import Icon from "$lib/components/Icon.svelte";
   import { nameOf as resolvedName } from "$lib/names";
   //
@@ -560,7 +561,7 @@
 
   /** The shareable link to this item's card, from wherever the board is served. */
   const linkFor = (itemId: string) =>
-    hid ? stockItemUrl(location.origin, segmentFor(hid), itemId) : "";
+    hid ? stockItemUrl(publicOrigin(), segmentFor(hid), itemId) : "";
   let copied = false;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   async function copyLink(itemId: string) {

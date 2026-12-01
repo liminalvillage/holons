@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { API_BASE } from '$lib/native/api';
 	import { formatDate, formatTime } from '../../utils/date';
-	import { pictureUrl } from '@holons/core/media';
+	import { pictureUrl } from '$lib/native/api';
 	import SourceBadge from './SourceBadge.svelte';
 	import CategoryBadge from './badges/CategoryBadge.svelte';
 	import RecurringBadge from './badges/RecurringBadge.svelte';
@@ -162,7 +163,7 @@
 								<span class="note-av-ini">{participantInitial(participant)}</span>
 								{#if participant.id}
 									<img
-										src={`/api/avatar?user_id=${participant.id}`}
+										src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
 										alt=""
 										loading="lazy"
 										onerror={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }}
@@ -261,7 +262,7 @@
 							<span class="row-av-ini">{participantInitial(participant)}</span>
 							{#if participant.id}
 								<img
-									src={`/api/avatar?user_id=${participant.id}`}
+									src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
 									alt=""
 									loading="lazy"
 									onerror={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }}
@@ -373,7 +374,7 @@
 						{#if participant.id}
 							<img
 								class="avatar"
-								src={`/api/avatar?user_id=${participant.id}`}
+								src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
 								alt={participantLabel(participant)}
 								onerror={(e) => {
 									const img = e.currentTarget as HTMLImageElement;

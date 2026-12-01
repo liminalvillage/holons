@@ -9,8 +9,16 @@
 
 import { redirect, error } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
-import { exchangeCodeForProfile } from "@holons/auth-server";
 import {
+  NATIVE_LOGIN_COOKIE,
+  exchangeCodeForProfile,
+  isNativeChallenge,
+  nativeCallbackUrl,
+  nativeErrorUrl,
+  sealNativeHandoff,
+} from "@holons/auth-server";
+import {
+  NATIVE_SCHEME,
   cookieDomain,
   returnDestination,
   type TelegramProfile,
@@ -27,6 +35,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   const savedState = cookies.get("tg_oidc_state");
   const verifier = cookies.get("tg_oidc_verifier");
   const returnTo = cookies.get("tg_oidc_return");
+  const nativeChallenge = cookies.get(NATIVE_LOGIN_COOKIE);
 
   // One-shot: clear the transient cookies regardless of outcome. They were set
   // with the .hubs.network domain (so this canonical host could read them), so
@@ -36,8 +45,12 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   cookies.delete("tg_oidc_state", clear);
   cookies.delete("tg_oidc_verifier", clear);
   cookies.delete("tg_oidc_return", clear);
+  cookies.delete(NATIVE_LOGIN_COOKIE, clear);
+  const native = isNativeChallenge(nativeChallenge) ? nativeChallenge : null;
 
   if (oauthError) {
+    // Back to the app (the person cancelled in the system browser).
+    if (native) redirect(303, nativeErrorUrl(NATIVE_SCHEME, oauthError));
     error(401, `Telegram login error: ${oauthError}`);
   }
   if (!code) error(400, "OAuth callback: missing ?code");
@@ -85,7 +98,18 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     error(401, `Telegram authentication failed: ${reason}`);
   }
 
-  await setSessionCookie(cookies, url, { kind: "telegram", profile });
+  const session = await setSessionCookie(cookies, url, {
+    kind: "telegram",
+    profile,
+  });
+
+  // A native app started this login in the system browser: send the
+  // session back into the app, sealed and bound to its challenge
+  // (POST /api/auth/native/exchange redeems it).
+  if (native) {
+    const handoff = await sealNativeHandoff(session, native, cfg.jwtSecret);
+    redirect(303, nativeCallbackUrl(NATIVE_SCHEME, handoff));
+  }
 
   // Send the user back to where they started — subdomain, path and card (the
   // session cookie is .hubs.network-wide, so it's visible there). Fall back

@@ -169,7 +169,7 @@ export async function setSessionCookie(
   identity: KioskIdentity,
   previous?: SessionClaims,
   ctx: AuthContext = authContext(),
-): Promise<void> {
+): Promise<{ token: string; expiresAt: number }> {
   const { token, expiresAt } = await mintSession(
     identity,
     ctx.session,
@@ -182,7 +182,15 @@ export async function setSessionCookie(
       domain: cookieDomain(url.hostname),
     }),
   );
+  return { token, expiresAt };
 }
+
+/**
+ * The URL scheme of the native app (Capacitor appId): a redirect login that
+ * a native app started returns there with a sealed handoff
+ * (@holons/auth-server native.ts), never to a scheme from the request.
+ */
+export const NATIVE_SCHEME = "it.rigenerativa.hubsnetwork";
 
 /**
  * The key a Telegram login signs with: the member key the deployment's

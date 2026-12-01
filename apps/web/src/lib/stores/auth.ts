@@ -9,6 +9,7 @@
 // without any network round-trip, and so menus can say "Passkey" or
 // "0x12…abcd" instead of a bare npub.
 
+import { apiFetch, apiUrl, isNative, setNativeSession } from "$lib/native/api";
 import { writable, derived, get } from "svelte/store";
 import { browser } from "$app/environment";
 import type { AuthIdentity, AuthProvider } from "@holons/core/auth";
@@ -68,13 +69,19 @@ function createAuthStore() {
   /** Best-effort server session so gated APIs (AI breakdown, …) accept us. */
   async function mintServerSession(login: ProviderLogin) {
     try {
-      const url = `${location.origin}/api/auth/key`;
+      // The NIP-98 proof names the route's absolute URL — the deploy's, from
+      // the app (native/api.ts), else this origin's.
+      const url = new URL(apiUrl("/api/auth/key"), location.href).href;
       const event = signAuthEvent({ url, method: "POST" }, login.privateKey);
-      await fetch(url, {
+      const res = await apiFetch("/api/auth/key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ event, provider: login.identity.provider }),
       });
+      if (isNative && res.ok) {
+        const { session } = await res.json();
+        if (session) await setNativeSession(session);
+      }
     } catch (err) {
       console.warn(
         "Could not mint a server session (continuing locally):",
@@ -158,10 +165,11 @@ function createAuthStore() {
       if (opts.everywhere) q.set("scope", "all");
       if (client) q.set("client", client);
       try {
-        await fetch(
+        await apiFetch(
           `/api/auth/session${q.toString() ? `?${q.toString()}` : ""}`,
           { method: "DELETE" },
         );
+        await setNativeSession(null);
       } catch {
         /* best effort */
       }

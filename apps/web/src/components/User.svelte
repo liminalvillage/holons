@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { API_BASE } from '$lib/native/api';
 	import { words } from '$lib/vocabulary';
     import { createEventDispatcher, onMount, getContext } from "svelte";
     import { fade, slide } from "svelte/transition";
@@ -546,7 +547,7 @@
                 <div class="flex items-center justify-between">
                     <div class="flex items-center space-x-4">
                         <img
-                            src={`/api/avatar?user_id=${user.id}`}
+                            src={`${API_BASE}/api/avatar?user_id=${user.id}`}
                             alt={resolvedName(user.id, $nameMap, user)}
                             class="w-16 h-16 rounded-full object-cover border-2 border-gray-300"
                             on:error={(e) => {
