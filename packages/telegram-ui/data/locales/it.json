@@ -576,7 +576,7 @@
         "dnaFooter": "DNA {{short}} · aggiornato il {{date}}",
         "dnaTermsBadge": "Ti verrà chiesto di accettarlo",
         "dnaExpressedIn": "Espresso in",
-        "dnaUsage": "Scrivi /dna in un gruppo per vedere cosa rappresenta, oppure /dna seguito dall'id di un holon qui.",
+        "dnaUsage": "Scrivi /dna in un gruppo per vedere cosa rappresenta, oppure /dna seguito dall'id {@of_the_holon} qui.",
         "dnaUnreachable": "Non riesco a raggiungere {{holon}}. Riprova tra un attimo.",
         "dnaGeneGone": "Quella parte non c'è più: scrivi di nuovo /dna.",
         "dnaKindPurpose": "Scopo",
@@ -606,7 +606,7 @@
         "readyMissing": "DNA non accettato",
         "readyUnknown": "DNA non leggibile",
         "onbDnaChanged": "⚠️ Il DNA di <b>{{holon}}</b> è cambiato da quando l'hai accettato. Rivedilo e chiedi di nuovo, e la tua chiave verrà collegata.",
-        "onbCannotAsk": "Non è possibile unirsi a questo holon da qui.",
+        "onbCannotAsk": "Non è possibile unirsi a quest{@g:o|a} {@holon} da qui.",
         "joinYouAreLinked": "✅ Sei collegato a <b>{{holon}}</b>.",
         "joinOpenHolon": "Apri {{holon}}"
     },

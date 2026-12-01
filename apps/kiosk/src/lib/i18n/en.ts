@@ -917,10 +917,10 @@ export const en = {
   "joinlink.title": "Link {name}?",
   "joinlink.body":
     "{name} asks to link their key to {holon}. Linked, they read and write here like any member.",
-  "joinlink.login": "Log in as an admin of {holon} to answer.",
+  "joinlink.login": "Log in as an ambassador of {holon} to answer.",
   "joinlink.unasked":
     "No request from this key is on record. Link it anyway? Linked, they read and write here like any member.",
-  "joinlink.notAdmin": "Only an admin of {holon} can link them.",
+  "joinlink.notAdmin": "Only an ambassador of {holon} can link them.",
   "joinlink.later": "Not now",
   "joinlink.linked": "{name} is linked to {holon}.",
   "joinlink.already": "{name} is already linked to {holon}.",
@@ -2242,8 +2242,8 @@ export const en = {
   "onb.title": "Onboarding into {holon}",
   "onb.intro":
     "Walk these steps; your key is linked to {holon} once you finish.",
-  "onb.loginFirst": "Log in to see where you stand with this holon.",
-  "onb.declined": "The admins of {holon} declined your request.",
+  "onb.loginFirst": "Log in to see where you stand with this {@holon}.",
+  "onb.declined": "The ambassadors of {holon} declined your request.",
   "onb.askAgain": "Ask again",
   "onb.login": "Log in",
   "onb.loading": "Loading…",
@@ -2379,8 +2379,8 @@ export const en = {
   "dnaEdit.tabGenes": "Genes",
   "dnaEdit.tabPreview": "Preview",
   "dnaEdit.loading": "Reading the DNA…",
-  "dnaEdit.notAdmin": "Only admins edit the DNA.",
-  "dnaEdit.empty": "This holon hasn't written its DNA yet.",
+  "dnaEdit.notAdmin": "Only ambassadors edit the DNA.",
+  "dnaEdit.empty": "This {@holon} hasn't written its DNA yet.",
   "dnaEdit.useStarter": "Start from the starter DNA",
   "dnaEdit.starterNote":
     "Seven ready-made parts to rewrite. A part is published only once you edit it.",
@@ -2453,7 +2453,7 @@ export const en = {
   "dnaEdit.issue.bad-id": "The name used inside the DNA isn't valid.",
   "dnaEdit.issue.duplicate-id": "Two genes share a name.",
   "dnaEdit.issue.missing-title": "Give it a title.",
-  "dnaEdit.issue.duplicate-kind": "A holon has one gene of this kind.",
+  "dnaEdit.issue.duplicate-kind": "{@A_holon} has one gene of this kind.",
   "dnaEdit.issue.too-many": "Too many: {actual}, at most {limit}.",
   "dnaEdit.issue.too-long": "Too long: {actual} characters, at most {limit}.",
   "dnaEdit.issue.too-large":
@@ -2516,7 +2516,7 @@ export const en = {
   "front.howSend": "Send your request",
   "front.howLinked": "You're linked",
   "front.footer": "DNA {short} · updated {date}",
-  "front.living": "A living document, kept by {holon}'s admins",
+  "front.living": "A living document, kept by {holon}'s ambassadors",
   "front.unreachable": "Couldn't reach {holon}",
   "front.retry": "Retry",
   "front.loading": "Reading the DNA…",
@@ -2561,7 +2561,7 @@ export const en = {
   "walk.sending": "Sending…",
   "walk.sent": "Request sent. Next:",
   "walk.next": "Next:",
-  "walk.sentNone": "Request sent. An admin of the holon will link you.",
+  "walk.sentNone": "Request sent. An ambassador of {@the_holon} will link you.",
   "walk.loginHint":
     "Your request is signed with your key: log in first. What you walked is kept.",
   "walk.loginToSend": "Log in to send",

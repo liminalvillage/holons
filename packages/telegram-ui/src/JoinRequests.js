@@ -500,7 +500,7 @@ export default class JoinRequests {
       translated(
         language,
         'joinAdminsOpen',
-        'You are an admin of this holon: the button opens it on their request, to link them in one tap.'
+        'You are an ambassador of this {@holon}: the button opens it on their request, to link them in one tap.'
       ),
     ];
     const review = {
@@ -520,7 +520,7 @@ export default class JoinRequests {
       description: translated(
         language,
         'joinReviewHow',
-        '{{name}} asks to link their key to {{holon}}. This link opens the holon on their request, to link them in one tap: {{url}}',
+        '{{name}} asks to link their key to {{holon}}. This link opens {@the_holon} on their request, to link them in one tap: {{url}}',
         {
           name: plainName,
           holon: holonName,
@@ -683,7 +683,7 @@ export default class JoinRequests {
       translated(
         language,
         'joinAsks',
-        '🔑 <b>{{name}}</b>{{handle}} asks to link their key to this holon.',
+        '🔑 <b>{{name}}</b>{{handle}} asks to link their key to this {@holon}.',
         { name, handle, interpolation: { escapeValue: false } }
       ),
       tgId && inChat
@@ -886,7 +886,7 @@ export default class JoinRequests {
           translated(
             language,
             'onbDnaFirst',
-            'Before asking to join, read and agree to the DNA of this holon: {{url}}',
+            'Before asking to join, read and agree to the DNA of this {@holon}: {{url}}',
             { url: `https://hubs.network/${encodeURIComponent(holon)}/apply` }
           )
         );
@@ -910,7 +910,7 @@ export default class JoinRequests {
         translated(
           language,
           'onbAsked',
-          'Asked: the admins of this {@holon} decide.'
+          'Asked: the ambassadors of this {@holon} decide.'
         )
       );
     } else if (outcome === 'limited') {
@@ -941,7 +941,7 @@ export default class JoinRequests {
         translated(
           language,
           'onbAlreadyAsked',
-          'You already asked; the admins of this holon decide.'
+          'You already asked; the ambassadors of this {@holon} decide.'
         )
       );
     return result;
@@ -1005,7 +1005,7 @@ export default class JoinRequests {
         ? translated(
             language,
             'joinLinked',
-            '✅ <b>{{name}}</b> is linked to this holon — by {{by}}.',
+            '✅ <b>{{name}}</b> is linked to this {@holon} — by {{by}}.',
             { name, by: esc(by), interpolation: { escapeValue: false } }
           )
         : translated(

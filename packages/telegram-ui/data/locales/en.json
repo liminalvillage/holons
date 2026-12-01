@@ -613,7 +613,7 @@
         "dnaFooter": "DNA {{short}} · updated {{date}}",
         "dnaTermsBadge": "You'll be asked to agree to this",
         "dnaExpressedIn": "Expressed in",
-        "dnaUsage": "Send /dna in a group to see what it stands for, or /dna followed by a holon's id here.",
+        "dnaUsage": "Send /dna in a group to see what it stands for, or /dna followed by {@a_holon}'s id here.",
         "dnaUnreachable": "Couldn't reach {{holon}}. Try again in a moment.",
         "dnaGeneGone": "That part is no longer there: send /dna again.",
         "dnaKindPurpose": "Purpose",
@@ -643,7 +643,7 @@
         "readyMissing": "DNA not acknowledged",
         "readyUnknown": "DNA not readable",
         "onbDnaChanged": "⚠️ The DNA of <b>{{holon}}</b> changed since you agreed to it. Review it and ask again, and your key is linked.",
-        "onbCannotAsk": "This holon can't be joined from here.",
+        "onbCannotAsk": "This {@holon} can't be joined from here.",
         "joinYouAreLinked": "✅ You are linked to <b>{{holon}}</b>.",
         "joinOpenHolon": "Open {{holon}}"
     },

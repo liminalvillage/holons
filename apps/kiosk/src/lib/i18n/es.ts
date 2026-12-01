@@ -924,10 +924,10 @@ export const es: Record<MessageKey, Msg> = {
   "joinlink.title": "¿Vincular a {name}?",
   "joinlink.body":
     "{name} pide vincular su clave a {holon}. Una vez vinculada, lee y escribe aquí como cualquier miembro.",
-  "joinlink.login": "Inicia sesión como admin de {holon} para responder.",
+  "joinlink.login": "Inicia sesión como embajador de {holon} para responder.",
   "joinlink.unasked":
     "No consta ninguna solicitud de esta clave. ¿Vincularla de todos modos? Una vez vinculada, lee y escribe aquí como cualquier miembro.",
-  "joinlink.notAdmin": "Solo un admin de {holon} puede vincularla.",
+  "joinlink.notAdmin": "Solo un embajador de {holon} puede vincularla.",
   "joinlink.later": "Ahora no",
   "joinlink.linked": "{name} ya forma parte de {holon}.",
   "joinlink.already": "{name} ya estaba en {holon}.",
@@ -2281,8 +2281,8 @@ export const es: Record<MessageKey, Msg> = {
   "onb.title": "Acogida en {holon}",
   "onb.intro":
     "Recorre estos pasos; tu clave se vincula a {holon} cuando termines.",
-  "onb.loginFirst": "Inicia sesión para ver en qué punto estás con este holon.",
-  "onb.declined": "Los admins de {holon} rechazaron tu solicitud.",
+  "onb.loginFirst": "Inicia sesión para ver en qué punto estás con est{@g:e|a} {@holon}.",
+  "onb.declined": "Los embajadores de {holon} rechazaron tu solicitud.",
   "onb.askAgain": "Pedir de nuevo",
   "onb.login": "Iniciar sesión",
   "onb.loading": "Cargando…",
@@ -2420,8 +2420,8 @@ export const es: Record<MessageKey, Msg> = {
   "dnaEdit.tabGenes": "Genes",
   "dnaEdit.tabPreview": "Vista previa",
   "dnaEdit.loading": "Leyendo el ADN…",
-  "dnaEdit.notAdmin": "Solo los admins editan el ADN.",
-  "dnaEdit.empty": "Este holon aún no ha escrito su ADN.",
+  "dnaEdit.notAdmin": "Solo los embajadores editan el ADN.",
+  "dnaEdit.empty": "Est{@g:e|a} {@holon} aún no ha escrito su ADN.",
   "dnaEdit.useStarter": "Empezar con el ADN base",
   "dnaEdit.starterNote":
     "Siete partes listas para reescribir. Una parte se publica solo cuando la editas.",
@@ -2494,7 +2494,7 @@ export const es: Record<MessageKey, Msg> = {
   "dnaEdit.issue.bad-id": "El nombre usado en el ADN no es válido.",
   "dnaEdit.issue.duplicate-id": "Dos genes comparten nombre.",
   "dnaEdit.issue.missing-title": "Ponle un título.",
-  "dnaEdit.issue.duplicate-kind": "Un holon tiene un solo gene de este tipo.",
+  "dnaEdit.issue.duplicate-kind": "{@A_holon} tiene un solo gene de este tipo.",
   "dnaEdit.issue.too-many": "Demasiados: {actual}, máximo {limit}.",
   "dnaEdit.issue.too-long":
     "Demasiado largo: {actual} caracteres, máximo {limit}.",
@@ -2561,7 +2561,7 @@ export const es: Record<MessageKey, Msg> = {
   "front.howSend": "Envía tu solicitud",
   "front.howLinked": "Estás vinculado",
   "front.footer": "ADN {short} · actualizado el {date}",
-  "front.living": "Un documento vivo, cuidado por los admins de {holon}",
+  "front.living": "Un documento vivo, cuidado por los embajadores de {holon}",
   "front.unreachable": "No se pudo contactar con {holon}",
   "front.retry": "Reintentar",
   "front.loading": "Leyendo el ADN…",
@@ -2606,7 +2606,7 @@ export const es: Record<MessageKey, Msg> = {
   "walk.sending": "Enviando…",
   "walk.sent": "Solicitud enviada. Próximos pasos:",
   "walk.next": "Próximos pasos:",
-  "walk.sentNone": "Solicitud enviada. Un admin del holón te vinculará.",
+  "walk.sentNone": "Solicitud enviada. Un embajador {@of_the_holon} te vinculará.",
   "walk.loginHint":
     "Tu solicitud se firma con tu clave: inicia sesión primero. Lo recorrido se guarda.",
   "walk.loginToSend": "Inicia sesión para enviar",

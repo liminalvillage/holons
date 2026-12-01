@@ -365,7 +365,7 @@ export default class HolonOnboarding {
         translated(
           language,
           'onbAdminAsk',
-          '🌱 <b>{{name}}</b> is at “{{step}}”. An admin ticks a card once it happened:',
+          '🌱 <b>{{name}}</b> is at “{{step}}”. An ambassador ticks a card once it happened:',
           { name, step: esc(step.title) }
         ),
         Markup.inlineKeyboard(
