@@ -50,3 +50,19 @@ export {
   type AuthContext,
   type AuthContextOptions,
 } from "./context.js";
+
+export {
+  HANDOFF_TTL_S,
+  NATIVE_LOGIN_COOKIE,
+  NATIVE_ORIGINS,
+  bearerToken,
+  isNativeChallenge,
+  isNativeOrigin,
+  nativeCallbackUrl,
+  nativeChallengeOf,
+  nativeCorsHeaders,
+  nativeErrorUrl,
+  newNativeVerifier,
+  openNativeHandoff,
+  sealNativeHandoff,
+} from "./native.js";
