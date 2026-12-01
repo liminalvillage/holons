@@ -26,7 +26,7 @@ describe('the capability table', () => {
     expect(Object.keys(CAPABILITIES).sort()).toEqual(
       [
         'content', 'content.comment', 'federation', 'library.manage', 'members',
-        'org.billing', 'org.invites', 'org.ownership', 'org.settings', 'org.teams',
+        'moderation', 'org.billing', 'org.invites', 'org.ownership', 'org.settings', 'org.teams',
         'policy', 'privacy.lock', 'privacy.override', 'read', 'settings.guarded',
         'team.members', 'team.settings',
       ],
@@ -62,6 +62,8 @@ describe('the capability table', () => {
     expect(may({ status: 'accepted', role: 'member', anchor: 'x', source: 'log' }, 'privacy.override')).toBe(false);
     expect(may('member', 'library.manage')).toBe(false);
     expect(may('admin', 'library.manage')).toBe(true);
+    expect(may('member', 'moderation')).toBe(false);
+    expect(may('admin', 'moderation')).toBe(true);
     expect(whyNot({ status: 'accepted', role: 'member', anchor: 'x', source: 'log' }, 'federation')).toMatch(/ambassador/);
     expect(whyNot({ status: 'accepted', role: 'admin', anchor: 'x', source: 'log' }, 'federation')).toBeNull();
     expect(whyNot(null, 'content')).toMatch(/Sign in/);

@@ -17,6 +17,7 @@ export const CAPABILITIES: Readonly<{
   'privacy.lock': 'member';
   'privacy.override': 'admin';
   'library.manage': 'admin';
+  moderation: 'admin';
   'team.members': 'manager';
   'team.settings': 'manager';
   'org.teams': 'admin';

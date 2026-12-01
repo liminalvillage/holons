@@ -141,6 +141,12 @@ export const CAPABILITIES = Object.freeze({
    * `content`.
    */
   'library.manage': 'admin',
+  /**
+   * Answering a report about content in the holon (@holons/core/moderation):
+   * dismissing it, removing the content, unseating its author. Filing a
+   * report needs no role at all — anyone who can see a card may flag it.
+   */
+  moderation: 'admin',
   // ── Organizations (Business edition, core/org) ──
   /** Seating, re-roling and unseating keys in ONE team (team-scoped). */
   'team.members': 'manager',
