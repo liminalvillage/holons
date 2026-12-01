@@ -2,7 +2,13 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Where the dashboard's DNA pages point. There is one editor for a holon's
-// DNA — the kiosk's, on hubs.network — so "Edit DNA" leaves for it.
+// DNA — the kiosk's, on hubs.network — so "Edit DNA" leaves for it. Joining
+// is handed off the same way: the kiosk is where a request is followed (its
+// waiting page) and where an admin answers one (the one-shot link, the
+// badge on the gear); the dashboard sends people there instead of keeping
+// a second copy of either.
+
+import { joinLinkUrl, parseJoinLink } from "@holons/core/holons";
 
 /** The kiosk origin; overridable for a local kiosk (`VITE_HUBS_URL`). */
 export const HUBS_ORIGIN: string = (
@@ -17,6 +23,30 @@ export const applyHref = (holon: string): string => `/${seg(holon)}/apply`;
 export const holonHref = (holon: string): string => `/${seg(holon)}`;
 export const editDnaHref = (holon: string): string =>
   `${HUBS_ORIGIN}/${seg(holon)}/dna?edit`;
+
+/** Where a request is followed until it is answered: the kiosk's page for it. */
+export const followHref = (holon: string): string =>
+  `${HUBS_ORIGIN}/${seg(holon)}/onboarding`;
+
+/**
+ * A one-shot link (`/<holon>?link=<key>`) that landed on the dashboard, as
+ * the kiosk address it belongs to — null when the address carries none.
+ */
+export function joinLinkHandoff(
+  pathname: string,
+  search: string,
+): string | null {
+  const key = parseJoinLink(search);
+  const first = pathname.split("/").filter(Boolean)[0];
+  if (!key || !first) return null;
+  let holon = first;
+  try {
+    holon = decodeURIComponent(first);
+  } catch {
+    /* as written */
+  }
+  return joinLinkUrl(HUBS_ORIGIN, holon, key);
+}
 
 const SAFE_HREF =
   /^(https?:\/\/[^\s]+|mailto:[^\s]+|tg:\/\/[^\s]+|\/(?!\/)[^\s]*|#[^\s]*)$/i;

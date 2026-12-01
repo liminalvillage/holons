@@ -42,8 +42,8 @@ describe('a join request as a card on an admin’s board', () => {
 
   it('is dealt once: a newer ask from the same key never deals a second', async () => {
     const hs = instance();
-    expect(await dealJoinReview(hs, H, HOME, request, { name: 'Kamala' })).toBe(true);
-    expect(await dealJoinReview(hs, H, HOME, { ...request, eventId: 'f'.repeat(64) }, { name: 'Kamala' })).toBe(false);
+    expect(await dealJoinReview(hs, H, HOME, request, { name: 'Kamala' })).toBe('dealt');
+    expect(await dealJoinReview(hs, H, HOME, { ...request, eventId: 'f'.repeat(64) }, { name: 'Kamala' })).toBe('open');
     const all = (await hs.getAll(HOME, JOIN_REVIEW_LENS)) as unknown[];
     expect(all).toHaveLength(1);
     await hs.close();
@@ -56,13 +56,50 @@ describe('a join request as a card on an admin’s board', () => {
     expect(await hs.get(HOME, JOIN_REVIEW_LENS, joinReviewId(H, request.pubkey))).toMatchObject({ status: 'completed' });
     expect(await settleJoinReview(hs, H, HOME, request.pubkey)).toBe(false);
     // An admin who put the card away is not asked about that key again.
-    expect(await dealJoinReview(hs, H, HOME, request)).toBe(false);
+    expect(await dealJoinReview(hs, H, HOME, request)).toBe('closed');
+    expect(await hs.get(HOME, JOIN_REVIEW_LENS, joinReviewId(H, request.pubkey))).toMatchObject({ status: 'completed' });
+    await hs.close();
+  });
+
+  it('a card the admin deleted is not dealt again', async () => {
+    const hs = instance();
+    const id = joinReviewId(H, request.pubkey);
+    await dealJoinReview(hs, H, HOME, request);
+    await hs.delete(HOME, JOIN_REVIEW_LENS, id);
+    // The read the helpers rely on: a deleted card is still seen, as a tombstone.
+    expect(await hs.get(HOME, JOIN_REVIEW_LENS, id, null, { includeDeleted: true })).toMatchObject({ id, _deleted: true });
+    expect(await dealJoinReview(hs, H, HOME, request)).toBe('closed');
+    expect(await hs.getAll(HOME, JOIN_REVIEW_LENS)).toHaveLength(0);
+    expect(await settleJoinReview(hs, H, HOME, request.pubkey)).toBe(false);
     await hs.close();
   });
 
   it('settling a card that was never dealt does nothing', async () => {
     const hs = instance();
     expect(await settleJoinReview(hs, H, HOME, request.pubkey)).toBe(false);
+    await hs.close();
+  });
+
+  it('a read that fails writes nothing: neither a fresh card nor a close', async () => {
+    const hs = instance();
+    const id = joinReviewId(H, request.pubkey);
+    await dealJoinReview(hs, H, HOME, request);
+    const before = await hs.get(HOME, JOIN_REVIEW_LENS, id);
+    const h = hs as unknown as { get: (...a: unknown[]) => Promise<unknown>; put: (...a: unknown[]) => Promise<unknown> };
+    const realGet = h.get;
+    const realPut = h.put;
+    let puts = 0;
+    h.get = () => Promise.reject(new Error('relay down'));
+    h.put = (...a) => {
+      puts += 1;
+      return realPut.apply(hs, a);
+    };
+    await expect(dealJoinReview(hs, H, HOME, request)).rejects.toThrow('relay down');
+    await expect(settleJoinReview(hs, H, HOME, request.pubkey)).rejects.toThrow('relay down');
+    expect(puts).toBe(0);
+    h.get = realGet;
+    h.put = realPut;
+    expect(await hs.get(HOME, JOIN_REVIEW_LENS, id)).toEqual(before);
     await hs.close();
   });
 });

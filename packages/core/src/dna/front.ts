@@ -25,7 +25,7 @@ import { may } from '../holosphere/capabilities.js';
 import { readHolonPeople } from '../holons/people.js';
 import { joinRequestRecords, mayLink } from '../holons/requests.js';
 import { cleanName, isPlaceholderName, shortId } from '../identity/ids.js';
-import { normalizeOnboarding } from '../onboarding/config.js';
+import { normalizeOnboarding, onboardingRuns } from '../onboarding/config.js';
 import { readHolonColor } from '../settings/color.js';
 import { readHolonSettings } from '../settings/persistence.js';
 import { isTelegramGroupId } from '../tasks/telegram.js';
@@ -119,7 +119,7 @@ export interface HolonFront {
     minutes: number;
   };
   walk: WalkStep[];
-  /** The holon's onboarding steps that follow the request (none while its onboarding is off). */
+  /** The holon's onboarding steps that follow the request (none while its onboarding is off, or where nobody runs it: `onboardingRuns`). */
   after: { id: string; title: string }[];
   how: HowStep[];
   /** People linked to the holon — people, not keys (`holonPeople`): never the holon's own key or its bot, one person's keys once. */
@@ -280,7 +280,8 @@ export function buildHolonFront(input: HolonFrontInput): HolonFront {
   const color = genes.find((g) => g.kind === 'purpose')?.color || readHolonColor(settings) || '';
 
   const onboarding = normalizeOnboarding(input.onboarding !== undefined ? input.onboarding : settings.onboarding);
-  const after = onboarding.enabled ? onboarding.steps.map((s) => ({ id: s.id, title: s.title })) : [];
+  // Only where somebody runs them: steps nobody deals are no promise to make.
+  const after = onboardingRuns(holon, onboarding) ? onboarding.steps.map((s) => ({ id: s.id, title: s.title })) : [];
 
   const walked = new Set(walk.map((s) => s.gene));
   const words = views.filter((g) => walked.has(g.id)).reduce((n, g) => n + g.words, 0);

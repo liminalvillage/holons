@@ -132,7 +132,11 @@
     pathForTab,
     tabForPath,
   } from "$lib/tabroute";
-  import { onboardingView, readOnboarding } from "@holons/core/onboarding";
+  import {
+    onboardingRuns,
+    onboardingView,
+    readOnboarding,
+  } from "@holons/core/onboarding";
   import { readGenes } from "@holons/core/dna";
   import { miniAppLaunch, settleMiniApp } from "$lib/miniapp";
   import {
@@ -157,7 +161,7 @@
   import { loadMyHubs, recordMyHub } from "$lib/myhubs";
   import { pendingLink, telegramLinkOpen } from "$lib/tglink";
   import { returningFromBot } from "$lib/config";
-  import { ensureProfile } from "@holons/core/holons";
+  import { ensureProfile, pendingJoinRequest } from "@holons/core/holons";
   import { isHolonId } from "@holons/core/protocol";
   import { startShifts } from "$lib/shifts";
   import { startSwAutoReload } from "$lib/swUpdate";
@@ -666,22 +670,29 @@
       standing: status,
       pending: false,
       front: null as { genes: boolean; onboarding: boolean } | null,
+      // A holon founded from a screen: its front page is where a key that
+      // is not linked asks from, even with no DNA written.
+      keyed: isHolonId(id),
     };
     // Only a key the holon holds apart is walked anywhere: a linked key
     // has its board, an open holon (nobody speaks for it) asks nothing.
     if (status === "held" && sessionKey) {
       try {
-        const [config, mine, genes] = await Promise.all([
+        // The signed kind-9021 on the relay is the ask itself: a holon with
+        // no bot to record it still shows its asker their onboarding.
+        const [config, mine, genes, asked] = await Promise.all([
           readOnboarding(hs, id),
           onboardingView(hs, id, sessionKey),
           readGenes(hs, id),
+          pendingJoinRequest(hs, id, sessionKey, { windowMs: 800 }),
         ]);
         facts = {
           ...facts,
-          pending: mine?.status === "pending",
+          pending: mine?.status === "pending" || !!asked,
           front: {
             genes: genes.length > 0,
-            onboarding: config.enabled && config.steps.length > 0,
+            // Only where somebody runs it (core `onboardingRuns`).
+            onboarding: onboardingRuns(id, config),
           },
         };
       } catch {

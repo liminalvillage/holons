@@ -246,6 +246,54 @@ export async function settleJoinRequest(
   return record;
 }
 
+/**
+ * Does this record say no to that very request? A record declines the
+ * request it names, and any older one; a newer ask from the same key stands
+ * again. Pure.
+ */
+export function declinesRequest(
+  record: Pick<JoinRequestRecord, 'status' | 'eventId' | 'asked'> | null | undefined,
+  request: Pick<JoinRequest, 'eventId' | 'at'>,
+): boolean {
+  return record?.status === 'declined' && (record.eventId === request.eventId || (record.asked ?? 0) >= request.at);
+}
+
+/**
+ * Decline a request: the holon's answer, kept in the holon — every admin's
+ * screen stops showing it, whoever answers for the holon closes what it
+ * dealt, and the person reads that they were declined. Writes the record
+ * when there is none yet (a holon with no bot records nothing on its own);
+ * a record already there keeps the rest (its name, where an onboarding
+ * stood). Counts only from an admin's key, like every record here.
+ */
+export async function declineJoin(
+  hs: HoloSphere,
+  holon: string,
+  request: Pick<JoinRequest, 'pubkey' | 'eventId' | 'at'> & Partial<Pick<JoinRequest, 'reason' | 'dna'>>,
+  opts: { name?: string; by?: string | number; now?: () => number } = {},
+): Promise<JoinRequestRecord> {
+  const key = request.pubkey.toLowerCase();
+  let cur: JoinRequestRecord | undefined;
+  try {
+    cur = (await joinRequestRecords(hs, holon)).get(key);
+  } catch {
+    cur = undefined;
+  }
+  const { blocked: _blocked, ...kept } = cur ?? { id: key, name: cleanName(opts.name ?? request.reason ?? '') };
+  const record: JoinRequestRecord = {
+    ...kept,
+    id: key,
+    eventId: request.eventId,
+    asked: request.at,
+    status: 'declined',
+    at: (opts.now ?? nowSec)(),
+    ...(request.dna ? { dna: request.dna } : {}),
+    ...(opts.by !== undefined ? { by: String(opts.by) } : {}),
+  };
+  await hs.put(holon, JOIN_REQUESTS_LENS, record);
+  return record;
+}
+
 /** Who a request is from, as a surface shows it. */
 export interface Applicant {
   /** The name they gave, else their Nostr profile's, else the short key. */

@@ -15,7 +15,23 @@
 
 import type { HoloSphere } from 'holosphere';
 import { readHolonSettings } from '../settings/persistence.js';
+import { isTelegramGroupId } from '../tasks/telegram.js';
 import { DEFAULT_PROFILE_FIELDS, normalizeProfileFields, type ProfileField } from './profile.js';
+
+/**
+ * Who runs a holon's onboarding — starts it on a request, deals each step's
+ * cards, links the key at the end: the bot, for a Telegram group; nobody
+ * yet for a holon founded from a screen. A surface promises a newcomer the
+ * steps only where somebody runs them (`onboardingRuns`).
+ */
+export function onboardingRunner(holon: unknown): 'bot' | null {
+  return isTelegramGroupId(holon) ? 'bot' : null;
+}
+
+/** The onboarding is switched on, has steps, and somebody runs it for this holon. */
+export function onboardingRuns(holon: unknown, config: Pick<OnboardingConfig, 'enabled' | 'steps'> | null | undefined): boolean {
+  return !!config?.enabled && config.steps.length > 0 && onboardingRunner(holon) !== null;
+}
 
 /** The settings field the onboarding lives in. */
 export const ONBOARDING_KEY = 'onboarding';

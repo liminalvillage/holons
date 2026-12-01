@@ -3,23 +3,25 @@
 // The kiosk's side of key-based membership: who is seated in a hub founded
 // from a screen, who is asking to be, and the signer that lets this session
 // answer. Meaning lives in @holons/core/holons (join requests are NIP-29
-// kind-9021 events, seats are the signed `_members` log); this module only
-// hands it the session key and remembers which requests this screen waved
-// away — NIP-29 has no "decline" event, so a decline is local.
+// kind-9021 events, seats are the signed `_members` log, a decline is the
+// holon's own record — NIP-29 has no "decline" event); this module only
+// hands it the session key.
 
 import { get } from "svelte/store";
 import { signerFromSecretKey, type NostrSigner } from "@holons/core/holosphere";
 import {
   applyToHolon,
   approveJoin,
+  declineJoin,
   joinReadiness,
+  joinStanding,
   leaveHolon,
   removeSeat,
   watchJoinRequests,
   type JoinReadiness,
   type JoinRequest,
 } from "@holons/core/holons";
-import { dnaHash, subscribeGenes } from "@holons/core/dna";
+import { dnaHash, readGenes, subscribeGenes } from "@holons/core/dna";
 import { addHolonMember, removeHolonMember } from "@holons/core/protocol";
 import type { Role } from "@holons/core/protocol";
 import { resolveAppName } from "./config";
@@ -43,8 +45,8 @@ export function sessionSigner(): NostrSigner | null {
 const opts = () => ({ appName: resolveAppName() });
 
 /**
- * Live join requests of `hub` (verified, newest per key, seated keys left
- * out), each with its readiness against the holon's DNA as it is now
+ * Live join requests of `hub` still waiting (verified, newest per key,
+ * without the seated keys and the declined asks), each with its readiness against the holon's DNA as it is now
  * (core `joinReadiness`): re-said whenever a request or a gene changes.
  */
 export function watchRequests(
@@ -59,9 +61,7 @@ export function watchRequests(
   const emit = () => {
     if (stopped) return;
     onChange(
-      latest
-        .filter((x) => !isDismissed(hub, x.pubkey))
-        .map((r) => ({ ...r, readiness: joinReadiness(r, current) })),
+      latest.map((r) => ({ ...r, readiness: joinReadiness(r, current) })),
     );
   };
   void getHolosphere().then((hs) => {
@@ -92,11 +92,25 @@ export async function seat(
 ): Promise<string> {
   const hs = await getHolosphere();
   const signer = sessionSigner();
-  const pub = signer
-    ? await approveJoin(hs, hub, key, signer, { ...opts(), role, name })
-    : await addHolonMember(hs, hub, key, role);
-  undismiss(hub, pub);
-  return pub;
+  return signer
+    ? approveJoin(hs, hub, key, signer, { ...opts(), role, name })
+    : addHolonMember(hs, hub, key, role);
+}
+
+/**
+ * Decline a request: the holon's answer, written in the holon (core
+ * `declineJoin`), so every admin's screen lets it go and the person reads
+ * it. Counts only from an admin's key.
+ */
+export async function decline(
+  hub: string,
+  request: Pick<JoinRequest, "pubkey" | "eventId" | "at"> &
+    Partial<Pick<JoinRequest, "reason" | "dna">>,
+): Promise<void> {
+  const hs = await getHolosphere();
+  await declineJoin(hs, hub, request, {
+    by: get(sessionKeyPub) ?? undefined,
+  });
 }
 
 /** Unseat a key. */
@@ -114,7 +128,7 @@ export async function unseat(hub: string, key: string): Promise<string> {
  * `applyToHolon`, which refuses a hash that is not the DNA now
  * (`DnaChanged`). A Telegram login also names its Telegram id, so the bot of
  * a Telegram group can prove it and link a member of the group at once.
- * Remembered on this screen as asked (see `askedHere`).
+ * Remembered on this screen while the relay echoes it (see `askedFor`).
  */
 export async function applyFor(
   hub: string,
@@ -135,14 +149,16 @@ export async function applyFor(
   markAsked(hub, signer.pubkey);
 }
 
-// ── Asked on this screen ───────────────────────────────────────────────────
+// ── Asked ──────────────────────────────────────────────────────────────────
 //
-// A request travels to whoever answers for the holon (its bot, its admins)
-// and comes back as a record a moment later; meanwhile the onboarding
-// screen says it was sent instead of "you haven't asked".
+// The signed kind-9021 on the relay is the fact: read it, and any tab or
+// device remembers "request sent". A request just sent from this screen
+// takes a moment to come back; meanwhile a fresh local mark bridges the gap
+// so the screen does not offer "Ask to join" again.
 
 const ASKED_KEY = "kiosk_asked_joins";
-const ASKED_FOR_MS = 15 * 60 * 1000;
+/** How long a local mark stands in for a request the relay has not echoed. */
+const BRIDGE_MS = 2 * 60 * 1000;
 
 function askedMarks(): Record<string, number> {
   try {
@@ -168,13 +184,58 @@ function markAsked(hub: string, pubkey: string): void {
   }
 }
 
-/** The session key asked to join `hub` from this screen a moment ago. */
-export function askedHere(hub: string, now = Date.now()): boolean {
+/** Where the session key's own ask to join a holon stands. */
+export type MyAsk =
+  | { status: "none" | "linked" | "declined" }
+  | { status: "pending"; request: ReadiedRequest };
+
+/**
+ * The session key's ask to join `hub`, read from the relay (core
+ * `joinStanding`): pending with its readiness against the holon's DNA as
+ * it is now, linked, declined by the holon, or none. While a request sent
+ * from this screen is still on its way back, a synthetic one stands in for
+ * it (`eventId` empty) for about two minutes; after that only the relay
+ * answers.
+ */
+export async function askedFor(hub: string, now = Date.now()): Promise<MyAsk> {
   const pub = get(sessionKeyPub);
-  if (!pub) return false;
+  if (!pub) return { status: "none" };
+  const hs = await getHolosphere();
+  const [found, current] = await Promise.all([
+    joinStanding(hs, hub, pub),
+    readGenes(hs, hub).then(
+      (genes) => dnaHash(genes),
+      () => undefined,
+    ),
+  ]);
+  if (found.status === "pending")
+    return {
+      status: "pending",
+      request: {
+        ...found.request,
+        readiness: joinReadiness(found.request, current),
+      },
+    };
   const mark = `${hub}|${pub.toLowerCase()}`;
   const at = askedMemory[mark] ?? askedMarks()[mark];
-  return typeof at === "number" && now - at < ASKED_FOR_MS;
+  const fresh = typeof at === "number" && now - at < BRIDGE_MS;
+  // An answer to an older ask says nothing of the one just sent from here.
+  if (found.status !== "none" && !(fresh && at / 1000 > found.request.at))
+    return { status: found.status };
+  if (!fresh) return { status: "none" };
+  // Sent from here a moment ago, and core refuses an ask on any DNA but the
+  // current one: it carries the DNA as read now.
+  return {
+    status: "pending",
+    request: {
+      pubkey: pub.toLowerCase(),
+      at: Math.floor(at / 1000),
+      reason: "",
+      eventId: "",
+      holon: hub,
+      readiness: joinReadiness({ dna: current ?? undefined }, current),
+    },
+  };
 }
 
 /** Say goodbye (a kind-9022); an admin takes the seat away. */
@@ -184,53 +245,4 @@ export async function leave(hub: string): Promise<boolean> {
   const hs = await getHolosphere();
   leaveHolon(hs, hub, signer, opts());
   return true;
-}
-
-// ── Local dismissals ───────────────────────────────────────────────────────
-
-const DISMISSED_KEY = "kiosk_dismissed_joins";
-
-/** `hub|pubkey` marks, parsed; anything malformed dropped. */
-export function parseDismissed(raw: string | null): Set<string> {
-  if (!raw) return new Set();
-  try {
-    const list = JSON.parse(raw);
-    return new Set(
-      Array.isArray(list)
-        ? list.filter(
-            (m): m is string => typeof m === "string" && m.includes("|"),
-          )
-        : [],
-    );
-  } catch {
-    return new Set();
-  }
-}
-
-function load(): Set<string> {
-  try {
-    return parseDismissed(localStorage.getItem(DISMISSED_KEY));
-  } catch {
-    return new Set();
-  }
-}
-function save(set: Set<string>): void {
-  try {
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...set]));
-  } catch {
-    /* ignore */
-  }
-}
-
-export function isDismissed(hub: string, pubkey: string): boolean {
-  return load().has(`${hub}|${pubkey.toLowerCase()}`);
-}
-export function dismissJoin(hub: string, pubkey: string): void {
-  const set = load();
-  set.add(`${hub}|${pubkey.toLowerCase()}`);
-  save(set);
-}
-export function undismiss(hub: string, pubkey: string): void {
-  const set = load();
-  if (set.delete(`${hub}|${pubkey.toLowerCase()}`)) save(set);
 }

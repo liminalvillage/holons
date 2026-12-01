@@ -6,8 +6,10 @@ import {
   applyHref,
   dnaHref,
   editDnaHref,
+  followHref,
   holonHref,
   isExternal,
+  joinLinkHandoff,
   safeHref,
 } from "./links";
 
@@ -22,6 +24,24 @@ describe("dna links", () => {
     expect(editDnaHref("-1003864542239")).toMatch(
       /^https?:\/\/[^/]+\/-1003864542239\/dna\?edit$/,
     );
+  });
+
+  it("hands joining off to the kiosk: following a request, answering one", () => {
+    expect(followHref("holon_aaaaaaaaaaaaaaaa")).toMatch(
+      /^https?:\/\/[^/]+\/holon_aaaaaaaaaaaaaaaa\/onboarding$/,
+    );
+    const key = "ab".repeat(32);
+    expect(
+      joinLinkHandoff("/holon_aaaaaaaaaaaaaaaa", `?link=${key.toUpperCase()}`),
+    ).toMatch(
+      new RegExp(`^https?://[^/]+/holon_aaaaaaaaaaaaaaaa\\?link=${key}$`),
+    );
+    expect(joinLinkHandoff("/-1003864542239/tasks", `?link=${key}`)).toContain(
+      `/-1003864542239?link=${key}`,
+    );
+    expect(joinLinkHandoff("/holon_aaaaaaaaaaaaaaaa", "?link=nope")).toBeNull();
+    expect(joinLinkHandoff("/holon_aaaaaaaaaaaaaaaa", "")).toBeNull();
+    expect(joinLinkHandoff("/", `?link=${key}`)).toBeNull();
   });
 
   it("follows only links a gene may carry", () => {

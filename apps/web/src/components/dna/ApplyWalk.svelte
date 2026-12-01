@@ -20,7 +20,7 @@
     type WalkStep,
   } from '@holons/core/dna';
   import GeneSection from './GeneSection.svelte';
-  import { holonHref, dnaHref } from '$lib/dna/links';
+  import { holonHref, dnaHref, followHref } from '$lib/dna/links';
   import { loadWalk, saveWalk } from '$lib/dna/walkState';
   import { kindLabel, t, type Lang } from '$lib/dna/copy';
 
@@ -134,7 +134,8 @@
           {#each front.after as s (s.id)}<li>{s.title}</li>{/each}
         </ol>
       {/if}
-      <a class="btn btn--primary go" href={holonHref(front.holon)}>{t(lang, 'walk.sentOpen', { holon: front.name })}</a>
+      <!-- The answer shows where requests are followed: the kiosk's page. -->
+      <a class="btn btn--primary go" href={followHref(front.holon)} rel="noopener">{t(lang, 'walk.follow')}</a>
     </section>
   {:else if cta === 'linked'}
     <section class="card">
@@ -146,7 +147,7 @@
     <section class="card">
       <h1>{t(lang, 'walk.pendingTitle')}</h1>
       <p>{t(lang, 'walk.pendingDetail', { holon: front.name })}</p>
-      <a class="btn btn--primary go" href={holonHref(front.holon)}>{t(lang, 'walk.sentOpen', { holon: front.name })}</a>
+      <a class="btn btn--primary go" href={followHref(front.holon)} rel="noopener">{t(lang, 'walk.follow')}</a>
     </section>
   {:else if cta === 'none'}
     <section class="card">

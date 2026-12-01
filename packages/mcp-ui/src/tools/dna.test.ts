@@ -99,7 +99,7 @@ describe('tool list', () => {
     expect(names).toContain('holon_apply');
     for (const gone of RETIRED) expect(names, gone).not.toContain(gone);
     expect(names.filter((n) => /join_request$/.test(n))).toEqual([]);
-    expect(names).toEqual(expect.arrayContaining(['holon_join_requests', 'holon_join_approve', 'holon_leave', 'holon_list_mine', 'holon_remember', 'user_profile_ensure']));
+    expect(names).toEqual(expect.arrayContaining(['holon_join_requests', 'holon_join_approve', 'holon_join_decline', 'holon_leave', 'holon_list_mine', 'holon_remember', 'user_profile_ensure']));
   }, 30_000);
 });
 
@@ -237,6 +237,11 @@ describe('dna tools', () => {
     expect(later.requests[0]).toMatchObject({ pubkey: bob.pk, readiness: 'outdated' });
     expect(later.dna).not.toBe(h2);
     expect((await call('dna_gene_remove', { holon: H, id: 'agreements' })).removed).toBe('agreements');
+
+    // Declined: the holon's answer — the list lets it go, and a second decline finds nothing.
+    expect(await call('holon_join_decline', { holon: H, pubkey: bob.pk, windowMs: 100 })).toMatchObject({ success: true, pubkey: bob.pk, status: 'declined' });
+    expect((await call('holon_join_requests', { holon: H, windowMs: 100 })).requests).toEqual([]);
+    expect((await call('holon_join_decline', { holon: H, pubkey: bob.pk, windowMs: 100 })).success).toBe(false);
     await hs.close();
   });
 

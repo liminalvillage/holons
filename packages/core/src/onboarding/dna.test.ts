@@ -22,6 +22,8 @@ import {
   joinGate,
   joinPageOf,
   onboardingCardId,
+  onboardingRunner,
+  onboardingRuns,
   onboardingView,
   refreshOnboarding,
   saveOnboarding,
@@ -170,9 +172,32 @@ describe('joinGate', () => {
     ['not linked, onboarding on', { sessionKey: key, standing: 'held', front: { genes: false, onboarding: true } }, 'front'],
     ['not linked, nothing to show', { sessionKey: key, standing: 'held', front: { genes: false, onboarding: false } }, 'board'],
     ['not linked, front unknown', { sessionKey: key, standing: 'held' }, 'board'],
+    ['not linked, a holon founded from a screen with nothing written', { sessionKey: key, standing: 'held', keyed: true, front: { genes: false, onboarding: false } }, 'front'],
+    ['not linked, founded from a screen, front unknown', { sessionKey: key, standing: 'held', keyed: true }, 'front'],
+    ['request in, founded from a screen', { sessionKey: key, standing: 'held', keyed: true, pending: true }, 'onboarding'],
+    ['linked, founded from a screen', { sessionKey: key, standing: 'accepted', keyed: true }, 'board'],
+    ['logged out, founded from a screen (a wall display)', { keyed: true, standing: 'held' }, 'board'],
+    ['an open holon founded from a screen (nobody speaks for it)', { sessionKey: key, standing: 'open', keyed: true }, 'board'],
   ];
   it.each(rows)('%s', (_name, input, gate) => {
     expect(joinGate(input)).toBe(gate);
+  });
+});
+
+describe('who runs an onboarding', () => {
+  const on = { enabled: true, steps: [{ id: 's', title: 'S', cards: [] }] };
+  it('the bot runs a Telegram group; nobody runs a holon founded from a screen', () => {
+    expect(onboardingRunner('-1001234')).toBe('bot');
+    expect(onboardingRunner('holon_aaaaaaaaaaaaaaaa')).toBeNull();
+    expect(onboardingRunner('235114395')).toBeNull();
+    expect(onboardingRunner(undefined)).toBeNull();
+  });
+  it('runs only when switched on, with steps, where somebody runs it', () => {
+    expect(onboardingRuns('-1001234', on)).toBe(true);
+    expect(onboardingRuns('-1001234', { ...on, enabled: false })).toBe(false);
+    expect(onboardingRuns('-1001234', { enabled: true, steps: [] })).toBe(false);
+    expect(onboardingRuns('holon_aaaaaaaaaaaaaaaa', on)).toBe(false);
+    expect(onboardingRuns('-1001234', null)).toBe(false);
   });
 });
 

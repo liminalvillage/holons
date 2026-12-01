@@ -340,6 +340,12 @@ describe('buildHolonFront: the walk, how joining works and the footer', () => {
     expect(full({ settings: { name: 'X' } }).after).toEqual([]);
   });
 
+  it('promises no steps where nobody runs them (a holon founded from a screen)', () => {
+    const keyed = full({ holon: 'holon_abcdefabcdefabcd' });
+    expect(keyed.after).toEqual([]);
+    expect(keyed.how.map((h) => h.kind)).toEqual(['read', 'send', 'linked']);
+  });
+
   it('prefers an onboarding config handed in over the one in the settings', () => {
     const own = { enabled: true, steps: [{ id: 'walk', title: 'Walk the land', cards: [{ title: 'Walk', confirm: 'self' }] }] };
     expect(full({ onboarding: own }).after).toEqual([{ id: 'walk', title: 'Walk the land' }]);
@@ -465,10 +471,9 @@ describe('readHolonFront', () => {
       about: purpose.blurb,
       members: 2,
       telegram: false,
-      after: [
-        { id: 'profile', title: 'Your profile' },
-        { id: 'call', title: 'Onboarding call' },
-      ],
+      // Its onboarding is switched on, but nobody runs one for a holon
+      // founded from a screen: no step is promised.
+      after: [],
       dna: { updated: '2026-11-11T00:00:00.000Z' },
       viewer: { cta: 'apply', edit: false },
     });

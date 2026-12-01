@@ -45,9 +45,10 @@ import { addHolonMember, foundHolon, holonMembers, myHolonRole, newHolonId, remo
 import { readMembersLog } from '../protocol/membership.js';
 import type { Role } from '../protocol/types.js';
 import { cleanName, isPlaceholderName } from '../identity/ids.js';
+import { normalizePubkey } from '../users/keys.js';
 import { purposeAbout, readGenes } from '../dna/genes.js';
 import { dnaHash, shortHash } from '../dna/version.js';
-import { approvedJoinKeys, settleJoinRequest } from './requests.js';
+import { JOIN_REQUESTS_LENS, approvedJoinKeys, declinesRequest, joinRequestRecords, settleJoinRequest, type JoinRequestRecord } from './requests.js';
 
 const HEX64 = /^[0-9a-f]{64}$/i;
 /** The namespace stamped on every event when the caller names none. */
@@ -242,39 +243,150 @@ export function leaveHolon(hs: HoloSphere, holon: string, signer: NostrSigner, o
 }
 
 /**
- * Live join requests of a holon: the newest request per key, keys already
- * seated left out, newest first. Every event is signature-checked. Returns
- * a stop function. Seated keys are read once when the watch starts — start
- * a new watch after seating someone.
+ * Live join requests of a holon still waiting for an answer: the newest
+ * request per key, newest first, without the keys already seated and the
+ * requests the holon declined (`declineJoin` — a newer ask stands again).
+ * Every event is signature-checked. Returns a stop function. Who is seated
+ * and what was declined are read again when the watch starts, with every
+ * new request and whenever the holon's answers change (reads coalesced: one
+ * in flight, at most one more after it) — so someone linked meanwhile does
+ * not come back, a re-ask from someone unlinked since does show, and an
+ * answer given on one admin's screen clears every other.
  */
 export function watchJoinRequests(hs: HoloSphere, holon: string, onChange: (requests: JoinRequest[]) => void): () => void {
   const byKey = new Map<string, JoinRequest>();
   let seated = new Set<string>();
+  let answers = new Map<string, JoinRequestRecord>();
   let stopped = false;
+  let reading = false;
+  let again = false;
+  let said = '';
   const emit = () => {
     if (stopped) return;
-    onChange([...byKey.values()].filter((r) => !seated.has(r.pubkey)).sort((a, b) => b.at - a.at));
+    const waiting = [...byKey.values()].filter((r) => !seated.has(r.pubkey) && !declinesRequest(answers.get(r.pubkey), r)).sort((a, b) => b.at - a.at);
+    // An answer that changes nothing here (someone else's) is not said twice.
+    const mark = waiting.map((r) => r.eventId).join(',');
+    if (mark === said && said !== '') return;
+    said = mark;
+    onChange(waiting);
   };
-  holonMembers(hs, holon)
-    .then((m) => {
-      seated = new Set(m.keys());
-      emit();
-    })
-    .catch(() => {
-      /* not signing: nobody is seated */
-    });
+  const refresh = (): void => {
+    if (stopped) return;
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    Promise.all([
+      holonMembers(hs, holon).then(
+        (m) => {
+          seated = new Set(m.keys());
+        },
+        () => {
+          /* not readable: keep who was seated last */
+        },
+      ),
+      joinRequestRecords(hs, holon).then(
+        (records) => {
+          answers = records;
+        },
+        () => {
+          /* not readable: keep the answers read last */
+        },
+      ),
+    ]).finally(() => {
+        reading = false;
+        emit();
+        if (again) {
+          again = false;
+          refresh();
+        }
+      });
+  };
+  refresh();
   const close = hs.subscribeNostr(joinRequestFilter(holon), (event: NostrEventLike) => {
     const r = parseJoinRequest(event, holon);
     if (!r) return;
     const cur = byKey.get(r.pubkey);
     if (cur && cur.at >= r.at) return;
     byKey.set(r.pubkey, r);
-    emit();
+    refresh();
   });
+  // The holon's answers, live: another admin declining (or the holon's
+  // service linking) reaches this watch without a new request.
+  let answered: { unsubscribe(): void } | null = null;
+  try {
+    answered = hs.subscribe(String(holon), JOIN_REQUESTS_LENS, () => refresh()) as { unsubscribe(): void };
+  } catch {
+    /* no live feed: the reads above still answer */
+  }
   return () => {
     stopped = true;
     close();
+    answered?.unsubscribe();
   };
+}
+
+/**
+ * Where a key's ask to join a holon stands, read from the relay:
+ *   none      it sent no request
+ *   pending   its newest request waits for an answer
+ *   linked    the key is seated
+ *   declined  the holon said no to that very request (`declineJoin`)
+ */
+export type JoinStanding =
+  | { status: 'none' }
+  | { status: 'pending'; request: JoinRequest }
+  | { status: 'linked'; request: JoinRequest }
+  | { status: 'declined'; request: JoinRequest };
+
+/**
+ * The standing of the newest verified join request `pubkey` (hex or npub)
+ * sent `holon`, as the relay holds it — collected for `windowMs` (default
+ * 1.5 s), then the subscription closes. The person's own surface reads it
+ * on any device: the signed event is the fact, the holon's record the
+ * answer. A seat or an answer that cannot be read leaves the request
+ * pending — never a guess.
+ */
+export function joinStanding(hs: HoloSphere, holon: string, pubkey: string, opts: { windowMs?: number } = {}): Promise<JoinStanding> {
+  const hex = normalizePubkey(pubkey);
+  if (!hex) return Promise.resolve({ status: 'none' });
+  return new Promise((resolve) => {
+    let newest: JoinRequest | null = null;
+    const close = hs.subscribeNostr({ ...joinRequestFilter(holon), authors: [hex] } as never, (event: NostrEventLike) => {
+      const r = parseJoinRequest(event, holon);
+      if (r && r.pubkey === hex && (!newest || r.at > newest.at)) newest = r;
+    });
+    setTimeout(() => {
+      close();
+      if (!newest) return resolve({ status: 'none' });
+      const request: JoinRequest = newest;
+      const answer = async (): Promise<JoinStanding> => {
+        try {
+          if ((await holonMembers(hs, holon)).has(hex)) return { status: 'linked', request };
+        } catch {
+          return { status: 'pending', request }; // the seat read failed: the request stands
+        }
+        try {
+          if (declinesRequest((await joinRequestRecords(hs, holon)).get(hex), request)) return { status: 'declined', request };
+        } catch {
+          /* no answer readable: the request stands */
+        }
+        return { status: 'pending', request };
+      };
+      void answer().then(resolve);
+    }, opts.windowMs ?? 1500);
+  });
+}
+
+/**
+ * The request of `pubkey` to `holon` that still waits for an answer
+ * (`joinStanding`), or null: none sent, the key is seated, or the holon
+ * declined that very request (a newer ask stands again).
+ */
+export async function pendingJoinRequest(hs: HoloSphere, holon: string, pubkey: string, opts: { windowMs?: number } = {}): Promise<JoinRequest | null> {
+  const standing = await joinStanding(hs, holon, pubkey, opts);
+  return standing.status === 'pending' ? standing.request : null;
 }
 
 /** The join requests seen within `windowMs` (default 1.5 s) — a one-shot read. */
@@ -485,6 +597,8 @@ export async function ensureProfile(hs: HoloSphere, holon: string, profile: Prof
 export {
   JOIN_REQUESTS_LENS,
   approvedJoinKeys,
+  declineJoin,
+  declinesRequest,
   describeApplicant,
   holonDnaHash,
   joinReadiness,
@@ -510,6 +624,7 @@ export {
   joinReviewId,
   parseJoinLink,
   settleJoinReview,
+  type JoinReviewDeal,
   type JoinReviewOptions,
   type JoinReviewTag,
 } from './reviews.js';

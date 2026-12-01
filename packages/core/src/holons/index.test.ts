@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
+import * as nip19 from 'nostr-tools/nip19';
 import { createHoloSphere } from '../holosphere/factory.js';
 import { signerFromSecretKey } from '../holosphere/signers.js';
 import { GROUP_ADMINS_KIND, GROUP_JOIN_REQUEST_KIND, GROUP_MEMBERS_KIND, GROUP_PUT_USER_KIND, GROUP_REMOVE_USER_KIND } from '../nostr/groups.js';
@@ -12,16 +13,21 @@ import { testKey } from '../protocol/testing.js';
 import {
   approveJoin,
   createHolon,
+  declineJoin,
   ensureProfile,
   forgetHolon,
   joinRequestFilter,
+  joinStanding,
   leaveHolon,
   listJoinRequests,
   myHolons,
   parseJoinRequest,
+  pendingJoinRequest,
   publishGroupState,
+  recordJoinRequest,
   rememberHolon,
   removeSeat,
+  settleJoinRequest,
   watchJoinRequests,
 } from './index.js';
 import { signJoinRequest } from './testing.js';
@@ -49,6 +55,8 @@ function instance(sk = founder.sk) {
 const signer = (sk: Uint8Array) => signerFromSecretKey(bytesToHex(sk));
 const ptags = (e: NostrEventLike) => e.tags.filter((t) => t[0] === 'p');
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/** Let a watch's seat reads finish. */
+const settle = () => new Promise((r) => setTimeout(r, 30));
 
 describe('join requests', () => {
   it('a request is a verified 9021 for the holon; anything else parses to null', () => {
@@ -85,6 +93,7 @@ describe('join requests', () => {
     feed(a1); // older: ignored
     feed(b1); // already seated: never listed
     feed({ ...a2, content: 'forged' }); // bad signature: ignored
+    await settle();
     expect(seen.at(-1)).toEqual([`${alice.pk}:Alice again`]);
     expect(subs).toHaveLength(1);
     stop();
@@ -92,6 +101,183 @@ describe('join requests', () => {
     expect(published.every((e) => e.kind !== GROUP_JOIN_REQUEST_KIND)).toBe(true);
     const listed = await listJoinRequests(hs, H, { windowMs: 5 });
     expect(listed).toEqual([]);
+  });
+
+  it('a watch reads who is seated again: someone linked meanwhile does not come back', async () => {
+    const { hs, feed } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    const seen: string[][] = [];
+    const stop = watchJoinRequests(hs, H, (reqs) => seen.push(reqs.map((r) => r.pubkey)));
+    await settle();
+    expect(seen.at(-1)).toEqual([]);
+    const other = instance();
+    feed(signJoinRequest(other.hs, H, signer(alice.sk), { appName: APP, reason: 'Alice' }));
+    await settle();
+    expect(seen.at(-1)).toEqual([alice.pk]);
+    await approveJoin(hs, H, alice.pk, signer(founder.sk), { appName: APP });
+    feed(signJoinRequest(other.hs, H, signer(bob.sk), { appName: APP, reason: 'Bob' }));
+    await settle();
+    expect(seen.at(-1)).toEqual([bob.pk]);
+    stop();
+    const count = seen.length;
+    feed(signJoinRequest(other.hs, H, signer(founder.sk), { appName: APP, reason: 'late' }));
+    await settle();
+    expect(seen).toHaveLength(count); // nothing after stop
+  });
+
+  it('a watch shows a re-ask from someone unlinked since it started', async () => {
+    const { hs, feed } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    await approveJoin(hs, H, alice.pk, signer(founder.sk), { appName: APP });
+    const seen: string[][] = [];
+    const stop = watchJoinRequests(hs, H, (reqs) => seen.push(reqs.map((r) => r.pubkey)));
+    await settle();
+    await removeSeat(hs, H, alice.pk, signer(founder.sk), { appName: APP });
+    feed(signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice again' }));
+    await settle();
+    expect(seen.at(-1)).toContain(alice.pk);
+    stop();
+  });
+
+  it('a watch drops a request the holon declined, on every screen; a newer ask shows again', async () => {
+    const { hs, feed } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    const seen: string[][] = [];
+    const stop = watchJoinRequests(hs, H, (reqs) => seen.push(reqs.map((r) => r.pubkey)));
+    // A second watch: another admin's screen on the same holon.
+    const other: string[][] = [];
+    const stopOther = watchJoinRequests(hs, H, (reqs) => other.push(reqs.map((r) => r.pubkey)));
+    const asked = signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice', now: () => 1_800_000_000 });
+    feed(asked);
+    feed(signJoinRequest(instance().hs, H, signer(bob.sk), { appName: APP, reason: 'Bob' }));
+    await settle();
+    expect(seen.at(-1)).toEqual(expect.arrayContaining([alice.pk, bob.pk]));
+    // Declined once: no new request arrives, yet both watches let it go.
+    await declineJoin(hs, H, parseJoinRequest(asked, H)!);
+    await settle();
+    expect(seen.at(-1)).toEqual([bob.pk]);
+    expect(other.at(-1)).toEqual([bob.pk]);
+    // A watch started later never shows it either.
+    expect((await listJoinRequests(hs, H, { windowMs: 5 })).map((r) => r.pubkey)).toEqual([]);
+    feed(signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice again', now: () => 1_800_000_100 }));
+    await settle();
+    expect(seen.at(-1)).toEqual(expect.arrayContaining([alice.pk, bob.pk]));
+    stop();
+    stopOther();
+  });
+
+  it('a watch coalesces the seat reads of a burst of requests', async () => {
+    const { hs, feed } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    const seen: string[][] = [];
+    const stop = watchJoinRequests(hs, H, (reqs) => seen.push(reqs.map((r) => r.pubkey)));
+    const other = instance();
+    // Three requests while the first read is in flight: one more read, not three.
+    feed(signJoinRequest(other.hs, H, signer(alice.sk), { appName: APP }));
+    feed(signJoinRequest(other.hs, H, signer(bob.sk), { appName: APP }));
+    feed(signJoinRequest(other.hs, H, signer(testKey().sk), { appName: APP }));
+    await settle();
+    expect(seen.length).toBeLessThanOrEqual(2);
+    expect(seen.at(-1)).toHaveLength(3);
+    stop();
+  });
+});
+
+describe('pendingJoinRequest', () => {
+  /** An instance whose relay replays `events` to a subscription matching its filter. */
+  function relay(events: NostrEventLike[]) {
+    const it = instance();
+    const filters: Record<string, unknown>[] = [];
+    let open = 0;
+    (it.hs as unknown as { subscribeNostr(f: unknown, cb: Sub): () => void }).subscribeNostr = (f, cb) => {
+      const filter = f as { kinds: number[]; '#h': string[]; authors: string[] };
+      filters.push(filter);
+      open += 1;
+      setTimeout(() => {
+        for (const e of events) {
+          const h = e.tags.find((t) => t[0] === 'h')?.[1];
+          if (filter.kinds.includes(e.kind) && filter['#h'].includes(h!) && filter.authors.includes(e.pubkey)) cb(e);
+        }
+      }, 0);
+      return () => {
+        open -= 1;
+      };
+    };
+    return { ...it, filters, open: () => open };
+  }
+
+  it('is null when the key never asked, and closes its subscription', async () => {
+    const r = relay([]);
+    const { holon: H } = await createHolon(r.hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    expect(await pendingJoinRequest(r.hs, H, alice.pk, { windowMs: 5 })).toBeNull();
+    expect(r.filters.at(-1)).toEqual({ ...joinRequestFilter(H), authors: [alice.pk] });
+    expect(r.open()).toBe(0);
+  });
+
+  it('is the newest request of that key for that holon (hex or npub)', async () => {
+    const other = instance();
+    const H = 'holon_aaaaaaaaaaaaaaaa';
+    const old = signJoinRequest(other.hs, H, signer(alice.sk), { appName: APP, reason: 'Alice', now: () => 1_800_000_000 });
+    const newer = signJoinRequest(other.hs, H, signer(alice.sk), { appName: APP, reason: 'Alice again', now: () => 1_800_000_010 });
+    const elsewhere = signJoinRequest(other.hs, 'holon_bbbbbbbbbbbbbbbb', signer(alice.sk), { appName: APP, reason: 'there', now: () => 1_800_000_020 });
+    const bobs = signJoinRequest(other.hs, H, signer(bob.sk), { appName: APP, reason: 'Bob' });
+    const r = relay([newer, old, elsewhere, bobs]);
+    expect(await pendingJoinRequest(r.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ pubkey: alice.pk, reason: 'Alice again', eventId: newer.id });
+    expect(await pendingJoinRequest(r.hs, H, nip19.npubEncode(alice.pk), { windowMs: 5 })).toMatchObject({ eventId: newer.id });
+    // Another holon's request is never this holon's.
+    expect(await pendingJoinRequest(r.hs, 'holon_bbbbbbbbbbbbbbbb', alice.pk, { windowMs: 5 })).toMatchObject({ eventId: elsewhere.id });
+    expect(await pendingJoinRequest(r.hs, 'holon_cccccccccccccccc', alice.pk, { windowMs: 5 })).toBeNull();
+    expect(await pendingJoinRequest(r.hs, H, 'not a key', { windowMs: 5 })).toBeNull();
+  });
+
+  it('is null once the key is linked', async () => {
+    const events: NostrEventLike[] = [];
+    const r = relay(events);
+    const { holon: H } = await createHolon(r.hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    const asked = signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice' });
+    events.push(asked);
+    expect(await pendingJoinRequest(r.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ eventId: asked.id });
+    await approveJoin(r.hs, H, alice.pk, signer(founder.sk), { appName: APP });
+    expect(await pendingJoinRequest(r.hs, H, alice.pk, { windowMs: 5 })).toBeNull();
+  });
+
+  it('is null once the holon declined that very request; a newer ask stands again', async () => {
+    const events: NostrEventLike[] = [];
+    const r = relay(events);
+    const { holon: H } = await createHolon(r.hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    const asked = signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice', now: () => 1_800_000_000 });
+    events.push(asked);
+    await recordJoinRequest(r.hs, H, parseJoinRequest(asked, H)!);
+    await settleJoinRequest(r.hs, H, alice.pk, 'declined');
+    expect(await pendingJoinRequest(r.hs, H, alice.pk, { windowMs: 5 })).toBeNull();
+    const again = signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice again', now: () => 1_800_000_100 });
+    events.push(again);
+    expect(await pendingJoinRequest(r.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ eventId: again.id });
+  });
+});
+
+describe('joinStanding', () => {
+  it('says none, pending, declined, pending again, linked', async () => {
+    const events: NostrEventLike[] = [];
+    const it = instance();
+    (it.hs as unknown as { subscribeNostr(f: unknown, cb: Sub): () => void }).subscribeNostr = (f, cb) => {
+      const filter = f as { authors?: string[] };
+      setTimeout(() => events.filter((e) => !filter.authors || filter.authors.includes(e.pubkey)).forEach(cb), 0);
+      return () => {};
+    };
+    const { holon: H } = await createHolon(it.hs, signer(founder.sk), { appName: APP, name: 'Orto' });
+    expect(await joinStanding(it.hs, H, alice.pk, { windowMs: 5 })).toEqual({ status: 'none' });
+    const asked = signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice', now: () => 1_800_000_000 });
+    events.push(asked);
+    expect(await joinStanding(it.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ status: 'pending', request: { eventId: asked.id } });
+    await declineJoin(it.hs, H, parseJoinRequest(asked, H)!);
+    expect(await joinStanding(it.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ status: 'declined', request: { eventId: asked.id } });
+    const again = signJoinRequest(instance().hs, H, signer(alice.sk), { appName: APP, reason: 'Alice', now: () => 1_800_000_100 });
+    events.push(again);
+    expect(await joinStanding(it.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ status: 'pending', request: { eventId: again.id } });
+    await approveJoin(it.hs, H, alice.pk, signer(founder.sk), { appName: APP });
+    expect(await joinStanding(it.hs, H, alice.pk, { windowMs: 5 })).toMatchObject({ status: 'linked' });
+    expect(await joinStanding(it.hs, H, 'not a key', { windowMs: 5 })).toEqual({ status: 'none' });
   });
 });
 

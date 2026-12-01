@@ -66,6 +66,7 @@ const en = {
   "walk.sent": "Request sent. Next:",
   "walk.sentNone": "Request sent. An admin will link you.",
   "walk.sentOpen": "Open {holon}",
+  "walk.follow": "Follow your request",
   "walk.signIn": "Sign in to send your request.",
   "walk.changed":
     "The DNA changed while you were reading. Go through the parts marked again.",
@@ -153,6 +154,7 @@ const it: Record<CopyKey, string> = {
   "walk.sent": "Richiesta inviata. Prossimi passi:",
   "walk.sentNone": "Richiesta inviata. Un admin ti collegherà.",
   "walk.sentOpen": "Apri {holon}",
+  "walk.follow": "Segui la tua richiesta",
   "walk.signIn": "Accedi per inviare la richiesta.",
   "walk.changed":
     "Il DNA è cambiato mentre leggevi. Ripercorri le parti segnate.",

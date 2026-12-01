@@ -2,7 +2,7 @@
   import { readHolonSettings } from '@holons/core/settings';
   import { onMount, onDestroy, getContext } from 'svelte';
   import { get } from 'svelte/store';
-  import { approveJoin, holonDnaHash, joinReadiness, removeSeat, watchJoinRequests, type JoinRequest } from '@holons/core/holons';
+  import { approveJoin, declineJoin, holonDnaHash, joinReadiness, removeSeat, watchJoinRequests, type JoinRequest } from '@holons/core/holons';
   import { subscribeGenes } from '@holons/core/dna';
   import {
     completeTelegramLink,
@@ -297,7 +297,6 @@
   const publishOpts = () => ({ appName: holosphere?.appname as string | undefined });
   let joinRequests: JoinRequest[] = [];
   let stopJoins: (() => void) | null = null;
-  let dismissed = new Set<string>();
   let telegramLinks: LinkRecord[] = [];
   const BOT = (import.meta.env.VITE_TELEGRAM_BOT_USERNAME as string | undefined) || 'HolonsBot';
   const LINK_KEY = 'holons_hub_link';
@@ -344,7 +343,7 @@
     joinRequests = [];
     if (!holosphere || hubRole !== 'admin' || !keyed(id)) return;
     stopJoins = watchJoinRequests(holosphere, id, (r) => {
-      if (id === holonId) joinRequests = r.filter((x) => !dismissed.has(x.pubkey));
+      if (id === holonId) joinRequests = r;
     });
   }
 
@@ -385,9 +384,19 @@
       keyBusy = false;
     }
   }
-  function decline(req: JoinRequest) {
-    dismissed = new Set(dismissed).add(req.pubkey);
-    joinRequests = joinRequests.filter((r) => r.pubkey !== req.pubkey);
+  // The holon's answer, kept in the holon (core `declineJoin`): it leaves
+  // every admin's screen and the person reads it.
+  async function decline(req: JoinRequest) {
+    if (!holosphere || !holonId || keyBusy) return;
+    keyBusy = true;
+    try {
+      await declineJoin(holosphere, holonId, req);
+      joinRequests = joinRequests.filter((r) => r.pubkey !== req.pubkey);
+    } catch (err) {
+      showNotification(`Could not decline that request — ${reasonOf(err)}`, 'error');
+    } finally {
+      keyBusy = false;
+    }
   }
 
   function armLink(p: { hub: string; token: string; id: string; at: number }) {
@@ -963,7 +972,7 @@
                       </div>
                       <div class="hub-key__actions">
                         <button type="button" class="btn btn--primary btn--sm" disabled={keyBusy} on:click={() => approve(req)}>Link</button>
-                        <button type="button" class="btn btn--ghost btn--sm" disabled={keyBusy} on:click={() => decline(req)}>Dismiss</button>
+                        <button type="button" class="btn btn--ghost btn--sm" disabled={keyBusy} on:click={() => decline(req)}>Decline</button>
                       </div>
                     </li>
                   {/each}

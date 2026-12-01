@@ -14,6 +14,8 @@ import {
   approveJoin,
   approvedJoinKeys,
   createHolon,
+  declineJoin,
+  declinesRequest,
   describeApplicant,
   joinRequestRecords,
   parseJoinRequest,
@@ -124,6 +126,42 @@ describe('the join-request ledger', () => {
     expect(await approvedJoinKeys(hs, H)).toEqual([alice.pk]);
     await removeSeat(hs, H, alice.pk, signer(founder.sk), { appName: APP });
     expect(await approvedJoinKeys(hs, H)).toEqual([]);
+    await hs.close();
+  });
+
+  it('a decline is kept in the holon, with or without a record before it', async () => {
+    const { hs } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP });
+    const req = parseJoinRequest(signJoinRequest(hs, H, signer(alice.sk), { appName: APP, reason: 'Alice', now: () => 1_800_000_000 }))!;
+    // No bot recorded anything: the decline writes the record itself.
+    expect(await declineJoin(hs, H, req, { by: 'founder', now: () => 1_800_000_005 })).toMatchObject({ id: alice.pk, eventId: req.eventId, name: 'Alice', status: 'declined', asked: req.at, by: 'founder' });
+    const kept = (await joinRequestRecords(hs, H)).get(alice.pk);
+    expect(kept).toMatchObject({ status: 'declined', eventId: req.eventId });
+    expect(declinesRequest(kept, req)).toBe(true);
+    expect(declinesRequest(kept, { eventId: 'f'.repeat(64), at: req.at - 10 })).toBe(true); // an older ask
+    expect(declinesRequest(kept, { eventId: 'f'.repeat(64), at: req.at + 10 })).toBe(false); // a newer one stands
+    expect(declinesRequest(undefined, req)).toBe(false);
+    expect(await approvedJoinKeys(hs, H)).toEqual([]);
+
+    // A record already there keeps the rest: where an onboarding stood.
+    const bobReq = parseJoinRequest(signJoinRequest(hs, H, signer(bob.sk), { appName: APP, reason: 'Bob', now: () => 1_800_000_000 }))!;
+    await recordJoinRequest(hs, H, bobReq, { messageId: 5, now: () => 1_800_000_001 });
+    await hs.put(H, JOIN_REQUESTS_LENS, { ...(await joinRequestRecords(hs, H)).get(bob.pk)!, home: bob.pk, step: 'call', blocked: 'dna' });
+    const no = await declineJoin(hs, H, bobReq, { now: () => 1_800_000_009 });
+    expect(no).toMatchObject({ status: 'declined', messageId: 5, home: bob.pk, step: 'call', name: 'Bob' });
+    expect(no.blocked).toBeUndefined();
+    await hs.close();
+  });
+
+  it("a member's decline never counts: only an admin's does", async () => {
+    const { hs } = instance();
+    const { holon: H } = await createHolon(hs, signer(founder.sk), { appName: APP });
+    await approveJoin(hs, H, alice.pk, signer(founder.sk), { appName: APP });
+    await new Promise((r) => setTimeout(r, 1100)); // past the seat's second
+    await hs.login(bytesToHex(alice.sk));
+    const req = parseJoinRequest(signJoinRequest(hs, H, signer(bob.sk), { appName: APP, reason: 'Bob' }))!;
+    await declineJoin(hs, H, req);
+    expect((await joinRequestRecords(hs, H)).has(bob.pk)).toBe(false);
     await hs.close();
   });
 

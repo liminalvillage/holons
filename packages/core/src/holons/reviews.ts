@@ -12,7 +12,12 @@
 // (`approveJoin`); ticking the card by hand only puts it away.
 //
 // The card's id is one per holon and asking key, so dealing is idempotent
-// from any surface and a newer ask from the same key never deals a second.
+// from any surface and a newer ask from the same key never deals a second:
+// a card open, ticked or deleted is not dealt again.
+//
+// The card is a reminder, so it is no economic event: the ledger
+// (`@holons/core/rea`) and the completion credits leave out any quest
+// carrying `joinReview`.
 
 import type { HoloSphere } from 'holosphere';
 import { applyTaskCompletion } from '../tasks/completion.js';
@@ -88,37 +93,49 @@ export function joinReviewCard(holon: string, home: string, request: Pick<JoinRe
   };
 }
 
-const live = (rec: unknown): rec is Quest => !!rec && typeof rec === 'object' && (rec as { _deleted?: boolean })._deleted !== true;
+/** Where an admin's card for one key stands. */
+type CardState = { at: 'absent' } | { at: 'deleted' } | { at: 'live'; card: Quest };
 
-async function current(hs: HoloSphere, home: string, id: string): Promise<Quest | null> {
-  try {
-    const rec = await hs.get(home, JOIN_REVIEW_LENS, id);
-    return live(rec) ? rec : null;
-  } catch {
-    return null;
-  }
+/**
+ * The card as stored, tombstone included — a deleted card is one the admin
+ * put away, not one that was never dealt. A failed read throws: "could not
+ * read" is never taken for "absent".
+ */
+async function cardState(hs: HoloSphere, home: string, id: string): Promise<CardState> {
+  const rec = await hs.get(home, JOIN_REVIEW_LENS, id, null, { includeDeleted: true });
+  if (!rec || typeof rec !== 'object') return { at: 'absent' };
+  if ((rec as { _deleted?: boolean })._deleted === true) return { at: 'deleted' };
+  return { at: 'live', card: rec as Quest };
 }
+
+/** What `dealJoinReview` did: wrote the card, or found one open, or one put away. */
+export type JoinReviewDeal = 'dealt' | 'open' | 'closed';
 
 /**
  * Deal the review card into an admin's holon unless it already holds one
- * for this key (open or put away — an admin who ticked it is not asked
- * again). True when written. Only a key that counts in that holon should
- * deal — the caller checks (`writeAcceptance`).
+ * for this key: `'open'` when it is still on their board, `'closed'` when
+ * it was ticked or deleted (not asked again). Writes only on `'dealt'`; a
+ * failed read throws and writes nothing. Only a key that counts in that
+ * holon should deal — the caller checks (`writeAcceptance`).
  */
-export async function dealJoinReview(hs: HoloSphere, holon: string, home: string, request: Pick<JoinRequest, 'pubkey' | 'eventId'>, opts: JoinReviewOptions = {}): Promise<boolean> {
+export async function dealJoinReview(hs: HoloSphere, holon: string, home: string, request: Pick<JoinRequest, 'pubkey' | 'eventId'>, opts: JoinReviewOptions = {}): Promise<JoinReviewDeal> {
   const card = joinReviewCard(holon, home, request, opts);
-  if (await current(hs, home, String(card.id))) return false;
+  const cur = await cardState(hs, home, String(card.id));
+  if (cur.at === 'deleted') return 'closed';
+  if (cur.at === 'live') return cur.card.status === 'completed' ? 'closed' : 'open';
   await hs.put(home, JOIN_REVIEW_LENS, card);
-  return true;
+  return 'dealt';
 }
 
 /**
  * The ask was answered (the key is linked): close the admin's card. True
- * when this call completed it; false when there is none or it was closed.
+ * when this call completed it; false when there is none, it was already
+ * closed or deleted, or it cannot be completed. A failed read throws.
  */
 export async function settleJoinReview(hs: HoloSphere, holon: string, home: string, pubkey: string, opts: { now?: string } = {}): Promise<boolean> {
-  const cur = await current(hs, home, joinReviewId(holon, pubkey));
-  if (!cur) return false;
+  const state = await cardState(hs, home, joinReviewId(holon, pubkey));
+  if (state.at !== 'live') return false;
+  const cur = state.card;
   const done = applyTaskCompletion(cur, person(home), { now: opts.now });
   if (!done.ok) return false;
   await hs.put(home, JOIN_REVIEW_LENS, done.task);

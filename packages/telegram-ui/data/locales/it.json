@@ -355,6 +355,8 @@
         "joinClosed": "Questa richiesta non è più aperta.",
         "joinFailed": "Non è stato possibile collegare la chiave. Riprova.",
         "joinLinked": "✅ <b>{{name}}</b> è collegato a questo holon — da {{by}}.",
+        "joinYouAreLinked": "✅ Sei collegato a <b>{{holon}}</b>.",
+        "joinOpenHolon": "Apri {{holon}}",
         "joinDeclined": "✖️ <b>{{name}}</b> non è stato collegato — rifiutato da {{by}}.",
         "fedHeld": "⚠️ Il bot non può cambiare la federazione di questo holon: la sua chiave non è admin qui.",
         "fedLinkedBoth": "🔗 Collegato da entrambe le parti con {{partner}}.",

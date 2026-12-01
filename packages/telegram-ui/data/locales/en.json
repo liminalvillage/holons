@@ -416,6 +416,8 @@
         "joinClosed": "This request is no longer open.",
         "joinFailed": "Couldn't link that key. Try again.",
         "joinLinked": "✅ <b>{{name}}</b> is linked to this holon — by {{by}}.",
+        "joinYouAreLinked": "✅ You are linked to <b>{{holon}}</b>.",
+        "joinOpenHolon": "Open {{holon}}",
         "joinDeclined": "✖️ <b>{{name}}</b> was not linked — declined by {{by}}.",
         "fedHeld": "⚠️ The bot can't change this holon's federation: its key is not an admin here.",
         "fedLinkedBoth": "🔗 Linked on both sides with {{partner}}.",

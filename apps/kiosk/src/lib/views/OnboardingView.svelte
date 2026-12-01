@@ -21,7 +21,7 @@
   import { page } from "$app/stores";
   import { holonId, holonName, showNotice, standingRecheck } from "$lib/stores";
   import { isLoggedIn, loginOpen } from "$lib/auth";
-  import { askedHere } from "$lib/hubmembers";
+  import { askedFor, type ReadiedRequest } from "$lib/hubmembers";
   import { hrefForPage } from "$lib/tabroute";
   import Icon from "$lib/components/Icon.svelte";
   import { sessionKeyPub } from "$lib/sessionKey";
@@ -40,6 +40,7 @@
     fieldAccepts,
     fieldText,
     fieldValue,
+    onboardingRuns,
     type ProfileField,
   } from "@holons/core/onboarding";
   import { t } from "$lib/i18n";
@@ -49,8 +50,16 @@
   let mine: MyOnboarding | null = null;
   $: mine = $myOnboarding?.holon === $holonId ? $myOnboarding.mine : null;
   let busy = false;
-  /** This screen sent the request a moment ago: its record is on the way. */
-  let asking = false;
+  /**
+   * The key's own request, read from the relay (or, a moment after sending,
+   * this screen's mark while it echoes): no bot has a record of it yet.
+   */
+  let asking: ReadiedRequest | null = null;
+  /**
+   * The holon declined that request (its own record, whoever wrote it: an
+   * admin's screen or its bot). A new ask stands again.
+   */
+  let declined = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   /** What the person is typing, per profile field key. */
   let answers: Record<string, string> = {};
@@ -63,8 +72,13 @@
       const next = await loadMyOnboarding(holon);
       if (holon !== $holonId) return;
       myOnboarding.set({ holon, mine: next });
-      asking =
-        (next.state === "none" || next.state === "off") && askedHere(holon);
+      const asked =
+        next.state === "none" || next.state === "off"
+          ? await askedFor(holon)
+          : null;
+      if (holon !== $holonId) return;
+      asking = asked?.status === "pending" ? asked.request : null;
+      declined = asked?.status === "declined";
       if (next.state === "walking") {
         const fill: Record<string, string> = {};
         for (const f of fieldsOf(next)) {
@@ -96,7 +110,7 @@
   $: (void load($holonId), $sessionKeyPub);
 
   // Re-read while something is moving: walking, or just asked.
-  $: live = mine?.state === "walking" || asking;
+  $: live = mine?.state === "walking" || !!asking;
   $: if (live && !timer) timer = setInterval(() => void load($holonId), 5000);
   $: if (!live && timer) {
     clearInterval(timer);
@@ -106,12 +120,13 @@
 
   $: holonLabel = $holonName || $holonId || "";
 
-  // What follows a request just sent: the holon's steps, when it walks
-  // newcomers through any; otherwise only an admin's answer.
+  // What follows a request just sent: the holon's steps, where somebody
+  // walks newcomers through them (core `onboardingRuns` — a holon with no
+  // bot has nobody to deal them yet); otherwise only an admin's answer.
   $: askedSteps =
     mine &&
     (mine.state === "none" || mine.state === "off") &&
-    mine.config.enabled
+    onboardingRuns($holonId, mine.config)
       ? previewSteps($holonId ?? "", mine.config, -1)
       : [];
 
@@ -127,7 +142,11 @@
       ? mine.view.dna === "missing"
         ? "missing"
         : "changed"
-      : null;
+      : asking?.readiness === "missing"
+        ? "missing"
+        : asking?.readiness === "outdated"
+          ? "changed"
+          : null;
 
   async function tick(card: OnboardingCardView) {
     if (mine?.state !== "walking" || busy) return;
@@ -224,6 +243,27 @@
     <h2>{$t("onb.title", { holon: holonLabel })}</h2>
   </div>
   <div class="scrollarea">
+    {#if dnaBanner && $isLoggedIn}
+      <div class="banner" role="status">
+        <span class="banner__ico" aria-hidden="true"
+          ><Icon name="warning" /></span
+        >
+        <div class="banner__text">
+          <p class="banner__title">
+            {$t(dnaBanner === "missing" ? "onb.dnaMissing" : "front.blocked")}
+          </p>
+          <p>
+            {$t(
+              dnaBanner === "missing"
+                ? "onb.dnaMissingHint"
+                : "onb.dnaChangedHint",
+              { holon: holonLabel },
+            )}
+          </p>
+        </div>
+        <a class="cta" href={applyHref}>{$t("onb.dnaReview")}</a>
+      </div>
+    {/if}
     {#if !$isLoggedIn || mine?.state === "nokey"}
       <p class="state">
         {$t("onb.loginFirst")}
@@ -237,8 +277,13 @@
       <p class="state">{$t("onb.loading")}</p>
     {:else if mine.state === "linked"}
       <p class="state">{$t("onb.linked", { holon: holonLabel })}</p>
+    {:else if mine.state === "declined" || declined}
+      <p class="state">
+        {$t("onb.declined", { holon: holonLabel })}
+        <br /><a class="cta" href={applyHref}>{$t("onb.askAgain")}</a>
+      </p>
     {:else if mine.state === "none" || mine.state === "off"}
-      {#if asking}
+      {#if asking && !dnaBanner}
         <div class="sent" role="status">
           <span class="sent__ico" aria-hidden="true"><Icon name="send" /></span>
           <p>{$t(askedSteps.length ? "walk.sent" : "walk.sentNone")}</p>
@@ -246,34 +291,13 @@
         {#if askedSteps.length}
           <OnboardingSteps steps={askedSteps} />
         {/if}
-      {:else}
+      {:else if !asking}
         <p class="state">
           {$t("onb.notAsked", { holon: holonLabel })}
           <br /><a class="cta" href={applyHref}>{$t("front.apply")}</a>
         </p>
       {/if}
     {:else}
-      {#if dnaBanner}
-        <div class="banner" role="status">
-          <span class="banner__ico" aria-hidden="true"
-            ><Icon name="warning" /></span
-          >
-          <div class="banner__text">
-            <p class="banner__title">
-              {$t(dnaBanner === "missing" ? "onb.dnaMissing" : "front.blocked")}
-            </p>
-            <p>
-              {$t(
-                dnaBanner === "missing"
-                  ? "onb.dnaMissingHint"
-                  : "onb.dnaChangedHint",
-                { holon: holonLabel },
-              )}
-            </p>
-          </div>
-          <a class="cta" href={applyHref}>{$t("onb.dnaReview")}</a>
-        </div>
-      {/if}
       <p class="intro">{$t("onb.intro", { holon: holonLabel })}</p>
       <OnboardingSteps steps={mine.view.steps} let:card>
         {#if card.confirm === "admin"}

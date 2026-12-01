@@ -33,10 +33,17 @@
 // ordinary task in their holon, "Link Kamala to Solstice" (core
 // `dealJoinReview`) — and a message in their chat with the bot, both with a
 // link to the holon, where an admin links the person. Once the key is
-// linked the cards are closed (sweepReviews). An admin is reached when
-// their key is the one a Telegram user known to this bot derives. What was
-// told is noted in the bot's local store only, so a restart does not tell
-// twice.
+// linked — or an admin declined the ask there (the holon's own record,
+// core `declineJoin`) — the cards are closed (sweepReviews), and someone who
+// signed in with Telegram is told in their chat with the bot that they are
+// linked (tellLinked; the same after an admin presses Link in a group). An
+// admin is reached when
+// their key is the one a Telegram user known to this bot derives, or one
+// that user linked to their account (/key). Each admin is written to in
+// their own language. What was told is noted in the bot's local store only,
+// one note per holon and asking key: a re-ask (say, after the DNA changed)
+// tells no one again, and on a fresh store an admin whose card is already
+// dealt is not written to twice.
 //
 // JOIN_NOTICES=off silences the service — set it on one of two bots that
 // share a namespace, or both would post.
@@ -49,6 +56,7 @@ import {
   applyToHolon,
   approveJoin,
   dealJoinReview,
+  declinesRequest,
   describeApplicant,
   holonDnaHash,
   joinLinkUrl,
@@ -68,6 +76,7 @@ import {
   isTelegramChatId,
 } from '@holons/core/protocol';
 import { readHolonSettings } from '@holons/core/settings';
+import { linkedKeysOf } from '@holons/core/users';
 import { toNpub } from '@holons/core/nostr';
 import { holonSigner } from './createHoloSphere.js';
 import HolonOnboarding from './HolonOnboarding.js';
@@ -79,6 +88,9 @@ const PREFIX = 32;
 const DAY = 86400;
 /** The bot's own note of the admins it told: local store only, never published. */
 const TOLD = { holon: 'joinnotices', lens: 'told' };
+/** One note per holon and asking key, so a re-ask (a new event) tells no one again. */
+const toldId = (holon, pubkey) =>
+  `${String(holon).replace(/[^A-Za-z0-9_-]/g, '_')}|${String(pubkey).toLowerCase()}`;
 /** How long the known key owners are trusted before the bot looks again. */
 const OWNERS_FRESH_SEC = 600;
 /** How often the admins' review cards are checked against who is linked. */
@@ -226,8 +238,9 @@ export default class JoinRequests {
   /**
    * The Telegram users behind `keys`, for the ones this bot can know: a
    * Telegram login's key is derived from the id, so the owner of a key is
-   * found among the people the bot has met (every personal holon it knows).
-   * A key someone brought themselves has no Telegram user behind it.
+   * found among the people the bot has met (every personal holon it knows);
+   * a key someone brought themselves is found when they linked it to their
+   * Telegram account (/key: `linkedKeys` on their personal holon's record).
    */
   async telegramIdsOf(keys) {
     const want = [...new Set(keys.map(k => String(k).toLowerCase()))];
@@ -244,15 +257,27 @@ export default class JoinRequests {
       } catch {
         /* the owners already learned stand */
       }
-      for (const id of known) {
-        if (!/^\d{1,20}$/.test(String(id))) continue;
+      const people = known.map(String).filter(id => /^\d{1,20}$/.test(id));
+      for (const id of people) {
         try {
           this.keyOwners.set(
-            deriveTelegramNostrKey(String(id), this.secret).publicKey,
-            String(id)
+            deriveTelegramNostrKey(id, this.secret).publicKey,
+            id
           );
         } catch {
           /* not an id a key derives from */
+        }
+      }
+      // Still someone unknown: a key brought along, linked to an account.
+      // Read the record as is (getLinkedKeys would write a default one).
+      if (found().length < want.length) {
+        for (const id of people) {
+          try {
+            for (const k of linkedKeysOf(await this.db.get(id, 'users', id)))
+              if (!this.keyOwners.has(k)) this.keyOwners.set(k, id);
+          } catch {
+            /* unreadable: the next look may find it */
+          }
         }
       }
     }
@@ -264,31 +289,66 @@ export default class JoinRequests {
    * to be linked: a card on each admin's own board and a message in their
    * chat with the bot. The bot cannot link there itself (it holds no seat):
    * both open the holon, where an admin does. Returns what was done:
-   * 'seated' | 'known' | 'told' | 'unreachable'.
+   * 'seated' | 'declined' | 'known' | 'told' | 'unreachable'.
    */
   async tellAdmins(request) {
     const holon = String(request.holon);
     const members = await holonMembers(this.db, holon);
     if (members.has(request.pubkey)) return 'seated';
+    // An admin already said no to this very request (a replay after a
+    // restart): nobody is told again. A newer ask stands.
+    try {
+      const answer = (await joinRequestRecords(this.db, holon)).get(
+        request.pubkey
+      );
+      if (declinesRequest(answer, request)) return 'declined';
+    } catch {
+      /* no answer readable: the request stands */
+    }
+    const noteId = toldId(holon, request.pubkey);
     const noted = await this.db
-      .get(TOLD.holon, TOLD.lens, request.eventId)
+      .get(TOLD.holon, TOLD.lens, noteId)
       .catch(() => null);
-    if (noted) return 'known';
+    // Told already, and not answered since: a re-ask changes nothing for
+    // the admins (the card and the link stand; the holon shows where it is).
+    if (noted && noted.open !== false && noted.told !== false) return 'known';
 
     const admins = [...members]
       .filter(([, role]) => role === 'admin')
       .map(([key]) => key);
     const chats = await this.telegramIdsOf(admins);
-    if (!chats.length) {
-      console.info(`[join] no admin of ${holon} is reachable on Telegram`);
-      return 'unreachable';
-    }
-
     const who = await describeApplicant(this.db, request, {
       secret: this.secret,
     });
     const tgId = who.telegram?.verified ? who.telegram.id : null;
-    const language = await this.language(holon);
+    // What the sweep reads: the cards to close, and whom to tell once the
+    // key is linked. Kept even when no admin was reached, for someone who
+    // signed in with Telegram — an admin may still link them on a screen.
+    const note = (homes, told) =>
+      this.db.put(
+        TOLD.holon,
+        TOLD.lens,
+        {
+          id: noteId,
+          holon,
+          key: request.pubkey,
+          eventId: request.eventId,
+          asked: request.at,
+          homes,
+          open: true,
+          told,
+          ...(tgId ? { applicant: tgId } : {}),
+          at: this.now(),
+        },
+        { local: true }
+      );
+    if (!chats.length) {
+      console.info(`[join] no admin of ${holon} is reachable on Telegram`);
+      if (tgId) await note([], false);
+      return 'unreachable';
+    }
+
+    const holonLanguage = await this.language(holon, null);
     let holonName = holon;
     try {
       holonName = String(
@@ -299,6 +359,120 @@ export default class JoinRequests {
     }
     const shown = esc(who.name || shortNpub(request.pubkey));
     const name = tgId ? `<a href="tg://user?id=${tgId}">${shown}</a>` : shown;
+    // One-shot: it opens the holon on "Link them?" for an admin's key.
+    const url = joinLinkUrl(KIOSK_ADDRESS(), holon, request.pubkey);
+    const plainName = who.name || shortNpub(request.pubkey);
+    let told = 0;
+    const homes = [];
+    for (const chat of chats) {
+      // Each admin in their own language, else the holon's, else English.
+      const language =
+        (await this.language(chat, null)) || holonLanguage || 'en';
+      const { lines, review, extra } = this.adminNotice(language, {
+        name,
+        plainName,
+        holonName,
+        tgId,
+        dna: who.dna,
+        url,
+        pubkey: request.pubkey,
+      });
+      let reached = false;
+      // With no note (a fresh store), a card already dealt means this admin
+      // was told before: count them, do not write again.
+      let toldBefore = false;
+      try {
+        // The card lands only where the bot's key counts (a person's holon
+        // it keeps); an open one it already dealt is left as it is.
+        if ((await writeAcceptance(this.db, chat)).status !== 'held') {
+          const dealt = await dealJoinReview(
+            this.db,
+            holon,
+            chat,
+            request,
+            review
+          );
+          homes.push(chat);
+          reached = true;
+          toldBefore = !noted && (dealt === 'open' || dealt === 'closed');
+        }
+      } catch (e) {
+        console.info(`[join] no review card for admin ${chat}:`, e?.message);
+      }
+      if (!toldBefore) {
+        try {
+          await this.bot.telegram.sendMessage(chat, lines.join('\n'), extra);
+          reached = true;
+        } catch (e) {
+          // They never started the bot, or blocked it.
+          console.info(`[join] admin ${chat} not messaged:`, e?.message);
+        }
+      }
+      if (reached) told += 1;
+    }
+    if (!told) {
+      if (tgId) await note([], false);
+      return 'unreachable';
+    }
+    await note(homes, true);
+    return 'told';
+  }
+
+  /**
+   * Tell someone who signed in with Telegram that their key is linked: one
+   * message in their chat with the bot, in their own language, with a
+   * button to the holon. Best-effort (they may never have started the bot).
+   * True when sent.
+   */
+  async tellLinked(tgId, holon) {
+    const telegram = this.bot?.telegram;
+    if (!telegram || !/^\d{1,20}$/.test(String(tgId ?? ''))) return false;
+    const language =
+      (await this.language(String(tgId), null)) ||
+      (await this.language(holon, null)) ||
+      'en';
+    let holonName = String(holon);
+    try {
+      holonName = String(
+        (await readHolonSettings(this.db, holon))?.name || holon
+      );
+    } catch {
+      /* the id names it */
+    }
+    try {
+      await telegram.sendMessage(
+        String(tgId),
+        translated(
+          language,
+          'joinYouAreLinked',
+          '✅ You are linked to <b>{{holon}}</b>.',
+          { holon: esc(holonName), interpolation: { escapeValue: false } }
+        ),
+        {
+          parse_mode: 'HTML',
+          ...Markup.inlineKeyboard([
+            Markup.button.url(
+              translated(language, 'joinOpenHolon', 'Open {{holon}}', {
+                holon: holonName,
+                interpolation: { escapeValue: false },
+              }),
+              `${KIOSK_ADDRESS()}/${encodeURIComponent(holon)}`
+            ),
+          ]),
+        }
+      );
+      return true;
+    } catch (e) {
+      console.info(`[join] applicant ${tgId} not messaged:`, e?.message);
+      return false;
+    }
+  }
+
+  /** What one admin is sent, in their language: the message and the card. */
+  adminNotice(
+    language,
+    { name, plainName, holonName, tgId, dna, url, pubkey }
+  ) {
     const lines = [
       translated(
         language,
@@ -321,20 +495,17 @@ export default class JoinRequests {
             'joinFromKey',
             'They signed in with their own Nostr key: {{key}}',
             {
-              key: `<code>${shortNpub(request.pubkey)}</code>`,
+              key: `<code>${shortNpub(pubkey)}</code>`,
               interpolation: { escapeValue: false },
             }
           ),
-      ...this.dnaLines(language, who.dna),
+      ...this.dnaLines(language, dna),
       translated(
         language,
         'joinAdminsOpen',
         'You are an admin of this holon: the button opens it on their request, to link them in one tap.'
       ),
     ];
-    // One-shot: it opens the holon on "Link them?" for an admin's key.
-    const url = joinLinkUrl(KIOSK_ADDRESS(), holon, request.pubkey);
-    const plainName = who.name || shortNpub(request.pubkey);
     const review = {
       name: plainName,
       holonName,
@@ -370,51 +541,16 @@ export default class JoinRequests {
         ),
       ]),
     };
-    let told = 0;
-    const homes = [];
-    for (const chat of chats) {
-      let reached = false;
-      try {
-        // The card lands only where the bot's key counts (a person's holon
-        // it keeps); an open one it already dealt is left as it is.
-        if ((await writeAcceptance(this.db, chat)).status !== 'held') {
-          await dealJoinReview(this.db, holon, chat, request, review);
-          homes.push(chat);
-          reached = true;
-        }
-      } catch (e) {
-        console.info(`[join] no review card for admin ${chat}:`, e?.message);
-      }
-      try {
-        await this.bot.telegram.sendMessage(chat, lines.join('\n'), extra);
-        reached = true;
-      } catch (e) {
-        // They never started the bot, or blocked it.
-        console.info(`[join] admin ${chat} not messaged:`, e?.message);
-      }
-      if (reached) told += 1;
-    }
-    if (!told) return 'unreachable';
-    await this.db.put(
-      TOLD.holon,
-      TOLD.lens,
-      {
-        id: request.eventId,
-        holon,
-        key: request.pubkey,
-        homes,
-        open: homes.length > 0,
-        at: this.now(),
-      },
-      { local: true }
-    );
-    return 'told';
+    return { lines, review, extra };
   }
 
   /**
-   * Close the review cards of everyone who was linked since they were
-   * dealt. Read from the bot's own notes, so it survives a restart.
-   * Returns how many cards were closed.
+   * Close the review cards of every ask answered since they were dealt:
+   * the key was linked, or an admin declined it in the holon. Someone
+   * linked who signed in with Telegram is told so, once. Read from the
+   * bot's own notes, so it survives a restart. A card that could not be
+   * read or closed keeps its note open for the next sweep. Returns how many
+   * cards were closed.
    */
   async sweepReviews() {
     let notes = [];
@@ -425,17 +561,50 @@ export default class JoinRequests {
     }
     let closed = 0;
     for (const note of notes) {
-      if (!note?.open || !note.holon || !note.key) continue;
-      if (!(await holonMembers(this.db, note.holon)).has(note.key)) continue;
-      for (const home of note.homes ?? [])
-        if (await settleJoinReview(this.db, note.holon, home, note.key))
-          closed += 1;
+      if (!note || note.open === false || !note.holon || !note.key) continue;
+      let seated = false;
+      try {
+        seated = (await holonMembers(this.db, note.holon)).has(note.key);
+      } catch {
+        continue;
+      }
+      if (!seated) {
+        // Not linked: did the holon say no to the ask these cards are for?
+        // (A note from before asks carried their time matches by event.)
+        try {
+          const answer = (await joinRequestRecords(this.db, note.holon)).get(
+            note.key
+          );
+          if (
+            !declinesRequest(answer, {
+              eventId: note.eventId,
+              at: note.asked ?? Infinity,
+            })
+          )
+            continue;
+        } catch {
+          continue;
+        }
+      }
+      let failed = false;
+      for (const home of note.homes ?? []) {
+        try {
+          if (await settleJoinReview(this.db, note.holon, home, note.key))
+            closed += 1;
+        } catch (e) {
+          failed = true;
+          console.info(`[join] review card in ${home} not closed:`, e?.message);
+        }
+      }
+      if (failed) continue;
       await this.db.put(
         TOLD.holon,
         TOLD.lens,
         { ...note, open: false },
         { local: true }
       );
+      if (seated && note.applicant)
+        await this.tellLinked(note.applicant, note.holon);
     }
     return closed;
   }
@@ -454,11 +623,12 @@ export default class JoinRequests {
     ];
   }
 
-  async language(holon) {
+  /** The language set for a chat or holon, else `fallback`. */
+  async language(holon, fallback = 'en') {
     try {
-      return (await this.settings?.getLanguage?.(holon)) || 'en';
+      return (await this.settings?.getLanguage?.(holon)) || fallback;
     } catch {
-      return 'en';
+      return fallback;
     }
   }
 
@@ -852,5 +1022,8 @@ export default class JoinRequests {
     } catch {
       /* the post is gone or unchanged: the decision stands */
     }
+    // Someone who signed in with Telegram hears it in their own chat too.
+    if (status === 'approved' && record.telegramId)
+      await this.tellLinked(record.telegramId, holon);
   }
 }

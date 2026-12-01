@@ -29,6 +29,11 @@ export interface JoinGateInput {
   pending?: boolean;
   /** What the holon has to show a newcomer: genes (a DNA), an onboarding switched on. */
   front?: { genes: boolean; onboarding: boolean } | null;
+  /**
+   * The holon was founded from a screen (a `holon_…` id, no Telegram group):
+   * its front page is the one place a key that is not linked can ask from.
+   */
+  keyed?: boolean;
 }
 
 /**
@@ -39,6 +44,8 @@ export interface JoinGateInput {
  *   • a linked key → the board;
  *   • a key with a request in → its onboarding;
  *   • a key not linked to a holon that has a DNA or an onboarding → the front page;
+ *   • a key not linked to a holon founded from a screen → its front page too,
+ *     even with no DNA written: the bare board would give them no way to ask;
  *   • anything else → the board.
  */
 export function joinGate(input: JoinGateInput): JoinGate {
@@ -49,5 +56,6 @@ export function joinGate(input: JoinGateInput): JoinGate {
   if (!input.sessionKey || linked) return 'board';
   if (input.pending) return 'onboarding';
   if (input.front?.genes || input.front?.onboarding) return 'front';
+  if (input.keyed && input.standing === 'held') return 'front';
   return 'board';
 }

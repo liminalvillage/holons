@@ -3,7 +3,12 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { get } from "svelte/store";
 import type { ReadiedRequest } from "./hubmembers";
-import { bindJoinAsks, joinAsks, settleJoinAsk } from "./joinasks";
+import {
+  bindJoinAsks,
+  declineJoinAsk,
+  joinAsks,
+  settleJoinAsk,
+} from "./joinasks";
 
 const HOLON = "holon_ygqkeu2bvnai5dpu";
 const ask = (pubkey: string): ReadiedRequest => ({
@@ -75,5 +80,26 @@ describe("bindJoinAsks", () => {
     said[0]([ask("aa"), ask("bb")]);
     settleJoinAsk("aa");
     expect(get(joinAsks).map((r) => r.pubkey)).toEqual(["bb"]);
+  });
+
+  test("a declined ask is written to the holon, then no longer waits", async () => {
+    const { watch, said } = fakeWatch();
+    bindJoinAsks(HOLON, true, watch);
+    said[0]([ask("aa"), ask("bb")]);
+    const say = vi.fn(async () => {});
+    await declineJoinAsk(HOLON, ask("aa"), say);
+    expect(say).toHaveBeenCalledWith(HOLON, ask("aa"));
+    expect(get(joinAsks).map((r) => r.pubkey)).toEqual(["bb"]);
+  });
+
+  test("an ask that could not be declined stays", async () => {
+    const { watch, said } = fakeWatch();
+    bindJoinAsks(HOLON, true, watch);
+    said[0]([ask("aa")]);
+    const say = vi.fn(async () => {
+      throw new Error("held");
+    });
+    await expect(declineJoinAsk(HOLON, ask("aa"), say)).rejects.toThrow("held");
+    expect(get(joinAsks).map((r) => r.pubkey)).toEqual(["aa"]);
   });
 });
