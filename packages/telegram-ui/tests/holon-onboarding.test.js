@@ -135,7 +135,9 @@ describe('a holon with an onboarding', () => {
     // Profile filled in (the /onboarding wizard writes the same record) → the sweep moves her on.
     await saveProfile(hs, ADA, { first_name: 'Ada', ikigai: 'bread' });
     await service.onboarding.sweep();
-    const ask = sent().find(m => m.chat === T && /An ambassador ticks/.test(m.text));
+    const ask = sent().find(
+      m => m.chat === T && /An ambassador ticks/.test(m.text)
+    );
     const confirm = buttons(ask)[0].callback_data;
     expect(confirm).toBe(`onbok:${ada.publicKey.slice(0, 16)}:1:0`);
     expect(Buffer.byteLength(confirm)).toBeLessThanOrEqual(64);

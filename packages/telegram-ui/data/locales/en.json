@@ -652,7 +652,7 @@
         "joinReviewTitle": "Link {{name}} to {{holon}}",
         "joinReviewHow": "{{name}} asks to link their key to {{holon}}. This link opens {@the_holon} on their request, to link them in one tap: {{url}}",
         "joinReviewLink": "✅ Review and link",
-        "joinInChatDnaUnknown": "They are in this group, but the DNA {@of_the_holon} could not be read to check their request.",
+        "joinInChatDnaUnknown": "They are in this group, but {@the_holon}'s DNA could not be read to check their request.",
         "joinInChatDna": "They are in this group, but their request does not carry the current DNA.",
         "onbDnaFirst": "Before asking to join, read and agree to the DNA of this {@holon}: {{url}}",
         "onbAlreadyIn": "✅ Your key is linked to this {@holon}.",

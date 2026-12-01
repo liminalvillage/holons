@@ -691,7 +691,7 @@ export default class JoinRequests {
           ? translated(
               language,
               'joinInChatDnaUnknown',
-              'They are in this group, but the DNA {@of_the_holon} could not be read to check their request.'
+              "They are in this group, but {@the_holon}'s DNA could not be read to check their request."
             )
           : translated(
               language,

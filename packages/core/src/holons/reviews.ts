@@ -23,7 +23,7 @@ import type { HoloSphere } from 'holosphere';
 import { applyTaskCompletion } from '../tasks/completion.js';
 import { createTask } from '../tasks/creation.js';
 import type { Quest } from '../tasks/types.js';
-import type { JoinRequest } from './index.js';
+import type { JoinRequest } from './types.js';
 
 // The card (and the message beside it) carries a one-shot link: the
 // holon's board with `?link=<asking key>`. It holds no authority of its
