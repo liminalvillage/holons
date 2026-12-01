@@ -19,6 +19,7 @@
 	import { isWalletAvailable, signInWithEthereum } from '$lib/auth/ethereum';
 	import { AuthUiError, type ProviderLogin } from '$lib/auth/types';
 	import { authConfig, authConfigLoaded, loadAuthConfig, methodOffered } from '$lib/stores/authConfig';
+	import type { LoginMethod } from '@holons/core/auth';
 
 	const dispatch = createEventDispatcher<{ login: ProviderLogin; telegram: void }>();
 
@@ -37,7 +38,8 @@
 		void loadAuthConfig();
 	});
 
-	$: has = $methodOffered;
+	// No passkeys in the app: see the note in $lib/auth/passkey.ts.
+	$: has = (m: LoginMethod) => (m === 'passkey' && isNative ? false : $methodOffered(m));
 	$: tileCount = (['telegram', 'passkey', 'ethereum'] as const).filter((m) => has(m)).length;
 	$: custodialTop = has('email') || $authConfig.oidcProviders.length > 0;
 	$: nothingOffered = $authConfigLoaded && $authConfig.methods.length === 0;
@@ -66,10 +68,14 @@
 		busy = 'email';
 		error = '';
 		try {
+			// The app: the link comes back into the app (universal link, or the
+			// browser's "Open in the app"), redeemable only with the verifier
+			// beginMagicLink keeps (native/login.ts).
+			const native = isNative ? await (await import('$lib/native/login')).beginMagicLink() : undefined;
 			const res = await apiFetch('/api/auth/email/start', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ email: email.trim(), returnTo: returnTo() })
+				body: JSON.stringify({ email: email.trim(), returnTo: returnTo(), native })
 			});
 			const body = await res.json().catch(() => ({}));
 			if (!res.ok) throw new AuthUiError(body?.error || 'Could not send the email.');

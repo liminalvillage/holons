@@ -8,12 +8,16 @@
 //    the dashboard's dark chrome; the page is padded clear of the notch and
 //    the home indicator with env(safe-area-inset-*) (`html.native`).
 //  - Deep links: `it.rigenerativa.holons://auth/callback` finishes a login
-//    (login.ts); any other `…://<path>` opens that page.
+//    (login.ts); any other `…://<path>` opens that page. Universal / App
+//    Links on the deploy (https://dashboard.holons.io/…, see
+//    routes/.well-known): `/auth/app#magic=…` is an emailed sign-in link,
+//    handed to Splash through the fragment; any other path opens that page.
 //  - Android Back: back through the history, else put the app aside.
 //  - Keyboard: the webview resizes natively; `html.keyboard-open` while typing.
 
 import { goto } from "$app/navigation";
-import { isNative } from "./api";
+import { NATIVE_MAGIC_PATH } from "@holons/core/auth";
+import { API_BASE, isNative } from "./api";
 import { APP_SCHEME, completeLogin, isLoginCallback } from "./login";
 
 const SAFE_AREA_CSS = `
@@ -47,6 +51,16 @@ export async function startNative(): Promise<() => void> {
 
   const onUrl = (url: string) => {
     if (isLoginCallback(url)) return void completeLogin(url);
+    if (API_BASE && url.startsWith(`${API_BASE}/`)) {
+      const u = new URL(url);
+      if (u.pathname.startsWith(NATIVE_MAGIC_PATH)) {
+        // Splash shows "Finish signing in" for it (it listens for the hash).
+        if (/^#magic=[\w.-]+$/.test(u.hash)) location.hash = u.hash;
+        return;
+      }
+      void goto(u.pathname + u.search + u.hash);
+      return;
+    }
     if (url.startsWith(`${APP_SCHEME}://`)) {
       const path =
         "/" + url.slice(`${APP_SCHEME}://`.length).replace(/^\/+/, "");

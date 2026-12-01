@@ -8,13 +8,15 @@
 //    keeps clear of the notch with env(safe-area-inset-*); its text follows
 //    the day/night palette.
 //  - Deep links: `it.rigenerativa.hubsnetwork://auth/callback` finishes a
-//    login (login.ts); any other `…://<holon>/<tab>` opens that board.
+//    login (login.ts); any other `…://<holon>/<tab>` opens that board, and
+//    so does a universal / App Link https://hubs.network/<holon>/<tab>
+//    (routes/.well-known).
 //  - Android Back: back through the history, else put the app aside.
 //  - Keyboard: the webview resizes natively; `html.keyboard-open` lets a
 //    sheet drop its bottom inset while typing.
 
 import { goto } from "$app/navigation";
-import { isNative } from "./api";
+import { API_BASE, isNative } from "./api";
 import { APP_SCHEME, completeLogin, isLoginCallback } from "./login";
 
 /** Start the native integrations; returns the teardown. */
@@ -42,6 +44,11 @@ export async function startNative(palette: {
 
   const onUrl = (url: string) => {
     if (isLoginCallback(url)) return void completeLogin(url);
+    if (API_BASE && url.startsWith(`${API_BASE}/`)) {
+      const u = new URL(url);
+      void goto(u.pathname + u.search + u.hash);
+      return;
+    }
     if (url.startsWith(`${APP_SCHEME}://`)) {
       const path =
         "/" + url.slice(`${APP_SCHEME}://`.length).replace(/^\/+/, "");

@@ -10,6 +10,7 @@ import {
   nativeCallbackUrl,
   nativeChallengeOf,
   nativeCorsHeaders,
+  nativeMagicHandoff,
   newNativeVerifier,
   openNativeHandoff,
   sealNativeHandoff,
@@ -82,5 +83,23 @@ describe("native handoff", () => {
     expect(nativeCallbackUrl("it.rigenerativa.holons", "a+b")).toBe(
       "it.rigenerativa.holons://auth/callback?handoff=a%2Bb",
     );
+  });
+});
+
+describe("magic link requested from the app", () => {
+  it("yields a handoff only the requesting app can redeem, and its deep link", async () => {
+    const verifier = newNativeVerifier();
+    const { handoff, open } = await nativeMagicHandoff(
+      session,
+      nativeChallengeOf(verifier),
+      SECRET,
+      "it.rigenerativa.holons",
+    );
+    expect(open).toBe(
+      `it.rigenerativa.holons://auth/callback?handoff=${encodeURIComponent(handoff)}`,
+    );
+    expect(handoff).not.toContain(session.token);
+    expect(await openNativeHandoff(handoff, verifier, SECRET)).toEqual(session);
+    expect(await openNativeHandoff(handoff, newNativeVerifier(), SECRET)).toBeNull();
   });
 });

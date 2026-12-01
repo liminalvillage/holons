@@ -62,7 +62,19 @@ export {
   nativeChallengeOf,
   nativeCorsHeaders,
   nativeErrorUrl,
+  nativeMagicHandoff,
   newNativeVerifier,
   openNativeHandoff,
   sealNativeHandoff,
 } from "./native.js";
+
+export { isMediaRoute, mediaGrantFor, mediaUrlAuthorized } from "./media.js";
+
+export {
+  APPLE_TEAM_ID,
+  appleAppSiteAssociation,
+  assetLinks,
+  parseCertFingerprints,
+  wellKnownJson,
+  type AppLinkComponent,
+} from "./app-links.js";

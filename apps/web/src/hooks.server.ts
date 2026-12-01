@@ -10,7 +10,11 @@ import {
   SESSION_COOKIE,
   verifySessionIdentity,
 } from "$lib/server/auth/session";
-import { bearerToken, nativeCorsHeaders } from "@holons/auth-server";
+import {
+  bearerToken,
+  mediaUrlAuthorized,
+  nativeCorsHeaders,
+} from "@holons/auth-server";
 
 /** Add the native apps' CORS headers to a response (none for browsers). */
 function withCors(response: Response, cors: Record<string, string>): Response {
@@ -52,9 +56,12 @@ export const handle: Handle = async ({ event, resolve }) => {
       path,
       clientKey,
       // Non-production builds skip the session gate, matching the dev
-      // auto-login in /api/auth/session.
+      // auto-login in /api/auth/session. A media route also opens to a
+      // signed URL: the app's <img> tags cannot send the bearer
+      // (/api/auth/media-grant; @holons/core/auth media-url.ts).
       isAuthenticated: async () =>
         !import.meta.env.PROD ||
+        mediaUrlAuthorized(event.url, authContext().jwtSecret) ||
         !!(await verifySessionIdentity(
           event.cookies.get(SESSION_COOKIE),
           authContext().session,

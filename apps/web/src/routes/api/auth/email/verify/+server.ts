@@ -5,6 +5,12 @@
 // and expiry, burn its nonce (single use), and set the session cookie for
 // `email:<address>`. The client then restores via /api/auth/session, which
 // hands it the custodial signing key — exactly like Telegram.
+//
+// A link the native app asked for (its token carries the app's challenge)
+// never sets a cookie: the reply is a handoff sealed to that challenge,
+// `{ handoff, open }`. The app redeems `handoff` with its verifier
+// (/api/auth/native/exchange); a browser the link opened in sends the
+// person on to the app with `open` (the app-scheme deep link).
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
@@ -13,7 +19,9 @@ import {
   isMethodAllowed,
   verifyMagicLinkToken,
 } from "@holons/core/auth";
+import { nativeMagicHandoff } from "@holons/auth-server";
 import { authContext, custodyReady } from "$lib/server/auth/context";
+import { NATIVE_SCHEME } from "$lib/server/auth/native";
 import {
   mintSession,
   sessionCookieOptions,
@@ -55,7 +63,7 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
       { status: 401 },
     );
   }
-  const { email, nonce, exp, rt } = verdict.payload;
+  const { email, nonce, exp, rt, chal } = verdict.payload;
   // Policy may have tightened since the link was sent.
   if (!isEmailAllowed(ctx.policy, email)) {
     return json(
@@ -76,6 +84,15 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
     },
     ctx.session,
   );
+  if (chal) {
+    const sealed = await nativeMagicHandoff(
+      { token, expiresAt },
+      chal,
+      ctx.jwtSecret,
+      NATIVE_SCHEME,
+    );
+    return json({ ok: true, native: true, ...sealed });
+  }
   cookies.set(
     SESSION_COOKIE,
     token,

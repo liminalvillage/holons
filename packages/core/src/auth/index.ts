@@ -123,11 +123,26 @@ export {
   createMagicLinkToken,
   verifyMagicLinkToken,
   magicLinkEmail,
+  magicLinkUrl,
+  NATIVE_MAGIC_PATH,
   type EmailMessage,
   type EmailTransport,
   type MagicLinkPayload,
   type MagicLinkVerdict,
 } from './magic-link.js';
+
+export {
+  MEDIA_GRANT_TTL_S,
+  MEDIA_GRANT_WINDOW_S,
+  MEDIA_PARAMS,
+  MEDIA_ROUTES,
+  mediaGrantLive,
+  mediaSubjectTag,
+  mintMediaGrant,
+  signMediaUrl,
+  verifyMediaUrl,
+  type MediaGrant,
+} from './media-url.js';
 
 export {
   oidcProvidersFromEnv,

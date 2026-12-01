@@ -168,5 +168,24 @@ export function nativeErrorUrl(scheme: string, reason: string): string {
   return `${scheme}://auth/callback?error=${encodeURIComponent(reason.slice(0, 200))}`;
 }
 
+/**
+ * An emailed sign-in link the app asked for (its token carries the app's
+ * challenge, core magic-link `chal`). Whoever redeems it — the app itself
+ * after a universal link, or a browser the link opened in — gets the session
+ * only sealed to that challenge, never as a cookie or in the clear: the app
+ * exchanges `handoff` with its verifier (POST /api/auth/native/exchange); a
+ * browser page sends the person on with `open`, the app-scheme deep link.
+ */
+export async function nativeMagicHandoff(
+  session: { token: string; expiresAt: number },
+  challenge: string,
+  jwtSecret: string,
+  scheme: string,
+  now?: number,
+): Promise<{ handoff: string; open: string }> {
+  const handoff = await sealNativeHandoff(session, challenge, jwtSecret, now);
+  return { handoff, open: nativeCallbackUrl(scheme, handoff) };
+}
+
 /** The cookie a login uses to remember that a native app started it. */
 export const NATIVE_LOGIN_COOKIE = "native_login";

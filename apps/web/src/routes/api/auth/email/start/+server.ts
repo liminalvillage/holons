@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// POST /api/auth/email/start {email, returnTo?} — email a single-use sign-in
+// POST /api/auth/email/start {email, returnTo?, native?} — email a single-use sign-in
 // link. The link carries its token in the URL FRAGMENT (`/#magic=…`), so it
 // never reaches server logs or Referer headers, and the app asks for one
 // click before redeeming it — mail scanners that prefetch links cannot burn
 // it. The reply is the same whether or not the address has an account.
+//
+// From the native app, `native` is its challenge (native/login.ts): the
+// link then points at /auth/app — a path the app claims as a universal /
+// App Link — and redeeming it yields a handoff sealed to that challenge
+// instead of a browser session (verify/+server.ts).
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
@@ -14,9 +19,11 @@ import {
   isEmailAllowed,
   isMethodAllowed,
   magicLinkEmail,
+  magicLinkUrl,
   normalizeEmail,
   MAGIC_LINK_TTL_S,
 } from "@holons/core/auth";
+import { isNativeChallenge } from "@holons/auth-server";
 import { authContext, custodyReady } from "$lib/server/auth/context";
 import { createRateLimiter } from "$lib/server/auth/rateLimit";
 
@@ -43,7 +50,7 @@ export const POST: RequestHandler = async ({
     );
   }
 
-  let body: { email?: unknown; returnTo?: unknown };
+  let body: { email?: unknown; returnTo?: unknown; native?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -80,12 +87,17 @@ export const POST: RequestHandler = async ({
     );
   }
 
+  if (body.native !== undefined && !isNativeChallenge(body.native as string)) {
+    return json({ error: "Malformed app challenge." }, { status: 400 });
+  }
+  const nativeChallenge = body.native as string | undefined;
   const token = createMagicLinkToken({
     email,
     secret: ctx.jwtSecret,
     returnTo: typeof body.returnTo === "string" ? body.returnTo : undefined,
+    nativeChallenge,
   });
-  const link = `${url.origin}/#magic=${token}`;
+  const link = magicLinkUrl(url.origin, token, !!nativeChallenge);
   try {
     await ctx.email.send({
       to: email,

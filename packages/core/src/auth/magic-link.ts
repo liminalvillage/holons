@@ -53,7 +53,16 @@ export interface MagicLinkPayload {
   nonce: string;
   /** Same-origin path to land on after sign-in. */
   rt?: string;
+  /**
+   * Requested from the native app: its challenge, b64url(sha256(verifier)).
+   * Redeeming such a link never sets a browser session; it yields a sealed
+   * handoff only that app can exchange (auth-server native.ts).
+   */
+  chal?: string;
 }
+
+/** A native app's challenge: b64url(sha256(verifier)), 43 characters. */
+const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 
 function b64url(bytes: Uint8Array): string {
   let s = '';
@@ -107,6 +116,8 @@ export function createMagicLinkToken(opts: {
   ttlS?: number;
   nonce?: string;
   returnTo?: string;
+  /** The native app's challenge, when the app asked for the link. */
+  nativeChallenge?: string;
 }): string {
   if (!opts.secret) throw new Error('createMagicLinkToken: a secret is required');
   const email = normalizeEmail(opts.email);
@@ -120,6 +131,10 @@ export function createMagicLinkToken(opts: {
   };
   const rt = safeReturnTo(opts.returnTo);
   if (rt) payload.rt = rt;
+  if (opts.nativeChallenge !== undefined) {
+    if (!CHALLENGE_RE.test(opts.nativeChallenge)) throw new Error('createMagicLinkToken: malformed native challenge');
+    payload.chal = opts.nativeChallenge;
+  }
   const body = b64url(enc.encode(JSON.stringify(payload)));
   return `${body}.${b64url(sign(opts.secret, body))}`;
 }
@@ -146,12 +161,32 @@ export function verifyMagicLinkToken(token: unknown, opts: { secret: string; now
   } catch {
     return { ok: false, reason: 'malformed' };
   }
-  if (payload?.v !== 1 || !normalizeEmail(payload.email) || typeof payload.exp !== 'number' || !payload.nonce) {
+  if (
+    payload?.v !== 1 ||
+    !normalizeEmail(payload.email) ||
+    typeof payload.exp !== 'number' ||
+    !payload.nonce ||
+    (payload.chal !== undefined && !(typeof payload.chal === 'string' && CHALLENGE_RE.test(payload.chal)))
+  ) {
     return { ok: false, reason: 'malformed' };
   }
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   if (payload.exp <= now) return { ok: false, reason: 'expired' };
   return { ok: true, payload };
+}
+
+/** The path a native app's magic link lands on (a universal / app link). */
+export const NATIVE_MAGIC_PATH = '/auth/app';
+
+/**
+ * Where an emailed link points: `<origin>/#magic=<token>` for the web, and
+ * `<origin>/auth/app#magic=<token>` when the app asked — a path the app
+ * claims (universal link / Android App Link), whose browser page offers
+ * "Open in the app" when the link opens in a browser instead. The token
+ * stays in the fragment either way.
+ */
+export function magicLinkUrl(origin: string, token: string, native = false): string {
+  return `${origin.replace(/\/+$/, '')}${native ? NATIVE_MAGIC_PATH : '/'}#magic=${token}`;
 }
 
 /** The sign-in email. Plain text first; the HTML is the same words. */

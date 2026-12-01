@@ -9,7 +9,9 @@ import {
   createMagicLinkToken,
   verifyMagicLinkToken,
   magicLinkEmail,
+  magicLinkUrl,
   MAGIC_LINK_TTL_S,
+  NATIVE_MAGIC_PATH,
 } from './magic-link.js';
 
 const SECRET = 'jwt-secret-for-tests-jwt-secret-for-tests';
@@ -105,5 +107,34 @@ describe('magicLinkEmail', () => {
     expect(m.text).toContain('10 minutes');
     expect(m.html).toContain('Acme &lt;Coop&gt;');
     expect(m.html).toContain('token=a&quot;b');
+  });
+});
+
+describe('native-app magic links', () => {
+  const CHAL = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+
+  it('carries the app challenge through the signed token', () => {
+    const token = createMagicLinkToken({ email: 'a@b.co', secret: SECRET, now: T, nativeChallenge: CHAL });
+    const v = verifyMagicLinkToken(token, { secret: SECRET, now: T + 1 });
+    expect(v.ok && v.payload.chal).toBe(CHAL);
+  });
+  it('web links carry none', () => {
+    const v = verifyMagicLinkToken(createMagicLinkToken({ email: 'a@b.co', secret: SECRET, now: T }), { secret: SECRET, now: T });
+    expect(v.ok && v.payload.chal).toBeUndefined();
+  });
+  it('refuses a malformed challenge', () => {
+    expect(() => createMagicLinkToken({ email: 'a@b.co', secret: SECRET, nativeChallenge: 'short' })).toThrow();
+  });
+  it('the challenge cannot be stripped or swapped without breaking the signature', () => {
+    const token = createMagicLinkToken({ email: 'a@b.co', secret: SECRET, now: T, nativeChallenge: CHAL });
+    const [body, mac] = token.split('.');
+    const json = JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')));
+    delete json.chal;
+    const stripped = btoa(JSON.stringify(json)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect(verifyMagicLinkToken(`${stripped}.${mac}`, { secret: SECRET, now: T }).ok).toBe(false);
+  });
+  it('points the app link at the path the app claims, token in the fragment', () => {
+    expect(magicLinkUrl('https://dash.example.org/', 'tok', true)).toBe(`https://dash.example.org${NATIVE_MAGIC_PATH}#magic=tok`);
+    expect(magicLinkUrl('https://dash.example.org', 'tok')).toBe('https://dash.example.org/#magic=tok');
   });
 });
