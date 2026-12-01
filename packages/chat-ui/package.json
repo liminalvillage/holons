@@ -1,0 +1,48 @@
+{
+  "name": "@holons/chat-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared glue for group-chat bots (WhatsApp, Signal): the group sandbox (commands, binding, roster sync), the sandboxed agent turn over the @holons/mcp-ui tools, per-group history, voice notes, and the image reply model (attachments, media-host guard, inbound photo hosting). No transport code.",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts",
+    "./runtime": "./src/runtime/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "author": "Roberto Valenti",
+  "license": "AGPL-3.0-or-later",
+  "dependencies": {
+    "@holons/ai-ui": "workspace:*",
+    "@holons/core": "workspace:*",
+    "@holons/mcp-ui": "workspace:*",
+    "@holons/voice-ui": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "holosphere": "workspace:*",
+    "nostr-tools": "^2.17.2",
+    "qrcode": "^1.5.4",
+    "winston": "^3.17.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.4",
+    "@types/node": "^22.19.17",
+    "@types/qrcode": "^1.5.5",
+    "eslint": "^9.35.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-prettier": "^5.5.4",
+    "prettier": "^3.6.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^3.2.4"
+  }
+}

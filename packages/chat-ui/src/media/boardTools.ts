@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+/**
+ * Board tools — chat UI tools (answered locally, like attach_picture) that
+ * render the group holon's task board, calendar or roles as one image. The
+ * data is read through the sandbox's own scoped `lens_get_all` call, pinned
+ * to the bound holon server-side: the model cannot name a holon, so a board
+ * can only ever show this group's holon.
+ */
+import { calendarBoard, rolesBoard, taskBoard } from '@holons/core/sandbox';
+import type { AgentTool, ToolCall, ToolResult } from '@holons/ai-ui';
+import {
+  calendarSvg,
+  rolesSvg,
+  svgToPng,
+  taskBoardSvg,
+} from '../render/boards.js';
+import type { TurnMedia } from './turnMedia.js';
+
+export const SEND_TASK_BOARD = 'send_task_board';
+export const SEND_CALENDAR = 'send_calendar';
+export const SEND_ROLES = 'send_roles';
+
+export const BOARD_TOOLS: AgentTool[] = [
+  {
+    name: SEND_TASK_BOARD,
+    description:
+      "Send an image of this group's open tasks (title, who is on it, status). Use when someone asks to see the tasks / the to-do list / the board.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: SEND_CALENDAR,
+    description:
+      "Send an image of this group's upcoming events and dated tasks. Use when someone asks what is coming up, for the calendar or the agenda.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        days: {
+          type: 'number',
+          description: 'How many days ahead (1-60, default 14).',
+        },
+      },
+    },
+  },
+  {
+    name: SEND_ROLES,
+    description: "Send an image of this group's roles and who holds each one.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+];
+
+export function isBoardTool(name: string): boolean {
+  return (
+    name === SEND_TASK_BOARD || name === SEND_CALENDAR || name === SEND_ROLES
+  );
+}
+
+export interface BoardContext {
+  /** Read a lens of the bound holon through the scoped tool path. */
+  readLens(lens: string): Promise<unknown[]>;
+  media: TurnMedia;
+  holonName: string;
+  /** Now as a naive local ISO timestamp in the group's timezone. */
+  nowLocal(): string;
+  render?: (svg: string) => Promise<Uint8Array>;
+}
+
+/** Answer a board tool call: read, select (core), draw, attach. */
+export async function runBoardTool(
+  call: ToolCall,
+  ctx: BoardContext
+): Promise<ToolResult> {
+  const render = ctx.render ?? svgToPng;
+  try {
+    let svg: string;
+    let summary: string;
+    if (call.name === SEND_TASK_BOARD) {
+      const board = taskBoard(await ctx.readLens('quests'));
+      svg = taskBoardSvg(ctx.holonName, board);
+      summary = `${board.rows.length + board.more} open task(s)`;
+    } else if (call.name === SEND_CALENDAR) {
+      const raw = Number(call.input.days);
+      const days = Number.isFinite(raw)
+        ? Math.min(60, Math.max(1, Math.round(raw)))
+        : 14;
+      const board = calendarBoard(
+        await ctx.readLens('quests'),
+        ctx.nowLocal(),
+        days
+      );
+      svg = calendarSvg(ctx.holonName, days, board);
+      summary = `${board.rows.length + board.more} item(s) in the next ${days} days`;
+    } else if (call.name === SEND_ROLES) {
+      const board = rolesBoard(await ctx.readLens('roles'));
+      svg = rolesSvg(ctx.holonName, board);
+      summary = `${board.rows.length + board.more} role(s)`;
+    } else {
+      return {
+        id: call.id,
+        content: `refused: unknown board ${call.name}`,
+        isError: true,
+      };
+    }
+    const png = await render(svg);
+    if (!ctx.media.addRendered(png, 'image/png'))
+      return {
+        id: call.id,
+        content: 'refused: too many images in one reply',
+        isError: true,
+      };
+    return {
+      id: call.id,
+      content: `Image attached to your reply (${summary}). Do not repeat the list in the text; one short line is enough.`,
+      isError: false,
+    };
+  } catch (err) {
+    return {
+      id: call.id,
+      content: `error: could not draw the board (${String(err)})`,
+      isError: true,
+    };
+  }
+}

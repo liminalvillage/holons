@@ -15,6 +15,7 @@ export {
 } from './factory.js';
 export {
   CAPABILITIES,
+  GUARDED_LENSES,
   GUARDED_SETTINGS_FIELDS,
   HOLON_OWNED_GLOBAL_TABLES,
   ROLES,
@@ -32,6 +33,8 @@ export {
   type RbacRole,
 } from './capabilities.js';
 export {
+  authoritySettled,
+  caughtUp,
   createReadAuthority,
   resolveHolonAuthority,
   roleOfSync,

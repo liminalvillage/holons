@@ -26,14 +26,18 @@
     hiddenTabs,
     setTabShown,
     appService,
-    onboardingGate,
+    boardGated,
+    joinPage,
   } from "$lib/stores";
+  import { page } from "$app/stores";
+  import { hrefForPage } from "$lib/tabroute";
   import type { TabId } from "$lib/stores";
   import { moveId } from "$lib/taborder";
   import { noteColor } from "$lib/palette";
   import { currentUser, displayName } from "$lib/auth";
   import { fedRequests } from "$lib/fedrequests";
   import { myHolonOpen } from "$lib/myholon";
+  import { joinAsks } from "$lib/joinasks";
   import { requestClose } from "$lib/dock";
   import { resolveAddTipSeen, markAddTipSeen } from "$lib/config";
   import { t, locale } from "$lib/i18n";
@@ -382,6 +386,16 @@
   type Facet = "holons" | "categories" | "people";
   let searchFocused = false;
   let searchInput: HTMLInputElement;
+  // What waits for this board's admins, in words (empty: nothing).
+  $: waiting = [
+    $fedRequests.length
+      ? $t("fed.requestsBadge", { n: $fedRequests.length })
+      : "",
+    $joinAsks.length ? $t("members.asksBadge", { n: $joinAsks.length }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   $: typed = $searchQuery.trim().toLowerCase();
   const hit = (label: string) => !typed || label.toLowerCase().includes(typed);
   $: holonName$ = $facetHolonName;
@@ -467,28 +481,57 @@
   class="bar"
   class:merged
   class:solo={$appService != null}
-  class:gated={$onboardingGate}
+  class:gated={$boardGated}
   class:suggest-open={suggestOpen || addOpen || addTip || nameTip}
 >
   <div class="top">
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div
-      class="brand"
-      bind:this={brandEl}
-      on:pointerenter={onBrandEnter}
-      on:pointerleave={onBrandLeave}
-      on:click={onBrandClick}
-    >
-      {#if $brandLogo}
-        <img class="logo" src={$brandLogo} alt={$holonName || "Kiosk"} />
-      {:else}
-        {#if $holonId}<Identicon class="mark" seed={$holonId} />{/if}
-        <span class="wordmark" bind:this={wordEl}>{$holonName || "kiosk"}</span>
-      {/if}
-      {#if nameTip && $holonName}
-        <span class="nametip" role="tooltip">{$holonName}</span>
-      {/if}
-    </div>
+    <!-- The holon's name opens its front page (its DNA): who it is, before
+         what it does. Not on a Mini App for one service. A mouse resting on
+         a mark whose name is hidden shows the name in a bubble. -->
+    {#if $holonId && $appService == null}
+      <a
+        class="brand brand--link"
+        href={hrefForPage($page.url, "dna")}
+        aria-current={$joinPage === "front" ? "page" : undefined}
+        title={$t("front.open", { holon: $holonName || $holonId })}
+        bind:this={brandEl}
+        on:pointerenter={onBrandEnter}
+        on:pointerleave={onBrandLeave}
+      >
+        {#if $brandLogo}
+          <img class="logo" src={$brandLogo} alt={$holonName || "Kiosk"} />
+        {:else}
+          <Identicon class="mark" seed={$holonId} />
+          <span class="wordmark" bind:this={wordEl}
+            >{$holonName || "kiosk"}</span
+          >
+        {/if}
+        {#if nameTip && $holonName}
+          <span class="nametip" role="tooltip">{$holonName}</span>
+        {/if}
+      </a>
+    {:else}
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+      <div
+        class="brand"
+        bind:this={brandEl}
+        on:pointerenter={onBrandEnter}
+        on:pointerleave={onBrandLeave}
+        on:click={onBrandClick}
+      >
+        {#if $brandLogo}
+          <img class="logo" src={$brandLogo} alt={$holonName || "Kiosk"} />
+        {:else}
+          {#if $holonId}<Identicon class="mark" seed={$holonId} />{/if}
+          <span class="wordmark" bind:this={wordEl}
+            >{$holonName || "kiosk"}</span
+          >
+        {/if}
+        {#if nameTip && $holonName}
+          <span class="nametip" role="tooltip">{$holonName}</span>
+        {/if}
+      </div>
+    {/if}
 
     <div class="search">
       <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
@@ -640,15 +683,12 @@
           $currentUser && $myHolonOpen
             ? $t("menu.myHolonOpen", { n: $myHolonOpen })
             : "",
-          $fedRequests.length
-            ? $t("fed.requestsBadge", { n: $fedRequests.length })
-            : "",
+          waiting,
         ]
           .filter(Boolean)
           .join(" — ")}
       >
-        {#if $fedRequests.length}<span class="badge" aria-hidden="true"
-          ></span>{/if}
+        {#if waiting}<span class="badge" aria-hidden="true"></span>{/if}
         <!-- What is still open in your own holon, on your face. -->
         {#if $currentUser && $myHolonOpen}<span class="alert" aria-hidden="true"
             >{$myHolonOpen > 99 ? "99+" : $myHolonOpen}</span
@@ -860,8 +900,8 @@
 {/if}
 
 <style>
-  /* The board is the onboarding (onboardingGate): the holon's name and you,
-     nothing to search, switch to or set up yet. */
+  /* A page stands in for the board (boardGated: front, walk, onboarding):
+     the holon's name and you, nothing to search, switch to or set up. */
   .bar.gated .strip,
   .bar.gated .search {
     display: none;
@@ -921,6 +961,22 @@
       0 12px 32px rgba(0, 0, 0, 0.18);
     animation: kiosk-rise 0.2s ease both;
     pointer-events: none;
+  }
+  .brand--link {
+    min-height: 44px;
+    border-radius: 12px;
+    text-decoration: none;
+    color: inherit;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .brand--link:focus-visible {
+    outline: 2px solid var(--teal-ink);
+    outline-offset: 3px;
+  }
+  .brand--link:hover .wordmark {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
   }
   .right {
     display: flex;

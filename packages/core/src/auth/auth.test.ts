@@ -17,6 +17,11 @@ import {
   verifyAuthEvent,
   holonIdForIdentity,
   NIP98_KIND,
+  CHAT_SURFACES,
+  chatMemberSubject,
+  createSecretCustody,
+  custodialDerivationMessage,
+  type ChatSurface,
 } from './index.js';
 
 const entropy = new Uint8Array(32).map((_, i) => i * 7 + 1);
@@ -84,6 +89,46 @@ describe('deriveIdentityProviderKey', () => {
 
   it('refuses an empty secret', () => {
     expect(() => deriveIdentityProviderKey('')).toThrow(/NOSTR_DERIVATION_SECRET/);
+  });
+});
+
+describe('chat member keys (custody)', () => {
+  const secret = 'a-sufficiently-long-derivation-secret';
+  const custody = createSecretCustody({ secret });
+  const key = (surface: ChatSurface, id: string) => custody.deriveKeySync!(chatMemberSubject(surface, id));
+  const aci = '0b1f6e2a-5c3d-4e7f-9a8b-1c2d3e4f5a6b';
+
+  it('is stable per member and differs between members', () => {
+    const a = key('whatsapp', '12345@lid');
+    expect(a).toEqual(key('whatsapp', '12345@lid'));
+    expect(a.publicKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(key('whatsapp', '67890@lid').publicKey).not.toBe(a.publicKey);
+  });
+
+  it('is the one custody rule, under the frozen per-surface message', () => {
+    expect(custodialDerivationMessage(chatMemberSubject('whatsapp', ' 42 '))).toBe('holons-identity-v1:whatsapp:42');
+    expect(custodialDerivationMessage(chatMemberSubject('signal', aci.toUpperCase()))).toBe(`holons-identity-v1:signal:${aci}`);
+    // Pinned: a change here rotates every chat member key.
+    expect(createSecretCustody({ secret: 'pin-secret-for-tests' }).deriveKeySync!(chatMemberSubject('whatsapp', '12345@lid')).publicKey).toBe(
+      '34a8ae020f0887737b44e7647ff1d889de0eae7186c43ece59da626d184ef573',
+    );
+    expect(CHAT_SURFACES).toEqual(['whatsapp', 'signal']);
+  });
+
+  it('is domain-separated from Telegram members, other surfaces and the provider key', () => {
+    const wa = key('whatsapp', '42').publicKey;
+    expect(custody.deriveKeySync!({ provider: 'telegram', subject: '42' }).publicKey).not.toBe(wa);
+    expect(key('signal', '42').publicKey).not.toBe(wa);
+    expect(deriveIdentityProviderKey(secret).publicKey).not.toBe(wa);
+  });
+
+  it('reads a Signal ACI case-insensitively', () => {
+    expect(key('signal', aci.toUpperCase())).toEqual(key('signal', aci));
+  });
+
+  it('refuses an unknown surface or an empty id', () => {
+    expect(() => chatMemberSubject('telegram' as ChatSurface, '42')).toThrow(/surface/);
+    expect(() => chatMemberSubject('signal', ' ')).toThrow(/member id/);
   });
 });
 

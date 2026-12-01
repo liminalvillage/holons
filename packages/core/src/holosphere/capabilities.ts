@@ -12,8 +12,9 @@
  *
  *   member  content, ordinary settings fields, making a scope private
  *   ambassador   seating keys, the guarded settings fields (money, trust, the
- *           value equation), the rules of a log, the federation record,
- *           overriding a member's vault, another member's library booking
+ *           value equation), the holon's DNA (`dna`: the GUARDED_LENSES),
+ *           the rules of a log, the federation record, overriding a
+ *           member's vault, another member's library booking
  *
  * An organization (Business edition, `@holons/core/org`) uses the full
  * ladder — owner, admin (ambassador), manager, member, guest, viewer — and
@@ -27,6 +28,7 @@
 
 import {
   CAPABILITIES,
+  GUARDED_LENSES,
   GUARDED_SETTINGS_FIELDS,
   HOLON_OWNED_GLOBAL_TABLES,
   ROLES,
@@ -46,6 +48,7 @@ import type { WriteStanding } from './authority.js';
 
 export {
   CAPABILITIES,
+  GUARDED_LENSES,
   GUARDED_SETTINGS_FIELDS,
   HOLON_OWNED_GLOBAL_TABLES,
   ROLES,

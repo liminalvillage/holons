@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+/**
+ * The WhatsApp surface: routes socket events to the sandbox.
+ *
+ * Groups — each bound to one holon (auto-founded on first contact, named
+ * after the group, or linked explicitly by an admin). The bot speaks only
+ * when addressed; only current participants can act; the agent's tools are
+ * pinned to the group's holon; history is per group. Participant changes
+ * resync the holon's membership.
+ *
+ * Direct messages — ignored unless from an operator (WHATSAPP_ADMINS), who
+ * gets a minimal admin surface (which groups are bound to which holons).
+ *
+ * Pictures — a photo sent with (or replied to by) a request is hosted on
+ * Blossom and handed to the agent; the agent's reply images (a record's
+ * picture, a QR code) go out as WhatsApp image messages, resolved behind the
+ * media-host guard in `@holons/chat-ui`; anything that cannot be sent
+ * falls back to a link in the text.
+ */
+import {
+  findParticipant,
+  type AutoFoundPolicy,
+  type ChatParticipant,
+} from '@holons/core/sandbox';
+import {
+  ChatSandbox,
+  isDirectMessageAllowed,
+  resolveReply,
+  shouldRespondInGroup,
+  textReply,
+  type ChatBindingStore,
+  type ChatReply,
+  type GroupHistories,
+  type HostOutcome,
+  type InboundPicture,
+  type KnownChat,
+  type LinkCodeStore,
+  type MediaFetchOptions,
+  type MembershipSync,
+  type ReplyInput,
+  type Transcriber,
+} from '@holons/chat-ui';
+import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
+import {
+  idsOf,
+  isGroupJid,
+  parseJid,
+  toChatParticipant,
+  type RawParticipant,
+} from '../transport/jid.js';
+import {
+  contextInfoOf,
+  extractText,
+  hasImage,
+  imageSize,
+  isVoiceNote,
+  quotedImage,
+  stripBotMentions,
+  unwrap,
+  type MessageLike,
+} from '../transport/message.js';
+import type { Log } from '../utils/logger.js';
+import { isAddressedToBot } from './gating.js';
+import type { GroupDirectory, RawGroupMetadata } from './groupDirectory.js';
+
+/** Transport id in binding records (`__whatsapp__/chatBindings`). */
+export const PROVIDER = 'whatsapp';
+
+/** The slice of a Baileys `WAMessage` read here. */
+export interface IncomingMessage {
+  key: {
+    remoteJid?: string | null;
+    remoteJidAlt?: string | null;
+    fromMe?: boolean | null;
+    id?: string | null;
+    participant?: string | null;
+    participantAlt?: string | null;
+  };
+  message?: MessageLike | null;
+  pushName?: string | null;
+}
+
+/** The slice of the Baileys socket the UI uses (mockable). */
+export interface SocketLike {
+  user?: { id: string; lid?: string } | undefined;
+  sendMessage(
+    jid: string,
+    content: OutgoingContent,
+    options?: { quoted?: unknown }
+  ): Promise<unknown>;
+  ev: { on(event: string, listener: (arg: any) => void): void };
+}
+
+/** What the UI sends: text, or an image with an optional caption. */
+export type OutgoingContent =
+  | { text: string }
+  | { image: Buffer; caption?: string; mimetype?: string };
+
+/** A WhatsApp caption longer than this goes out as a separate text. */
+export const MAX_CAPTION_CHARS = 1000;
+
+export interface WhatsAppUIDeps {
+  admins: ReadonlySet<string>;
+  requireMention: boolean;
+  /** Legacy switch for `autoFound: { enabled }`. */
+  autoCreate?: boolean;
+  /** Automatic founding policy (default: off). */
+  autoFound?: AutoFoundPolicy;
+  /** Cross-app link codes and the secret their hash is keyed with. */
+  linkCodes?: LinkCodeStore;
+  linkSecret?: string | null;
+  linkCodeTtlMs?: number;
+  /** Max roster age before a write; older rosters are re-read (default 60 s). */
+  memberRecheckMs?: number;
+  /** Every group the bot is in (Baileys `groupFetchAllParticipating`). */
+  listGroups?: () => Promise<RawGroupMetadata[]>;
+  bindings: ChatBindingStore;
+  directory: GroupDirectory;
+  histories: GroupHistories;
+  membership: MembershipSync;
+  agent: { reply(input: ReplyInput): Promise<ChatReply> };
+  /** Found a holon for a group; returns its id. */
+  createHolon(name: string): Promise<string>;
+  transcriber: Transcriber | null;
+  /** Download a voice note's or photo's bytes (Baileys `downloadMediaMessage`). */
+  download?: (msg: IncomingMessage) => Promise<Buffer>;
+  /** Host a received photo (Blossom via `@holons/chat-ui`); off when absent. */
+  hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+  /** Where reply pictures may be fetched from (MEDIA_SERVERS) and how. */
+  media?: MediaFetchOptions;
+  /** Phone number behind a LID, when the socket knows it. */
+  phoneForLid?: (jid: string) => Promise<string | null>;
+  log?: Log;
+}
+
+export class WhatsAppUI {
+  private readonly queues = new Map<string, Promise<void>>();
+  private readonly sandbox: ChatSandbox;
+  private sock: SocketLike | null = null;
+
+  constructor(private readonly deps: WhatsAppUIDeps) {
+    this.sandbox = new ChatSandbox({
+      provider: PROVIDER,
+      surface: 'WhatsApp',
+      bold: t => `*${t}*`,
+      ...(deps.autoFound
+        ? { autoFound: deps.autoFound }
+        : { autoCreate: deps.autoCreate ?? false }),
+      ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
+      linkSecret: deps.linkSecret ?? null,
+      ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
+      sendPrivate: (p, text) => this.sendPrivate(p, text),
+      listChats: () => this.listChats(),
+      bindings: deps.bindings,
+      histories: deps.histories,
+      membership: deps.membership,
+      agent: deps.agent,
+      createHolon: deps.createHolon,
+      log: deps.log,
+    });
+  }
+
+  /** Attach to a (new) socket. Safe to call after every reconnect. */
+  attach(sock: SocketLike): void {
+    this.sock = sock;
+    sock.ev.on(
+      'messages.upsert',
+      (evt: { messages: IncomingMessage[]; type: string }) => {
+        if (evt.type !== 'notify') return;
+        for (const m of evt.messages) this.enqueue(m);
+      }
+    );
+    sock.ev.on('groups.upsert', (groups: RawGroupMetadata[]) => {
+      for (const g of groups) void this.onGroupJoined(g);
+    });
+    sock.ev.on('groups.update', (updates: Array<Partial<RawGroupMetadata>>) => {
+      for (const u of updates) if (u.id) void this.deps.directory.refresh(u.id);
+    });
+    sock.ev.on(
+      'group-participants.update',
+      (evt: {
+        id: string;
+        participants: Array<RawParticipant | string>;
+        action: string;
+      }) => void this.onParticipants(evt)
+    );
+  }
+
+  /** The bot's own comparable ids. */
+  private botIds(): string[] {
+    return idsOf(this.sock?.user?.id, this.sock?.user?.lid);
+  }
+
+  /** One queue per chat: replies (and history) stay in order. */
+  private enqueue(msg: IncomingMessage): void {
+    const chat = msg.key.remoteJid ?? '';
+    const prev = this.queues.get(chat) ?? Promise.resolve();
+    const next = prev
+      .then(() => this.handleMessage(msg))
+      .catch(err =>
+        this.deps.log?.error('Message handling failed', { error: String(err) })
+      );
+    this.queues.set(chat, next);
+    void next.finally(() => {
+      if (this.queues.get(chat) === next) this.queues.delete(chat);
+    });
+  }
+
+  async handleMessage(msg: IncomingMessage): Promise<void> {
+    const jid = msg.key.remoteJid;
+    if (!jid || msg.key.fromMe || !msg.message) return;
+    if (jid === 'status@broadcast' || parseJid(jid)?.server === 'newsletter')
+      return;
+    if (isGroupJid(jid)) return this.handleGroupMessage(jid, msg);
+    return this.handleDirectMessage(jid, msg);
+  }
+
+  // ── Groups ───────────────────────────────────────────────────────────
+
+  private async handleGroupMessage(
+    jid: string,
+    msg: IncomingMessage
+  ): Promise<void> {
+    const ctx = contextInfoOf(msg.message);
+    const addressed = isAddressedToBot(ctx, { ids: this.botIds() });
+    if (
+      !shouldRespondInGroup({
+        addressed,
+        requireMention: this.deps.requireMention,
+        fromMe: false,
+      })
+    )
+      return;
+
+    let group = await this.deps.directory.get(jid);
+    if (!group) return;
+    const senderIds = idsOf(msg.key.participant, msg.key.participantAlt);
+    let participant = findParticipant(group.participants, senderIds);
+    if (!participant) {
+      // Maybe they just joined: ask WhatsApp once before refusing.
+      group = (await this.deps.directory.refresh(jid)) ?? group;
+      participant = findParticipant(group.participants, senderIds);
+    }
+    if (!participant) {
+      this.deps.log?.warn('Ignoring a message from someone not in the group');
+      return;
+    }
+
+    const botUsers = this.botIds().map(id => id.replace(/@lid$/, ''));
+    const text = stripBotMentions(extractText(msg.message), botUsers);
+    const reply = await this.sandbox.handleGroupMessage({
+      chatId: jid,
+      chatName: group.subject,
+      participants: group.participants,
+      participant,
+      senderName: msg.pushName ?? undefined,
+      isOperator: isDirectMessageAllowed(senderIds, this.deps.admins),
+      text,
+      stillMember: () => this.stillMember(jid, senderIds),
+      ...(isVoiceNote(msg.message)
+        ? { voice: () => this.transcribe(msg) }
+        : {}),
+      pictures: () => this.inboundPictures(msg),
+    });
+    if (reply) await this.send(jid, msg, reply);
+  }
+
+  /**
+   * Whether the sender is still in the group, from a roster at most
+   * `memberRecheckMs` old (re-read from WhatsApp otherwise).
+   */
+  private async stillMember(
+    jid: string,
+    senderIds: string[]
+  ): Promise<boolean> {
+    const group = await this.deps.directory.fresh(
+      jid,
+      this.deps.memberRecheckMs ?? 60_000
+    );
+    return Boolean(group && findParticipant(group.participants, senderIds));
+  }
+
+  /** A private message to a participant (a link code). */
+  private async sendPrivate(
+    p: ChatParticipant,
+    text: string
+  ): Promise<boolean> {
+    if (!this.sock) return false;
+    const jid = p.id.endsWith('@lid')
+      ? p.id
+      : /^\d+$/.test(p.id)
+        ? `${p.id}@s.whatsapp.net`
+        : null;
+    if (!jid) return false;
+    try {
+      await this.sock.sendMessage(jid, { text });
+      return true;
+    } catch (err) {
+      this.deps.log?.warn('Could not send a private message', {
+        error: String(err),
+      });
+      return false;
+    }
+  }
+
+  /** The groups the bot is in, for the operator surface. */
+  private async listChats(): Promise<KnownChat[]> {
+    if (!this.deps.listGroups) return [];
+    const raw = await this.deps.listGroups();
+    const enriched = await Promise.all(
+      raw.map(g => this.deps.directory.withLids(g))
+    );
+    return enriched.map(g => {
+      const info = this.deps.directory.store(g);
+      return {
+        chatId: info.id,
+        chatName: info.subject,
+        participants: info.participants,
+      };
+    });
+  }
+
+  /** The photo sent with the message, or the one it replies to, hosted. */
+  private async inboundPictures(
+    msg: IncomingMessage
+  ): Promise<InboundPicture[]> {
+    const own = hasImage(msg.message) ? msg : null;
+    const quoted = own ? null : quotedImage(msg.key, msg.message);
+    const source = (own ?? quoted) as IncomingMessage | null;
+    if (!source || !source.message) return [];
+    if (!this.deps.download || !this.deps.hostImage)
+      return [{ failed: 'pictures are not enabled on this bot' }];
+    if (imageSize(source.message) > MAX_CHAT_IMAGE_BYTES)
+      return [{ failed: 'the photo is too large' }];
+    try {
+      const bytes = await this.deps.download(source);
+      const hosted = await this.deps.hostImage(new Uint8Array(bytes));
+      if (hosted.ok) return [{ url: hosted.url }];
+      this.deps.log?.warn('Could not host a received photo', {
+        reason: hosted.reason,
+      });
+      return [
+        {
+          failed:
+            hosted.reason === 'not-an-image' || hosted.reason === 'too-large'
+              ? 'it is not a supported picture'
+              : 'the picture server did not take it',
+        },
+      ];
+    } catch (err) {
+      this.deps.log?.warn('Could not download a received photo', {
+        error: String(err),
+      });
+      return [{ failed: 'it could not be downloaded' }];
+    }
+  }
+
+  /** The group's binding, founding a holon for it on first contact. */
+  ensureBinding(jid: string, subject: string) {
+    return this.sandbox.ensureBinding(jid, subject);
+  }
+
+  private async onGroupJoined(raw: RawGroupMetadata): Promise<void> {
+    const group = this.deps.directory.store(
+      await this.deps.directory.withLids(raw)
+    );
+    await this.sandbox.groupJoined(group.id, group.subject, group.participants);
+  }
+
+  private async onParticipants(evt: {
+    id: string;
+    participants: Array<RawParticipant | string>;
+    action: string;
+  }): Promise<void> {
+    const before = this.deps.directory.peekRaw(evt.id);
+    const old = before ? this.deps.directory.store(before).participants : [];
+    const touched: ChatParticipant[] = [];
+    for (const p of evt.participants) {
+      const raw: RawParticipant = typeof p === 'string' ? { id: p } : p;
+      const cp = toChatParticipant(raw);
+      if (!cp) continue;
+      // Prefer what we knew (its canonical id is what the key derives from).
+      touched.push(findParticipant(old, [cp.id, ...(cp.aliases ?? [])]) ?? cp);
+    }
+    const group = await this.deps.directory.refresh(evt.id);
+    const botIds = new Set(this.botIds());
+    if (evt.action === 'remove') {
+      if (
+        touched.some(p =>
+          [p.id, ...(p.aliases ?? [])].some(id => botIds.has(id))
+        )
+      ) {
+        // The bot itself left: forget the group's state (the binding stays).
+        this.sandbox.forgetChat(evt.id);
+        this.deps.directory.forget(evt.id);
+        return;
+      }
+      await this.sandbox.participantsLeft(evt.id, touched);
+      return;
+    }
+    if (group) await this.sandbox.resync(evt.id, group.participants);
+  }
+
+  // ── Direct messages ──────────────────────────────────────────────────
+
+  private async handleDirectMessage(
+    jid: string,
+    msg: IncomingMessage
+  ): Promise<void> {
+    const ids = idsOf(jid, msg.key.remoteJidAlt);
+    if (!ids.some(id => !id.endsWith('@lid')) && this.deps.phoneForLid) {
+      const pn = await this.deps.phoneForLid(jid).catch(() => null);
+      ids.push(...idsOf(pn));
+    }
+    if (!isDirectMessageAllowed(ids, this.deps.admins)) return; // silently ignored
+    await this.reply(
+      jid,
+      msg,
+      await this.sandbox.operatorMessage(extractText(msg.message))
+    );
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────────
+
+  private async transcribe(msg: IncomingMessage): Promise<string | null> {
+    if (!this.deps.transcriber || !this.deps.download) return null;
+    try {
+      const audio = await this.deps.download(msg);
+      const mime = unwrap(msg.message)?.audioMessage?.mimetype ?? 'audio/ogg';
+      const text = (await this.deps.transcriber.transcribe(audio, mime)).trim();
+      return text || null;
+    } catch (err) {
+      this.deps.log?.warn('Voice note transcription failed', {
+        error: String(err),
+      });
+      return null;
+    }
+  }
+
+  private async reply(
+    jid: string,
+    quoted: IncomingMessage,
+    text: string
+  ): Promise<void> {
+    await this.send(jid, quoted, textReply(text));
+  }
+
+  /**
+   * Send an agent reply. One picture with a short text goes out as one
+   * captioned image; otherwise the text first, then each picture. A picture
+   * that fails to send leaves the text standing (its link was already added
+   * when it could not be fetched).
+   */
+  private async send(
+    jid: string,
+    quoted: IncomingMessage,
+    reply: ChatReply
+  ): Promise<void> {
+    if (!this.sock) return;
+    const sock = this.sock;
+    const { text: rawText, images } = reply.images.length
+      ? await resolveReply(reply, {
+          ...this.deps.media,
+          onFailure: reason =>
+            this.deps.log?.warn('Reply picture not sent', { reason }),
+        })
+      : { text: reply.text, images: [] };
+    const text = rawText.trim();
+    const image = (i: (typeof images)[number], caption?: string) =>
+      sock.sendMessage(
+        jid,
+        {
+          image: Buffer.from(i.bytes),
+          mimetype: i.type,
+          ...(caption ? { caption } : {}),
+        },
+        { quoted }
+      );
+    if (images.length === 1 && text.length <= MAX_CAPTION_CHARS) {
+      try {
+        await image(images[0], text || images[0].caption);
+        return;
+      } catch (err) {
+        this.deps.log?.warn('Sending a picture failed', { error: String(err) });
+        if (text) await sock.sendMessage(jid, { text }, { quoted });
+        return;
+      }
+    }
+    if (text) await sock.sendMessage(jid, { text }, { quoted });
+    for (const i of images) {
+      try {
+        await image(i, i.caption);
+      } catch (err) {
+        this.deps.log?.warn('Sending a picture failed', { error: String(err) });
+      }
+    }
+  }
+}

@@ -3,7 +3,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { SUPPORT_EMAIL } from "$lib/moderation";
   import { shortId } from "@holons/core/identity";
-  import { toNpub, toNsec } from "@holons/core/nostr";
+  import { toNpub } from "@holons/core/nostr";
   // The single entry point behind the header account chip, in two parts:
   //   you    — who is signed in (name, key id, copy), your own holon with
   //            what is open in it, and one folded "Your key" row holding
@@ -21,21 +21,36 @@
     holonName,
     settingsOpen,
     userMenuOpen,
+    keySheetOpen,
     writeStanding,
   } from "$lib/stores";
   import { clearBotHandoff, dashboardUrl } from "$lib/config";
   import { clearHubClaim } from "$lib/hubclaim";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/stores";
+  import { hrefForPage } from "$lib/tabroute";
   import { travelTo } from "$lib/dock";
   import { sessionKeyPub, getSessionSecret } from "$lib/sessionKey";
   import { forgetRememberedKey, readRememberedKey } from "$lib/rememberKey";
   import { installMode, promptInstall } from "$lib/install";
-  import { askToJoin, leave } from "$lib/hubmembers";
+  import { leave } from "$lib/hubmembers";
   import { offerKeyLink } from "$lib/keylink";
   import { isHolonId, isTelegramChatId } from "@holons/core/protocol";
   import { t, tr } from "$lib/i18n";
   import { fedRequests } from "$lib/fedrequests";
   import { myHolonOpen } from "$lib/myholon";
   import { starredHolon, toggleStar } from "$lib/star";
+  import { joinAsks } from "$lib/joinasks";
+
+  // What waits for this board's admins, in words (empty: nothing).
+  $: waiting = [
+    $fedRequests.length
+      ? $t("fed.requestsBadge", { n: $fedRequests.length })
+      : "",
+    $joinAsks.length ? $t("members.asksBadge", { n: $joinAsks.length }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   $: who = $holonName;
 
@@ -102,24 +117,12 @@
   function copyNpub() {
     if ($sessionKeyPub) void copy(toNpub($sessionKeyPub), tr("menu.copied"));
   }
-  // The secret leaves only on a second, deliberate tap: the first arms the
-  // row and says what is about to happen; it disarms itself after a moment.
-  let backupArmed = false;
-  let backupTimer: ReturnType<typeof setTimeout> | null = null;
-  function backupKey() {
-    const secret = getSessionSecret();
-    if (!secret) return;
-    if (!backupArmed) {
-      backupArmed = true;
-      if (backupTimer) clearTimeout(backupTimer);
-      backupTimer = setTimeout(() => (backupArmed = false), 6000);
-      return;
-    }
-    backupArmed = false;
-    if (backupTimer) clearTimeout(backupTimer);
-    void copy(toNsec(secret), tr("menu.backupCopied"));
+  // Backing the key up: the npub, the secret behind a warning, or an
+  // encrypted backup file (KeyExportSheet).
+  function openKey() {
+    close();
+    keySheetOpen.set(true);
   }
-  $: if (!$sessionKeyPub) backupArmed = false;
   // The secret lives in module memory beside the pubkey (same lifetime).
   $: hasSecret = !!$sessionKeyPub && !!getSessionSecret();
 
@@ -158,15 +161,11 @@
     !!$holonId &&
     (isHolonId($holonId) || isTelegramChatId($holonId)) &&
     !!$sessionKeyPub;
-  async function joinHub() {
-    if (!$holonId || !$currentUser || joinBusy) return;
-    joinBusy = true;
-    try {
-      if (await askToJoin($holonId, displayName($currentUser)))
-        showNotice(tr("menu.linkAsked"));
-    } finally {
-      joinBusy = false;
-    }
+  // Asking goes through the holon's walk: its DNA first, then the request.
+  function joinHub() {
+    if (!$holonId) return;
+    close();
+    void goto(hrefForPage($page.url, "apply"));
   }
   async function leaveHub() {
     if (!$holonId || joinBusy) return;
@@ -327,17 +326,8 @@
             {/if}
           {/if}
           {#if hasSecret}
-            <button
-              class="act"
-              class:armed={backupArmed}
-              on:click={backupKey}
-              aria-live="polite"
-            >
-              <Icon name={backupArmed ? "warning" : "key"} /><span
-                >{backupArmed
-                  ? $t("menu.backupConfirm")
-                  : $t("menu.backupKey")}</span
-              >
+            <button class="act" on:click={openKey}>
+              <Icon name="key" /><span>{$t("menu.backupKey")}</span>
             </button>
           {/if}
           {#if remembered}
@@ -372,11 +362,11 @@
   <button class="row" on:click={openSettings}>
     <span class="ico"><Icon name="gear" /></span>
     <span class="label"
-      >{$t("menu.settings")}{#if $fedRequests.length}<span class="hint"
-          >{$t("fed.requestsBadge", { n: $fedRequests.length })}</span
+      >{$t("menu.settings")}{#if waiting}<span class="hint">{waiting}</span
         >{/if}</span
     >
-    {#if $fedRequests.length}<span class="count">{$fedRequests.length}</span
+    {#if waiting}<span class="count"
+        >{$fedRequests.length + $joinAsks.length}</span
       >{/if}
     <span class="chev">›</span>
   </button>

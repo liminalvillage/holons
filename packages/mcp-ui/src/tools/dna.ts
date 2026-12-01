@@ -1,357 +1,229 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+//
+// Thin MCP wrappers around @holons/core/dna: a holon's DNA (its genes) as the
+// one front page every surface renders, the walk a person takes before asking
+// to join, and the admin edits of the genes. Everything the tools say is
+// decided in core — the front, the hashes, the limits; these only call it and
+// surface its refusals. Asking to join is `holon_apply` (tools/holons.ts).
+//
+// `dna_get` never hands back a front that does not validate against
+// `@holons/core/schemas/holon-front.schema.json`, the published contract the
+// website and the kiosk endpoint share.
+
+import { createRequire } from 'node:module';
 import { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
-  addChromosome,
-  getAllDefaultChromosomes,
-  getChromosome,
-  getChromosomeLibrary,
-  getDefaultChromosomesByType,
-  getDNASequence,
-  removeChromosome,
-  saveDNASequence,
-  seedChromosomeLibrary,
-  updateChromosome,
-  validateChromosome,
-  validateDNA,
-  validateDNASequence,
-  type Chromosome,
-  type DNASequence,
+  ACK_MODES,
+  ALLELE_ICONS,
+  GENE_KINDS,
+  GeneInvalid,
+  HolonFrontUnreachable,
+  STARTER_GENES,
+  STARTER_LANGS,
+  normalizeWalkState,
+  putGene,
+  readHolonFront,
+  removeGene,
+  reorderGenes,
+  walkProgress,
+  type GeneDraft,
+  type HolonFront,
 } from '@holons/core/dna';
+import frontSchema from '@holons/core/schemas/holon-front.schema.json' with { type: 'json' };
 import type { ToolDeps } from './index.js';
+import { gate } from './standing.js';
 
-// ---- helpers ----------------------------------------------------------------
-
-function ok(payload: Record<string, unknown>) {
-  return {
-    content: [
-      {
-        type: 'text' as const,
-        text: JSON.stringify({ success: true, ...payload }, null, 2),
-      },
-    ],
-  };
+function ok(payload: unknown) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] };
 }
 
-function fail(error: string, extra: Record<string, unknown> = {}) {
+function fail(message: string, extra?: Record<string, unknown>) {
   return {
-    content: [
-      {
-        type: 'text' as const,
-        text: JSON.stringify({ success: false, error, ...extra }, null, 2),
-      },
-    ],
     isError: true,
+    content: [{ type: 'text' as const, text: JSON.stringify({ success: false, error: message, ...(extra ?? {}) }, null, 2) }],
   };
 }
 
-function parseJSON<T = unknown>(raw: string, label: string): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch (e) {
-    throw new Error(`${label}: invalid JSON — ${(e as Error).message}`);
+// The contract is checked with the Ajv the schema was written for (strict, all
+// errors), as core's own front spec and the kiosk endpoint spec do.
+type Validate = ((data: unknown) => boolean) & { errors?: unknown[] | null };
+let compiled: Validate | null = null;
+function frontValidator(): Validate {
+  if (compiled) return compiled;
+  const Ajv = createRequire(import.meta.url)('ajv') as new (opts?: Record<string, unknown>) => { compile(schema: unknown): Validate };
+  compiled = new Ajv({ allErrors: true, strict: true }).compile(frontSchema);
+  return compiled;
+}
+
+/** The front, only when it is the published shape. Throws with the schema's complaints otherwise. */
+export function validatedFront(front: HolonFront): HolonFront {
+  const validate = frontValidator();
+  if (!validate(front)) throw new FrontContractError(validate.errors ?? []);
+  return front;
+}
+
+class FrontContractError extends Error {
+  readonly errors: unknown[];
+  constructor(errors: unknown[]) {
+    super('The front does not match holon-front.schema.json');
+    this.name = 'FrontContractError';
+    this.errors = errors;
   }
 }
 
-/** Parse an optional inline library JSON arg into a Chromosome[]. */
-function parseLibraryArg(library: string | undefined): Chromosome[] {
-  if (!library) return [];
-  const parsed = parseJSON<unknown>(library, 'library');
-  if (!Array.isArray(parsed)) throw new Error('library: expected an array of Chromosome');
-  return parsed as Chromosome[];
-}
+const hex64 = z.string().regex(/^[0-9a-fA-F]{64}$/);
 
-/** Coerce a `sequence` arg into the shape `saveDNASequence` expects.
- *  Accepts either a bare JSON array of ids or a full DNASequence object. */
-function coerceSequenceInput(raw: string): { chromosomeIds: string[]; version?: number } {
-  const parsed = parseJSON<unknown>(raw, 'sequence');
-  if (Array.isArray(parsed)) {
-    return { chromosomeIds: parsed.map(String) };
-  }
-  if (parsed && typeof parsed === 'object') {
-    const seq = parsed as Partial<DNASequence>;
-    if (!Array.isArray(seq.chromosomeIds)) {
-      throw new Error('sequence: missing chromosomeIds[]');
-    }
-    return {
-      chromosomeIds: seq.chromosomeIds.map(String),
-      version: typeof seq.version === 'number' ? seq.version : undefined,
-    };
-  }
-  throw new Error('sequence: expected JSON array of ids or DNASequence object');
-}
+const geneLink = z.object({
+  label: z.string(),
+  href: z.string().describe('http(s) or mailto: link'),
+  icon: z.enum(ALLELE_ICONS as unknown as [string, ...string[]]).optional(),
+});
 
-// ---- registration -----------------------------------------------------------
+const allele = z.object({
+  id: z.string().optional().describe('Slug, unique in its gene; made from the title when left out.'),
+  title: z.string(),
+  kicker: z.string().optional(),
+  body: z.string().optional(),
+  icon: z.enum(ALLELE_ICONS as unknown as [string, ...string[]]).optional().describe('A semantic key, never an emoji.'),
+  link: geneLink.optional(),
+  detail: z
+    .object({
+      body: z.string(),
+      steps: z.array(z.string()).optional(),
+      links: z.array(geneLink).optional(),
+      image: z.object({ src: z.string(), alt: z.string() }).optional(),
+    })
+    .optional()
+    .describe('The long form of the card (a framework explained).'),
+  ref: z.string().optional().describe('"<geneId>/<alleleId>": show that allele here instead. It must exist and not be a ref itself.'),
+});
+
+const geneInput = z.object({
+  id: z.string().optional().describe('The gene\'s slug. Naming a stored gene updates it: only the parts you name change (an `alleles` list replaces the whole list). Left out: made from the kind (purpose, terms) or the title.'),
+  kind: z.enum(GENE_KINDS as unknown as [string, ...string[]]).optional().describe('purpose and terms: at most one each.'),
+  title: z.string().optional(),
+  blurb: z.string().optional().describe('The gene in a few sentences (the purpose gene\'s blurb is the holon\'s "about").'),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  order: z.number().optional().describe('Place on the front page; left out: kept, or last for a new gene.'),
+  ack: z
+    .enum(ACK_MODES as unknown as [string, ...string[]])
+    .optional()
+    .describe('What a person must do with this gene before asking to join: none, read, or agree. Changing the text of a gene that asks for one asks everyone to acknowledge the DNA again.'),
+  lang: z.string().optional().describe('The language the text is written in.'),
+  links: z.array(geneLink).optional(),
+  alleles: z.array(allele).optional(),
+});
 
 export function registerDnaTools(server: McpServer, deps: ToolDeps): void {
-  // 1. dna_validate ----------------------------------------------------------
-  server.tool(
-    'dna_validate',
-    'Validate a DNA sequence against business rules (duplicates, max length, reference integrity). Library is loaded from holosphere if `holon` is supplied, otherwise it must be provided inline.',
+  server.registerTool(
+    'dna_get',
     {
-      sequence: z.string().describe('DNA sequence JSON ({ holonId, chromosomeIds, ... }).'),
-      holon: z
-        .string()
-        .optional()
-        .describe('Holon id — when set, the library is fetched from holosphere.'),
-      library: z
-        .string()
-        .optional()
-        .describe('Optional inline library JSON (Chromosome[]). Overrides the holosphere fetch.'),
+      description:
+        "A holon's front page: its DNA — genes (purpose, values, agreements, practices, roles, tools, terms) holding alleles — with the hash that names this version, the steps of the walk before asking to join, what happens after the request, and how many people are linked. Public: the same view every surface renders, validated against holon-front.schema.json. Read it to a person before holon_apply: the DNA hash they agree to is `dna.hash`. `viewer` (a hex pubkey) picks that key's call to action; leave it out for the anonymous visitor's.",
+      inputSchema: {
+        holon: z.string(),
+        viewer: hex64.optional(),
+        catchUpMs: z.number().int().min(100).max(30000).optional().describe('How long a cold read may catch up from the relays (default 4000).'),
+      },
     },
-    async ({ sequence, holon, library }) => {
-      try {
-        const seq = parseJSON<DNASequence>(sequence, 'sequence');
-        let lib: Chromosome[] = parseLibraryArg(library);
-        if (!library && holon) {
-          const hs = await deps.getHoloSphere();
-          lib = await getChromosomeLibrary(hs, holon);
-        }
-        const result = validateDNA(seq, lib);
-        return ok({ result, librarySize: lib.length });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
-  );
-
-  // 2. chromosome_add --------------------------------------------------------
-  server.tool(
-    'chromosome_add',
-    "Add a new chromosome to a holon's library. Returns the persisted record (with generated id/timestamps).",
-    {
-      holon: z.string().describe('Holon id.'),
-      chromosome: z
-        .string()
-        .describe('Chromosome JSON: { name, type: value|tool|practice, description, icon?, color? }.'),
-    },
-    async ({ holon, chromosome }) => {
-      try {
-        const raw = parseJSON<Record<string, unknown>>(chromosome, 'chromosome');
-        const draft = {
-          holonId: typeof raw.holonId === 'string' ? raw.holonId : holon,
-          name: String(raw.name ?? ''),
-          type: raw.type as Chromosome['type'],
-          description: String(raw.description ?? ''),
-          icon: typeof raw.icon === 'string' ? raw.icon : undefined,
-          color: typeof raw.color === 'string' ? raw.color : undefined,
-        };
-        const hs = await deps.getHoloSphere();
-        const created = await addChromosome(hs, holon, draft);
-        return ok({ chromosome: created });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
-  );
-
-  // 3. chromosome_remove -----------------------------------------------------
-  server.tool(
-    'chromosome_remove',
-    "Remove a chromosome from a holon's library by id.",
-    {
-      holon: z.string().describe('Holon id.'),
-      chromosomeId: z.string().describe('Chromosome id to remove.'),
-    },
-    async ({ holon, chromosomeId }) => {
+    async (args) => {
       try {
         const hs = await deps.getHoloSphere();
-        await removeChromosome(hs, holon, chromosomeId);
-        return ok({ holon, chromosomeId, removed: true });
-      } catch (e) {
-        return fail((e as Error).message);
+        const front = await readHolonFront(hs, args.holon, { viewer: args.viewer?.toLowerCase(), catchUpMs: args.catchUpMs });
+        return ok(validatedFront(front));
+      } catch (err) {
+        if (err instanceof HolonFrontUnreachable) return fail(err.message, { reason: 'unreachable', retry: true });
+        if (err instanceof FrontContractError) return fail(err.message, { reason: 'schema', errors: err.errors });
+        return fail((err as Error).message);
       }
-    }
+    },
   );
 
-  // 4. chromosome_library_get ------------------------------------------------
-  server.tool(
-    'chromosome_library_get',
-    "Read all chromosomes in a holon's library.",
+  server.registerTool(
+    'dna_walk_steps',
     {
-      holon: z.string().describe('Holon id.'),
+      description:
+        "The walk a person takes before asking to join: one step per gene that asks to be read or agreed to, in order, each with the hash of the gene as it is now. Pass `acks` (gene id → the gene hash the person acknowledged) to see where they stand: the step they are on (with its gene), steps done, steps changed since they acknowledged them, and — only once every step is done — the DNA hash to hand holon_apply as `acknowledged`. A gene changed since is stale: show it again.",
+      inputSchema: {
+        holon: z.string(),
+        acks: z.record(z.string(), hex64).optional().describe('Gene id → geneHash acknowledged so far. Omit before the walk starts.'),
+      },
     },
-    async ({ holon }) => {
+    async (args) => {
       try {
         const hs = await deps.getHoloSphere();
-        const chromosomes = await getChromosomeLibrary(hs, holon);
-        return ok({ holon, count: chromosomes.length, chromosomes });
-      } catch (e) {
-        return fail((e as Error).message);
+        const front = await readHolonFront(hs, args.holon);
+        const progress = walkProgress(front.walk, normalizeWalkState({ acks: args.acks ?? {} }), front.dna.hash);
+        return ok({
+          holon: args.holon,
+          name: front.name,
+          dna: front.dna,
+          steps: front.walk,
+          after: front.after,
+          progress,
+          current: progress.current ? (front.genes.find((g) => g.id === progress.current) ?? null) : null,
+          apply: progress.complete ? { tool: 'holon_apply', acknowledged: progress.hash } : null,
+        });
+      } catch (err) {
+        if (err instanceof HolonFrontUnreachable) return fail(err.message, { reason: 'unreachable', retry: true });
+        return fail((err as Error).message);
       }
-    }
+    },
   );
 
-  // 5. chromosome_library_seed -----------------------------------------------
-  server.tool(
-    'chromosome_library_seed',
-    "Seed a holon's library with the default value/tool/practice chromosomes.",
+  server.registerTool(
+    'dna_templates_get',
     {
-      holon: z.string().describe('Holon id.'),
+      description: 'The starter genes (purpose, values, agreements, practices, roles, tools, terms) with suggested alleles, to start a holon\'s DNA from. Pass one to dna_gene_put once the holon has made it its own.',
+      inputSchema: { lang: z.enum(STARTER_LANGS as unknown as [string, ...string[]]).optional().describe('Default en.') },
     },
-    async ({ holon }) => {
-      try {
-        const hs = await deps.getHoloSphere();
-        await seedChromosomeLibrary(hs, holon);
-        return ok({ holon, seeded: true });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
+    async (args) => ok({ lang: args.lang ?? 'en', genes: STARTER_GENES(args.lang ?? 'en') }),
   );
 
-  // 6. dna_sequence_get ------------------------------------------------------
-  server.tool(
-    'dna_sequence_get',
-    "Read a holon's DNA sequence from holosphere, or null if absent.",
-    {
-      holon: z.string().describe('Holon id.'),
-    },
-    async ({ holon }) => {
-      try {
-        const hs = await deps.getHoloSphere();
-        const sequence = await getDNASequence(hs, holon);
-        return ok({ holon, sequence });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
+  const write = async (holon: string, run: (hs: any) => Promise<Record<string, unknown>>) => {
+    try {
+      const hs = await deps.getHoloSphere();
+      const g = await gate(hs, holon, 'dna');
+      if (g.refusal) return fail(g.refusal, { standing: g.standing });
+      return ok({ success: true, holon, ...(await run(hs)) });
+    } catch (err) {
+      if (err instanceof GeneInvalid) return fail(err.message, { reason: 'invalid', issues: err.issues });
+      return fail((err as Error).message);
     }
+  };
+
+  server.registerTool(
+    'dna_gene_put',
+    {
+      description:
+        "Write one gene of a holon's DNA (admins only: the genes lens is guarded, a write by anyone else is recorded but never counted). Normalized and validated by core: an invalid gene is refused with every issue (too long, too large for a relay, a duplicate purpose or terms gene, a broken ref, …) and nothing is stored. Naming a stored gene changes only the parts given. Changing the text of a gene that asks for an acknowledgement changes the DNA hash, so anyone who agreed to the old one must walk it again.",
+      inputSchema: { holon: z.string(), gene: geneInput },
+    },
+    async (args) => write(args.holon, async (hs) => ({ gene: await putGene(hs, args.holon, args.gene as GeneDraft) })),
   );
 
-  // 7. dna_sequence_save -----------------------------------------------------
-  server.tool(
-    'dna_sequence_save',
-    "Save (or update) a holon's DNA sequence. Accepts either a JSON array of chromosome ids or a full DNASequence object.",
+  server.registerTool(
+    'dna_gene_remove',
     {
-      holon: z.string().describe('Holon id.'),
-      sequence: z
-        .string()
-        .describe('DNASequence JSON ({ chromosomeIds, version? }) or a bare JSON array of ids.'),
+      description: "Remove one gene of a holon's DNA (admins only). Refused while another gene still shows one of its alleles by ref. Removing a gene that asked for an acknowledgement changes the DNA hash.",
+      inputSchema: { holon: z.string(), id: z.string() },
     },
-    async ({ holon, sequence }) => {
-      try {
-        const { chromosomeIds, version } = coerceSequenceInput(sequence);
-        const hs = await deps.getHoloSphere();
-        const saved = await saveDNASequence(hs, holon, chromosomeIds, version);
-        return ok({ sequence: saved });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
+    async (args) =>
+      write(args.holon, async (hs) => {
+        await removeGene(hs, args.holon, args.id);
+        return { removed: args.id };
+      }),
   );
 
-  // 8. dna_chromosome_get ----------------------------------------------------
-  server.tool(
-    'dna_chromosome_get',
-    "Read a single chromosome from a holon's library by id (returns null if missing).",
+  server.registerTool(
+    'dna_reorder',
     {
-      holon: z.string().describe('Holon id.'),
-      chromosomeId: z.string().describe('Chromosome id.'),
+      description: "Put a holon's genes in the order of `ids` (admins only; genes not named follow as they were). Order is not part of the DNA hash: nobody has to acknowledge again.",
+      inputSchema: { holon: z.string(), ids: z.array(z.string()).min(1) },
     },
-    async ({ holon, chromosomeId }) => {
-      try {
-        const hs = await deps.getHoloSphere();
-        const chromosome = await getChromosome(hs, holon, chromosomeId);
-        return ok({ holon, chromosomeId, chromosome });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
-  );
-
-  // 9. dna_chromosome_update -------------------------------------------------
-  server.tool(
-    'dna_chromosome_update',
-    "Update an existing chromosome. Pass the full chromosome JSON (must include `id`); only name/description/icon/color are mutable.",
-    {
-      holon: z.string().describe('Holon id.'),
-      chromosome: z
-        .string()
-        .describe('Chromosome JSON — must include `id`. Mutable: name, description, icon, color.'),
-    },
-    async ({ holon, chromosome }) => {
-      try {
-        const raw = parseJSON<Record<string, unknown>>(chromosome, 'chromosome');
-        const id = typeof raw.id === 'string' ? raw.id : '';
-        if (!id) throw new Error('chromosome.id is required');
-        const updates: Partial<Pick<Chromosome, 'name' | 'description' | 'icon' | 'color'>> = {};
-        if (typeof raw.name === 'string') updates.name = raw.name;
-        if (typeof raw.description === 'string') updates.description = raw.description;
-        if (typeof raw.icon === 'string') updates.icon = raw.icon;
-        if (typeof raw.color === 'string') updates.color = raw.color;
-        const hs = await deps.getHoloSphere();
-        const updated = await updateChromosome(hs, holon, id, updates);
-        return ok({ chromosome: updated });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
-  );
-
-  // 10. dna_chromosome_validate ---------------------------------------------
-  server.tool(
-    'dna_chromosome_validate',
-    'Validate a single chromosome against business rules (name/type/description constraints). Pure — no holosphere access.',
-    {
-      chromosome: z.string().describe('Chromosome JSON.'),
-      library: z
-        .string()
-        .optional()
-        .describe('Optional inline library JSON (Chromosome[]) for duplicate-name detection.'),
-    },
-    async ({ chromosome, library }) => {
-      try {
-        const chromo = parseJSON<Chromosome>(chromosome, 'chromosome');
-        const lib = parseLibraryArg(library);
-        const result = validateChromosome(chromo, lib);
-        return ok({ result });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
-  );
-
-  // 11. dna_sequence_validate ------------------------------------------------
-  server.tool(
-    'dna_sequence_validate',
-    'Validate a DNA sequence (alias of dna_validate that does not auto-load library from holosphere). Pure.',
-    {
-      sequence: z.string().describe('DNASequence JSON.'),
-      library: z
-        .string()
-        .optional()
-        .describe('Optional inline library JSON (Chromosome[]). Empty array if omitted.'),
-    },
-    async ({ sequence, library }) => {
-      try {
-        const seq = parseJSON<DNASequence>(sequence, 'sequence');
-        const lib = parseLibraryArg(library);
-        const result = validateDNASequence(seq, lib);
-        return ok({ result, librarySize: lib.length });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
-  );
-
-  // 12. dna_defaults_get -----------------------------------------------------
-  server.tool(
-    'dna_defaults_get',
-    'Return the default seed chromosomes. Optionally filter by type (value | tool | practice).',
-    {
-      type: z
-        .enum(['value', 'tool', 'practice'])
-        .optional()
-        .describe('Filter by chromosome type. Omit to get all defaults.'),
-    },
-    async ({ type }) => {
-      try {
-        const defaults = type
-          ? getDefaultChromosomesByType(type)
-          : getAllDefaultChromosomes();
-        return ok({ type: type ?? 'all', count: defaults.length, chromosomes: defaults });
-      } catch (e) {
-        return fail((e as Error).message);
-      }
-    }
+    async (args) =>
+      write(args.holon, async (hs) => ({ genes: (await reorderGenes(hs, args.holon, args.ids)).map((g) => ({ id: g.id, order: g.order })) })),
   );
 }

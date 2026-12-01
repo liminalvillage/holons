@@ -28,7 +28,7 @@ export interface TierDisclosure {
 /** See `TierDisclosure.plainLenses`. */
 export const SHARED_TIER_PLAIN_LENSES: readonly string[] = Object.freeze([
   // never private (privacy/types NEVER_PRIVATE_LENSES)
-  'settings', '_vault', '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims', 'inviteredemptions',
+  'settings', '_vault', '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims', 'inviteredemptions', 'genes',
   // append-only logs (holosphere/factory APPEND_LENSES)
   '_policy', '_checkpoints', 'flow_claims', 'flow_mints', 'flow_rights', 'governance_votes',
 ]);

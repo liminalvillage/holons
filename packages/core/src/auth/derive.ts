@@ -128,6 +128,20 @@ export function deriveShiftCoordinatorKey(derivationSecret: string): DerivedNost
 }
 
 /**
+ * Context prefix for WhatsApp member keys (`custodialDerivationMessage`,
+ * provider `whatsapp`). Frozen: changing it rotates the key of every member
+ * a WhatsApp group ever seated.
+ */
+export const WHATSAPP_MEMBER_CONTEXT = 'whatsapp';
+
+/**
+ * Context prefix for Signal member keys (`custodialDerivationMessage`,
+ * provider `signal`). Frozen: changing it rotates the key of every member a
+ * Signal group ever seated.
+ */
+export const SIGNAL_MEMBER_CONTEXT = 'signal';
+
+/**
  * Derive the Nostr keypair for a Telegram user from the server-held
  * `NOSTR_DERIVATION_SECRET`. This is the SAME rule the web login uses, so the
  * bot can sign on a member's behalf under the pubkey they get when they log

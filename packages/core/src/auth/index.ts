@@ -51,6 +51,8 @@ export {
   deriveShiftCoordinatorKey,
   deriveTelegramNostrKey,
   entropyFromBytes,
+  WHATSAPP_MEMBER_CONTEXT,
+  SIGNAL_MEMBER_CONTEXT,
   type DerivedNostrKey,
 } from './derive.js';
 
@@ -68,6 +70,8 @@ export { PIN_MAX_LENGTH, PIN_MIN_LENGTH, isPin, openSecretKey, sealSecretKey } f
 
 export {
   CUSTODIAL_PROVIDERS,
+  CHAT_SURFACES,
+  chatMemberSubject,
   custodialDerivationMessage,
   deriveCustodialKey,
   deriveCustodialKeySync,
@@ -83,6 +87,8 @@ export {
   SERVICE_KEY_NAMES,
   type CustodialProvider,
   type CustodialSubject,
+  type ChatSurface,
+  type ChatMemberSubject,
   type ServiceKeyName,
   type ServiceSubject,
   type KeySubject,
@@ -199,3 +205,16 @@ export {
   type SignerRevokeRequest,
   type BunkerPointerLike,
 } from './signer.js';
+
+export {
+  BACKUP_PASSWORD_MIN,
+  backupPasswordProblem,
+  keyBackupFileName,
+  npubOf,
+  nsecOf,
+  openKeyBackup,
+  pubkeyOfSecret,
+  sealKeyBackup,
+  type BackupPasswordProblem,
+  type KeyBackup,
+} from './keyexport.js';

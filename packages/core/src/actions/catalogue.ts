@@ -56,6 +56,13 @@ const SCHEDULE: FieldSpec[] = [
   { name: 'endTime', type: 'string', description: 'Local end time HH:MM (optional).' },
 ];
 
+const PICTURE: FieldSpec = {
+  name: 'picture',
+  type: 'string',
+  description:
+    'Picture for the task: a hosted https image URL exactly as given to you (e.g. a photo someone just sent, already uploaded). Never invent one.',
+};
+
 const TASK_FIELDS: FieldSpec[] = [
   { name: 'title', type: 'string', description: 'Title.' },
   { name: 'description', type: 'string', description: 'Longer details.' },
@@ -74,6 +81,7 @@ export const TASK_CREATE: ActionSpec = {
     { ...TASK_FIELDS[0], required: true },
     TASK_FIELDS[1],
     TASK_FIELDS[2],
+    PICTURE,
     ...SCHEDULE,
   ],
 };
@@ -83,9 +91,9 @@ export const TASK_UPDATE: ActionSpec = {
   kind: 'write',
   lens: 'quests',
   description:
-    'Change an existing task: title, description, category, or schedule (move / reschedule). ' +
+    'Change an existing task: title, description, category, picture, or schedule (move / reschedule). ' +
     'Pass only the fields to change.',
-  fields: [HOLON, TASK_ID, TASK_REF, ...TASK_FIELDS, ...SCHEDULE],
+  fields: [HOLON, TASK_ID, TASK_REF, ...TASK_FIELDS, PICTURE, ...SCHEDULE],
 };
 
 export const TASK_ADD_PARTICIPANT: ActionSpec = {

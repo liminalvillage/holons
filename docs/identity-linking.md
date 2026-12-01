@@ -31,7 +31,7 @@ group, or creates a keyed holon. On the wire the role is still stored as
 founder is the first ambassador. Membership is by key:
 
 - a person asks with a kind-9021 join request carrying their display name
-  (`requestToJoin`); ambassadors see them live (`watchJoinRequests`) and seat the
+  (`applyToHolon`, carrying the DNA hash they agreed to); ambassadors see them live (`watchJoinRequests`) and seat the
   key (`approveJoin` = a signed `_members` add + a kind-9000 put-user + the
   refreshed group state), or unseat it (`removeSeat` = remove + kind-9001);
 - a member says goodbye with kind-9022 (`leaveHolon`); an ambassador removes the seat.

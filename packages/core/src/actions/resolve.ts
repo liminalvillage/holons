@@ -35,6 +35,18 @@ import {
   type PersonLike,
 } from './match.js';
 import { userName } from '../identity/index.js';
+import { isHostedPicture } from '../media/picture.js';
+
+/**
+ * A task picture argument: only a hosted http(s) URL is stored (a data: URI
+ * would bloat the relay event; a file_id opens with one bot's token only).
+ */
+function pictureArg(input: Record<string, unknown>): { picture?: string } | { error: string } {
+  const raw = typeof input.picture === 'string' ? input.picture.trim() : '';
+  if (!raw) return {};
+  if (!isHostedPicture(raw)) return { error: 'A picture must be a hosted http(s) image URL.' };
+  return { picture: raw };
+}
 
 export interface ActionCall {
   name: string;
@@ -358,6 +370,9 @@ export function resolveAction(call: ActionCall, ctx: ResolveContext): ResolveOut
     });
     task.id = tempId(now);
     if (str(input.description)) task.description = str(input.description);
+    const pic = pictureArg(input);
+    if ('error' in pic) return { kind: 'invalid', message: pic.error };
+    if (pic.picture) task.picture = pic.picture;
     const schedule = resolveSchedule(input, null, now);
     if (schedule && 'error' in schedule) return { kind: 'invalid', message: schedule.error };
     if (schedule) Object.assign(task, schedule);
@@ -375,6 +390,9 @@ export function resolveAction(call: ActionCall, ctx: ResolveContext): ResolveOut
       if (str(input.title)) patch.title = str(input.title);
       if (str(input.description)) patch.description = str(input.description);
       if (str(input.category)) patch.category = str(input.category);
+      const pic = pictureArg(input);
+      if ('error' in pic) return { kind: 'invalid', message: pic.error };
+      if (pic.picture) patch.picture = pic.picture;
       const schedule = resolveSchedule(input, quest, now);
       if (schedule && 'error' in schedule) return { kind: 'invalid', message: schedule.error };
       if (schedule) Object.assign(patch, schedule);

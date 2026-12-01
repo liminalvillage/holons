@@ -1,0 +1,14 @@
+# Build context is the repo root; keep it lean and secret-free.
+**/node_modules
+**/dist
+**/build
+**/.svelte-kit
+**/holosphere-store
+**/whatsapp-auth*
+**/.env
+**/.env.*
+!**/.env.example
+.git
+graphify-out
+legal
+apps

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+#
+# Holons Signal bot + signal-cli-rest-api. Run from this directory:
+#   cp .env.example .env   # fill it in
+#   docker compose up -d signal-api          # first: register or link (README)
+#   docker compose up -d --build             # then the bot
+#   docker compose logs -f signal
+services:
+  signal-api:
+    image: bbernhard/signal-cli-rest-api:latest
+    container_name: holons-signal-api
+    restart: unless-stopped
+    environment:
+      # One warm signal-cli daemon; the bot receives over its websocket.
+      MODE: json-rpc
+    # Not published on the host: only the bot talks to it. For registering /
+    # linking, use `docker compose exec` or a temporary port (README).
+    expose:
+      - "8080"
+    volumes:
+      - signal-cli-data:/home/.local/share/signal-cli
+
+  signal:
+    build:
+      context: ../..
+      dockerfile: deploy/signal/Dockerfile
+    image: holons-signal:latest
+    container_name: holons-signal
+    restart: unless-stopped
+    depends_on:
+      - signal-api
+    env_file: .env
+    environment:
+      # Pinned inside the volume / network whatever .env says.
+      SIGNAL_API_URL: http://signal-api:8080
+      HOLOSPHERE_STORE_DIR: /data/holosphere-store
+      CHAT_HISTORY_DIR: /data/history
+      XDG_CONFIG_HOME: /data/config
+    volumes:
+      - signal-bot-data:/data
+
+volumes:
+  signal-cli-data:
+  signal-bot-data:

@@ -16,7 +16,6 @@ const DOMAINS = [
   'calendar',
   'users',
   'checklists',
-  'dna',
   'library',
   'needs',
   'shopping',
@@ -36,6 +35,7 @@ const DOMAINS = [
   'privacy',
   'holons',
   'search',
+  'dna',
 ];
 
 export async function registerAllTools(server: McpServer, deps: ToolDeps): Promise<void> {

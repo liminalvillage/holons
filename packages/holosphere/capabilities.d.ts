@@ -14,6 +14,7 @@ export const CAPABILITIES: Readonly<{
   members: 'admin';
   federation: 'admin';
   policy: 'admin';
+  dna: 'admin';
   'privacy.lock': 'member';
   'privacy.override': 'admin';
   'library.manage': 'admin';
@@ -33,6 +34,8 @@ export interface CapabilityOptions {
 }
 /** Settings fields that come from an ambassador's envelope under an authorized read. */
 export const GUARDED_SETTINGS_FIELDS: readonly string[];
+/** Lenses whose records come whole from an ambassador's envelope under an authorized read. */
+export const GUARDED_LENSES: readonly string[];
 /** Global tables whose records belong to the holon named by their id (ambassador-signed). */
 export const HOLON_OWNED_GLOBAL_TABLES: readonly string[];
 /** Is `role` one of ROLES? */

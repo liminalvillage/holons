@@ -36,7 +36,8 @@ subpath export makes new domains importable without editing a central file.
 | `checklists` | Checklist/subtask CRUD shared across UIs. |
 | `shopping` | Shopping-list CRUD. |
 | `settings` | Holon settings, flow settings, federation-link helpers. |
-| `dna` | Holon DNA: chromosomes, sequences, values/tools/practices library. |
+| `sandbox` | A chat bound to one holon as a sandbox: chat→holon binding rules, roster→membership rules, and the scoping that pins every agent tool call to the bound holon (used by whatsapp-ui). |
+| `dna` | Holon DNA: genes (purpose, values, agreements, practices, roles, tools, terms) and alleles in the `genes` lens; the DNA hash an applicant acknowledges; starter genes. |
 | `categories` | Shared category → color palette. |
 | `commands` | Abstract command/intent registry + dispatch for CLI/AI/text UIs. |
 | `rea` | REA event store/factory: every user action recorded as a ValueFlows `vf:EconomicEvent` (https://valueflo.ws) for scoring and flows. |

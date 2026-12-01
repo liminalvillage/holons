@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+/**
+ * The settings every chat bot shares, read from the environment. Each one
+ * has a CHAT_* name for both bots and, where a bot had its own name before,
+ * a per-surface override (WHATSAPP_AUTO_CREATE, SIGNAL_AUTO_CREATE) that
+ * wins when set. Defaults are the safe ones: no automatic founding, history
+ * in memory only, member re-check before writes within a minute.
+ */
+import {
+  DEFAULT_AUTO_FOUND_PER_DAY,
+  LINK_CODE_TTL_MS,
+  type AutoFoundPolicy,
+} from '@holons/core/sandbox';
+import { HISTORY_TTL_MS, MAX_HISTORY_MESSAGES } from '../history.js';
+
+function flag(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  return !/^(0|false|no|off)$/i.test(raw.trim());
+}
+
+function num(raw: string | undefined, fallback: number, min = 0): number {
+  const n = Number(String(raw ?? '').trim());
+  return raw !== undefined &&
+    raw.trim() !== '' &&
+    Number.isFinite(n) &&
+    n >= min
+    ? n
+    : fallback;
+}
+
+/**
+ * Transport ids in an allowlist: E.164 numbers become digits, ACIs and
+ * LIDs are lowercased.
+ */
+export function parseIdList(raw: string | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const part of String(raw ?? '').split(/[,;\n]+/)) {
+    const v = part.trim();
+    if (!v) continue;
+    if (/^[+\d][\d\s().-]*$/.test(v)) {
+      const digits = v.replace(/\D/g, '').replace(/^00/, '');
+      if (digits.length >= 6) out.add(digits);
+    } else out.add(v.toLowerCase());
+  }
+  return out;
+}
+
+export interface ChatConfig {
+  /** CHAT_AUTO_CREATE_HOLONS (+ CHAT_AUTO_CREATE_ALLOWLIST, CHAT_AUTO_CREATE_PER_DAY). */
+  readonly autoFound: AutoFoundPolicy;
+  /** CHAT_LINK_CODE_TTL_MINUTES. */
+  readonly linkCodeTtlMs: number;
+  /** CHAT_HISTORY_DIR: persist per-group history here (unset = memory only). */
+  readonly historyDir: string | null;
+  /** CHAT_HISTORY_TTL_HOURS. */
+  readonly historyTtlMs: number;
+  /** CHAT_HISTORY_MAX_MESSAGES. */
+  readonly historyMaxMessages: number;
+  /** CHAT_MEMBER_RECHECK_SECONDS: roster age allowed before a write. */
+  readonly memberRecheckMs: number;
+  /** CHAT_AUTO_ATTACH_PICTURES. */
+  readonly autoAttachPictures: boolean;
+  /** CHAT_BOARDS: rendered task/calendar/roles images. */
+  readonly boards: boolean;
+  /** CHAT_FFMPEG: binary for voice-note conversion ('off' = never). */
+  readonly ffmpeg: string | null;
+  /** CHAT_ATTACHMENT_CACHE_MINUTES: how long received photos can be replied to. */
+  readonly attachmentCacheMs: number;
+}
+
+export function loadChatConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  /** Per-surface prefix for legacy overrides, e.g. 'SIGNAL'. */
+  surface?: string
+): ChatConfig {
+  const legacyAuto = surface ? env[`${surface}_AUTO_CREATE`] : undefined;
+  const autoRaw = legacyAuto?.trim() ? legacyAuto : env.CHAT_AUTO_CREATE_HOLONS;
+  const ffmpeg = (env.CHAT_FFMPEG ?? 'ffmpeg').trim();
+  return {
+    autoFound: {
+      enabled: flag(autoRaw, false),
+      allowlist: parseIdList(env.CHAT_AUTO_CREATE_ALLOWLIST),
+      perDay: num(env.CHAT_AUTO_CREATE_PER_DAY, DEFAULT_AUTO_FOUND_PER_DAY),
+    },
+    linkCodeTtlMs:
+      num(env.CHAT_LINK_CODE_TTL_MINUTES, LINK_CODE_TTL_MS / 60000, 1) * 60000,
+    historyDir: env.CHAT_HISTORY_DIR?.trim() || null,
+    historyTtlMs:
+      num(env.CHAT_HISTORY_TTL_HOURS, HISTORY_TTL_MS / 3600000, 0.01) * 3600000,
+    historyMaxMessages: Math.floor(
+      num(env.CHAT_HISTORY_MAX_MESSAGES, MAX_HISTORY_MESSAGES, 2)
+    ),
+    memberRecheckMs: num(env.CHAT_MEMBER_RECHECK_SECONDS, 60, 0) * 1000,
+    autoAttachPictures: flag(env.CHAT_AUTO_ATTACH_PICTURES, true),
+    boards: flag(env.CHAT_BOARDS, true),
+    ffmpeg: !ffmpeg || /^(off|false|no|0|none)$/i.test(ffmpeg) ? null : ffmpeg,
+    attachmentCacheMs: num(env.CHAT_ATTACHMENT_CACHE_MINUTES, 30, 0) * 60000,
+  };
+}

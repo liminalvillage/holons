@@ -10,16 +10,25 @@
   // $lib/onboarding) — this view re-reads every few seconds while they
   // walk, so its moves show without a reload.
   //
-  // It is not a tab: while the key is not seated it IS the board (the
-  // layout's `onboardingGate`), and once linked the board opens.
+  // It is not a tab: while the key is not linked it IS the board (core's
+  // joinGate, the layout's `joinPage`), and once linked the board opens.
+  // Asking happens on the walk (`/apply`), never here: a person who has not
+  // asked yet is pointed there, one who just asked is told it was sent, and
+  // one whose request no longer carries the holon's DNA as it is now (an
+  // admin changed it since) is asked to review it — nothing links until
+  // they send it again.
   import { onDestroy } from "svelte";
+  import { page } from "$app/stores";
   import { holonId, holonName, showNotice, standingRecheck } from "$lib/stores";
-  import { currentUser, displayName, isLoggedIn, loginOpen } from "$lib/auth";
-  import { askToJoin } from "$lib/hubmembers";
+  import { isLoggedIn, loginOpen } from "$lib/auth";
+  import { askedHere } from "$lib/hubmembers";
+  import { hrefForPage } from "$lib/tabroute";
+  import Icon from "$lib/components/Icon.svelte";
   import { sessionKeyPub } from "$lib/sessionKey";
   import {
     fieldLabel,
     loadMyOnboarding,
+    myOnboarding,
     previewSteps,
     saveMyProfile,
     tickCard,
@@ -36,8 +45,11 @@
   import { t } from "$lib/i18n";
   import OnboardingSteps from "$lib/components/OnboardingSteps.svelte";
 
+  // The last read, kept in $lib/onboarding (one per holon on screen).
   let mine: MyOnboarding | null = null;
+  $: mine = $myOnboarding?.holon === $holonId ? $myOnboarding.mine : null;
   let busy = false;
+  /** This screen sent the request a moment ago: its record is on the way. */
   let asking = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   /** What the person is typing, per profile field key. */
@@ -50,7 +62,9 @@
     try {
       const next = await loadMyOnboarding(holon);
       if (holon !== $holonId) return;
-      mine = next;
+      myOnboarding.set({ holon, mine: next });
+      asking =
+        (next.state === "none" || next.state === "off") && askedHere(holon);
       if (next.state === "walking") {
         const fill: Record<string, string> = {};
         for (const f of fieldsOf(next)) {
@@ -92,18 +106,28 @@
 
   $: holonLabel = $holonName || $holonId || "";
 
-  async function start() {
-    if (!$holonId || !$currentUser || busy) return;
-    busy = true;
-    try {
-      if (await askToJoin($holonId, displayName($currentUser))) {
-        asking = true;
-        showNotice($t(mine?.state === "off" ? "onb.offAsked" : "onb.asked"));
-      }
-    } finally {
-      busy = false;
-    }
-  }
+  // What follows a request just sent: the holon's steps, when it walks
+  // newcomers through any; otherwise only an admin's answer.
+  $: askedSteps =
+    mine &&
+    (mine.state === "none" || mine.state === "off") &&
+    mine.config.enabled
+      ? previewSteps($holonId ?? "", mine.config, -1)
+      : [];
+
+  $: applyHref = hrefForPage($page.url, "apply");
+  // Their request does not carry the DNA as it is now: nothing links until
+  // they walk the changed parts and send it again (core's mayLink).
+  $: dnaBanner =
+    mine?.state === "walking" &&
+    mine.view.status === "pending" &&
+    (mine.view.blocked === "dna" ||
+      mine.view.dna === "outdated" ||
+      mine.view.dna === "missing")
+      ? mine.view.dna === "missing"
+        ? "missing"
+        : "changed"
+      : null;
 
   async function tick(card: OnboardingCardView) {
     if (mine?.state !== "walking" || busy) return;
@@ -138,6 +162,7 @@
       const fields = cardFields(card);
       await saveMyProfile(
         mine.view,
+        fields,
         Object.fromEntries(
           fields
             .filter((f) => (answers[f.key] ?? "").trim())
@@ -167,12 +192,33 @@
   function typed(key: string, e: Event) {
     answers = {
       ...answers,
-      [key]: (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value,
+      [key]: (
+        e.currentTarget as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | HTMLSelectElement
+      ).value,
     };
     touched.add(key);
   }
 
-  $: if (mine && mine.state !== "none" && mine.state !== "off") asking = false;
+  /** A multi field's picks, as the form holds them (values, comma-joined). */
+  const picks = (key: string): string[] =>
+    (answers[key] ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  function togglePick(key: string, value: string) {
+    const now = picks(key);
+    answers = {
+      ...answers,
+      [key]: (now.includes(value)
+        ? now.filter((v) => v !== value)
+        : [...now, value]
+      ).join(", "),
+    };
+    touched.add(key);
+  }
 </script>
 
 <div class="onboarding">
@@ -193,31 +239,43 @@
       <p class="state">{$t("onb.loading")}</p>
     {:else if mine.state === "linked"}
       <p class="state">{$t("onb.linked", { holon: holonLabel })}</p>
-    {:else if mine.state === "off"}
-      <p class="state">
-        {$t("onb.off", { holon: holonLabel })}
-        <br />
-        <button
-          class="cta"
-          type="button"
-          disabled={busy || asking}
-          on:click={start}
-          >{asking ? $t("onb.offAsked") : $t("onb.offAsk")}</button
-        >
-      </p>
-    {:else if mine.state === "none"}
-      <p class="state">
-        {$t("onb.intro", { holon: holonLabel })}
-        <br />
-        <button
-          class="cta"
-          type="button"
-          disabled={busy || asking}
-          on:click={start}>{asking ? $t("onb.asked") : $t("onb.ask")}</button
-        >
-      </p>
-      <OnboardingSteps steps={previewSteps($holonId ?? "", mine.config, -1)} />
+    {:else if mine.state === "none" || mine.state === "off"}
+      {#if asking}
+        <div class="sent" role="status">
+          <span class="sent__ico" aria-hidden="true"><Icon name="send" /></span>
+          <p>{$t(askedSteps.length ? "walk.sent" : "walk.sentNone")}</p>
+        </div>
+        {#if askedSteps.length}
+          <OnboardingSteps steps={askedSteps} />
+        {/if}
+      {:else}
+        <p class="state">
+          {$t("onb.notAsked", { holon: holonLabel })}
+          <br /><a class="cta" href={applyHref}>{$t("front.apply")}</a>
+        </p>
+      {/if}
     {:else}
+      {#if dnaBanner}
+        <div class="banner" role="status">
+          <span class="banner__ico" aria-hidden="true"
+            ><Icon name="warning" /></span
+          >
+          <div class="banner__text">
+            <p class="banner__title">
+              {$t(dnaBanner === "missing" ? "onb.dnaMissing" : "front.blocked")}
+            </p>
+            <p>
+              {$t(
+                dnaBanner === "missing"
+                  ? "onb.dnaMissingHint"
+                  : "onb.dnaChangedHint",
+                { holon: holonLabel },
+              )}
+            </p>
+          </div>
+          <a class="cta" href={applyHref}>{$t("onb.dnaReview")}</a>
+        </div>
+      {/if}
       <p class="intro">{$t("onb.intro", { holon: holonLabel })}</p>
       <OnboardingSteps steps={mine.view.steps} let:card>
         {#if card.confirm === "admin"}
@@ -240,6 +298,29 @@
                       value={answers[f.key] ?? ""}
                       on:input={(e) => typed(f.key, e)}
                     ></textarea>
+                  {:else if f.type === "choice"}
+                    <select
+                      value={answers[f.key] ?? ""}
+                      on:change={(e) => typed(f.key, e)}
+                    >
+                      <option value=""></option>
+                      {#each f.options ?? [] as o (o.value)}
+                        <option value={o.value}>{o.label}</option>
+                      {/each}
+                    </select>
+                  {:else if f.type === "multi"}
+                    <span class="picks" role="group">
+                      {#each f.options ?? [] as o (o.value)}
+                        <label class="pick">
+                          <input
+                            type="checkbox"
+                            checked={picks(f.key).includes(o.value)}
+                            on:change={() => togglePick(f.key, o.value)}
+                          />
+                          <span>{o.label}</span>
+                        </label>
+                      {/each}
+                    </span>
                   {:else}
                     <input
                       type={INPUT[f.type]}
@@ -344,13 +425,38 @@
     color: var(--ink-soft);
   }
   .profile input,
-  .profile textarea {
+  .profile textarea,
+  .profile select {
     font: inherit;
     padding: 0.55rem 0.7rem;
     border-radius: 10px;
     border: 1px solid var(--ghost);
     background: var(--paper);
     color: var(--ink);
+  }
+  .profile select {
+    min-height: 44px;
+  }
+  .picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .profile label.pick {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--ghost);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .profile label.pick input {
+    padding: 0;
+    width: 1.1rem;
+    height: 1.1rem;
   }
   .cta {
     align-self: flex-start;
@@ -364,5 +470,67 @@
   }
   .cta:disabled {
     opacity: 0.55;
+  }
+  a.cta {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+  .sent {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 1rem 0 0.6rem;
+    text-align: center;
+  }
+  .sent p {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-size: 1.3rem;
+    color: var(--ink);
+  }
+  .sent__ico {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 1.3rem;
+    background: var(--teal-wash);
+    color: var(--teal-ink);
+  }
+  .banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 0.9rem;
+    margin: 0.4rem 0 1rem;
+    padding: 0.9rem 1rem;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--caution) 12%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--caution) 35%, var(--line));
+  }
+  .banner__ico {
+    font-size: 1.3rem;
+    color: var(--caution);
+  }
+  .banner__text {
+    flex: 1 1 14rem;
+    min-width: 0;
+  }
+  .banner__text p {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    color: var(--ink-soft);
+  }
+  .banner__text .banner__title {
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 0.15rem;
+  }
+  .banner .cta {
+    margin-top: 0;
   }
 </style>

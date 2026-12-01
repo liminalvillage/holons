@@ -176,3 +176,20 @@ describe('resolveAction — create and complete', () => {
     expect(other.kind === 'ok' && other.resolved.name === 'task_complete' && other.resolved.completer).toMatchObject({ id: '1', first_name: 'Marco' });
   });
 });
+
+describe('resolveAction — task pictures', () => {
+  const url = 'https://blossom.holons.io/abc.jpg';
+  it('sets a hosted picture on create and update', () => {
+    const c = resolveAction({ name: 'task_create', input: { title: 'Fix the gate', picture: url } }, ctx('add fix the gate with this picture'));
+    expect(c.kind === 'ok' && c.resolved.name === 'task_create' && c.resolved.task.picture).toBe(url);
+    const u = resolveAction({ name: 'task_update', input: { taskId: 'v1', picture: url } }, ctx('add this picture to wash the van'));
+    expect(u.kind === 'ok' && u.resolved.name === 'task_update' && u.resolved.patch).toEqual({ picture: url });
+  });
+
+  it('refuses anything but a hosted http(s) URL', () => {
+    for (const bad of ['data:image/png;base64,AAAA', 'AgACAgQAAyEFAAMBCIaEhgAD', 'ftp://x/y.jpg']) {
+      const r = resolveAction({ name: 'task_update', input: { taskId: 'v1', picture: bad } }, ctx('add this picture to wash the van'));
+      expect(r).toMatchObject({ kind: 'invalid' });
+    }
+  });
+});

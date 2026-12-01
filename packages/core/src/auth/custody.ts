@@ -36,6 +36,8 @@ import {
   IDENTITY_DERIVATION_PREFIX,
   IDENTITY_PROVIDER_CONTEXT,
   SHIFT_COORDINATOR_CONTEXT,
+  SIGNAL_MEMBER_CONTEXT,
+  WHATSAPP_MEMBER_CONTEXT,
   type DerivedNostrKey,
 } from './derive.js';
 
@@ -83,8 +85,40 @@ export interface ServiceSubject {
   subject: ServiceKeyName;
 }
 
-/** Anything a custody derives a key for: a login subject or a service key. */
-export type KeySubject = CustodialSubject | ServiceSubject;
+/**
+ * Chat transports whose group participants the server holds keys for. Not a
+ * login provider: nobody signs in as a WhatsApp or Signal participant, so no
+ * session or signer row names one.
+ */
+export type ChatSurface = 'whatsapp' | 'signal';
+
+export const CHAT_SURFACES: readonly ChatSurface[] = [WHATSAPP_MEMBER_CONTEXT, SIGNAL_MEMBER_CONTEXT] as ChatSurface[];
+
+/**
+ * A chat-group participant as a derivation subject: `subject` is the
+ * transport's stable account id (a WhatsApp LID, else the phone-number user
+ * part; a Signal ACI). It never leaves the server: only the derived pubkey
+ * is written to relays, so no phone number ends up in a signed public event.
+ */
+export interface ChatMemberSubject {
+  provider: ChatSurface;
+  subject: string;
+}
+
+/**
+ * The subject for a chat participant, normalised the one way: trimmed, and a
+ * Signal ACI (a UUID) lower-cased. Throws for an unknown surface or empty id.
+ */
+export function chatMemberSubject(surface: ChatSurface, memberId: string): ChatMemberSubject {
+  if (!CHAT_SURFACES.includes(surface)) throw new Error(`chatMemberSubject: unknown chat surface ${surface}`);
+  let id = String(memberId ?? '').trim();
+  if (surface === 'signal') id = id.toLowerCase();
+  if (!id) throw new Error('chatMemberSubject: a member id is required');
+  return { provider: surface, subject: id };
+}
+
+/** Anything a custody derives a key for: a login subject, a chat participant or a service key. */
+export type KeySubject = CustodialSubject | ChatMemberSubject | ServiceSubject;
 
 /**
  * The FROZEN message a subject's key is derived from (before the counter).
@@ -104,6 +138,9 @@ export function custodialDerivationMessage(s: KeySubject): string {
       return `${IDENTITY_DERIVATION_PREFIX}:email:${s.subject}`;
     case 'oidc':
       return `${IDENTITY_DERIVATION_PREFIX}:oidc:${s.subject}`;
+    case 'whatsapp':
+    case 'signal':
+      return `${IDENTITY_DERIVATION_PREFIX}:${s.provider}:${s.subject}`;
     default:
       throw new Error(`custodialDerivationMessage: unknown provider ${(s as KeySubject).provider}`);
   }

@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+import { describe, expect, it, vi } from 'vitest';
+import type { ChatParticipant } from '@holons/core/sandbox';
+import type { ReplyInput } from './agent.js';
+import { HolosphereChatBindings } from './bindings.js';
+import { ChatSandbox, leavers, type GroupTurn } from './chatSandbox.js';
+import { GroupHistories } from './history.js';
+import { MembershipSync, type MembershipOps } from './membership.js';
+import { memoryStore } from './testing.js';
+
+const ADA: ChatParticipant = { id: 'ada', admin: true, name: 'Ada' };
+const BO: ChatParticipant = { id: 'bo' };
+
+function setup(
+  opts: { autoCreate?: boolean; roles?: Map<string, 'admin' | 'member'> } = {}
+) {
+  const ops: MembershipOps = {
+    botPubkey: 'bot',
+    syncMembersLog: vi.fn(async () => ({
+      founded: true,
+      added: [],
+      removed: [],
+      changed: [],
+    })),
+    removeMember: vi.fn(async () => undefined),
+    members: vi.fn(
+      async () => opts.roles ?? new Map([['bot', 'admin' as const]])
+    ),
+    getProfile: vi.fn(async () => ({})),
+    putProfile: vi.fn(async () => undefined),
+  };
+  const replies: ReplyInput[] = [];
+  const agent = {
+    reply: vi.fn(async (input: ReplyInput) => {
+      replies.push(input);
+      return { text: `ok ${input.holonId}`, images: [] };
+    }),
+  };
+  const bindings = new HolosphereChatBindings(memoryStore(), 'signal');
+  let n = 0;
+  const sandbox = new ChatSandbox({
+    provider: 'signal',
+    surface: 'Signal',
+    autoCreate: opts.autoCreate ?? true,
+    bindings,
+    histories: new GroupHistories(),
+    membership: new MembershipSync(ops, id => `key-${id}`),
+    agent,
+    createHolon: vi.fn(async () => `holon_${++n}`),
+  });
+  return { sandbox, ops, replies, agent, bindings };
+}
+
+const turn = (over: Partial<GroupTurn> = {}): GroupTurn => ({
+  chatId: 'g1',
+  chatName: 'Orto',
+  participants: [ADA, BO],
+  participant: BO,
+  isOperator: false,
+  text: 'add a task',
+  ...over,
+});
+
+describe('ChatSandbox', () => {
+  it('founds a holon on first contact and runs the agent as the sender', async () => {
+    const t = setup();
+    const reply = await t.sandbox.handleGroupMessage(
+      turn({ senderName: 'Bo B' })
+    );
+    expect(reply).toEqual({ text: 'ok holon_1', images: [] });
+    expect(t.replies[0]).toMatchObject({
+      chatId: 'g1',
+      holonId: 'holon_1',
+      actor: { id: 'key-bo', name: 'Bo B', isAdmin: false },
+    });
+    expect((await t.bindings.get('g1'))?.provider).toBe('signal');
+    await new Promise(r => setTimeout(r, 0));
+    expect(t.ops.syncMembersLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers commands without the agent, plain on Signal', async () => {
+    const t = setup();
+    const help = await t.sandbox.handleGroupMessage(turn({ text: '/help' }));
+    expect(help?.text).toMatch(/\/link <holon id>/);
+    expect(help?.text).not.toMatch(/\*/);
+    expect(t.agent.reply).not.toHaveBeenCalled();
+    const link = await t.sandbox.handleGroupMessage(
+      turn({ text: '/link holon_x' })
+    );
+    expect(link?.text).toMatch(/Only a group admin/);
+    const deny = await t.sandbox.handleGroupMessage(
+      turn({ text: '/link holon_x', participant: ADA })
+    );
+    expect(deny?.text).toMatch(/your Signal key/);
+  });
+
+  it('links for a holon admin', async () => {
+    const t = setup({
+      roles: new Map([
+        ['bot', 'admin'],
+        ['key-ada', 'admin'],
+      ]),
+    });
+    const out = await t.sandbox.handleGroupMessage(
+      turn({ text: '/link holon_x', participant: ADA })
+    );
+    expect(out?.text).toMatch(/holon_x/);
+    expect(await t.bindings.get('g1')).toMatchObject({
+      holonId: 'holon_x',
+      mode: 'linked',
+      boundBy: 'key-ada',
+    });
+  });
+
+  it('transcribes voice notes or asks for text', async () => {
+    const t = setup();
+    const ask = await t.sandbox.handleGroupMessage(
+      turn({ text: '', voice: async () => null })
+    );
+    expect(ask?.text).toMatch(/write it as text/);
+    await t.sandbox.handleGroupMessage(
+      turn({ text: '', voice: async () => 'buy bread' })
+    );
+    expect(t.replies[0].text).toBe('buy bread');
+  });
+
+  it('passes photos, and stays silent with nothing to do', async () => {
+    const t = setup();
+    await t.sandbox.handleGroupMessage(
+      turn({
+        text: '',
+        pictures: async () => [{ url: 'https://blossom.holons.io/a.jpg' }],
+      })
+    );
+    expect(t.replies[0]).toMatchObject({
+      text: '',
+      pictures: [{ url: 'https://blossom.holons.io/a.jpg' }],
+    });
+    expect(
+      await t.sandbox.handleGroupMessage(
+        turn({ text: '', pictures: async () => [] })
+      )
+    ).toBeNull();
+  });
+
+  it('without auto-create, asks for a link', async () => {
+    const t = setup({ autoCreate: false });
+    const out = await t.sandbox.handleGroupMessage(turn());
+    expect(out?.text).toMatch(/not linked/);
+  });
+
+  it('unseats leavers and lists bindings for operators', async () => {
+    const t = setup();
+    await t.sandbox.handleGroupMessage(turn());
+    (t.ops.members as ReturnType<typeof vi.fn>).mockResolvedValue(
+      new Map([
+        ['bot', 'admin'],
+        ['key-bo', 'member'],
+      ])
+    );
+    await t.sandbox.participantsLeft('g1', [BO]);
+    expect(t.ops.removeMember).toHaveBeenCalledWith('holon_1', 'key-bo');
+    expect(await t.sandbox.operatorMessage('groups')).toMatch(/Orto → holon_1/);
+    expect(await t.sandbox.operatorMessage('hi')).toMatch(/groups/);
+  });
+
+  it('finds leavers by id or alias', () => {
+    expect(
+      leavers([ADA, BO, { id: 'c', aliases: ['c2'] }], [ADA, { id: 'c2' }])
+    ).toEqual([BO]);
+  });
+});

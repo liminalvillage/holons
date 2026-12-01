@@ -61,18 +61,15 @@
     resolveCssColor,
     setHolonColor,
   } from "$lib/palette";
-  import { currentUser, displayName, isLoggedIn, loginOpen } from "$lib/auth";
+  import { currentUser, isLoggedIn, loginOpen } from "$lib/auth";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/stores";
+  import { hrefForPage } from "$lib/tabroute";
   import { sessionKeyPub } from "$lib/sessionKey";
   import { invalidateName, nameOf, primeNames } from "$lib/names";
   import { shortId } from "@holons/core/identity";
-  import {
-    askToJoin,
-    dismissJoin,
-    seat,
-    unseat,
-    watchRequests,
-    type JoinRequest,
-  } from "$lib/hubmembers";
+  import { seat, unseat, type ReadiedRequest } from "$lib/hubmembers";
+  import { dismissJoinAsk, joinAsks, settleJoinAsk } from "$lib/joinasks";
   import { nameBoard, segmentFor } from "$lib/dock";
   import {
     answerFedRequest,
@@ -90,6 +87,8 @@
   } from "$lib/onboarding";
   import FederationLens from "./FederationLens.svelte";
   import OnboardingEditor from "./OnboardingEditor.svelte";
+  import DnaEditor from "./DnaEditor.svelte";
+  import { READINESS_LABEL, readinessWarns } from "$lib/dna";
   import { isHolonId, isTelegramChatId } from "@holons/core/protocol";
   import { keyLoginOffered } from "$lib/login/providers";
   import { linkedTelegramChats, type LinkRecord } from "@holons/core/linking";
@@ -99,6 +98,7 @@
   import { onDestroy } from "svelte";
   import { getHolosphere } from "$lib/holosphere";
   import {
+    may,
     resolveHolonAuthority,
     writeAcceptance,
     type HolonAuthority,
@@ -165,10 +165,11 @@
   let hubRole: "admin" | "member" | null = null;
   let keyDraft = "";
   let keyBusy = false;
-  // Keys asking to be seated (NIP-29 join requests), watched while this
-  // panel is open and the adopted key is an ambassador of a key-founded hub.
-  let joinRequests: JoinRequest[] = [];
-  let stopRequests: (() => void) | null = null;
+  // Keys asking to be seated (NIP-29 join requests): the layout follows
+  // them for a key that is an ambassador of the hub ($lib/joinasks), so the gear can say
+  // someone is waiting before this panel is ever opened.
+  let joinRequests: ReadiedRequest[] = [];
+  $: joinRequests = hubRole === "admin" && keyed($holonId) ? $joinAsks : [];
   let inviteCopied = false;
   // Hubs that seat members by key: founded from a screen, or born in
   // Telegram (its bot founds the signed log). A person's own holon and a
@@ -180,21 +181,13 @@
   // since the layout last asked shows without a reload. The ask is a
   // kind-9021 signed by the key — that signature is the proof of holding
   // it; nothing else is challenged.
-  let askBusy = false;
-  let asked = new Set<string>();
-  async function askSeat() {
-    if (!$holonId || !$currentUser || !$sessionKeyPub || askBusy) return;
-    askBusy = true;
-    try {
-      if (await askToJoin($holonId, displayName($currentUser))) {
-        asked = new Set(asked).add(`${$holonId}|${$sessionKeyPub}`);
-        showNotice(tr("menu.linkAsked"));
-      }
-    } finally {
-      askBusy = false;
-    }
+  // Asking goes through the holon's walk: read and agree to its DNA, then
+  // sign the request there.
+  function askSeat() {
+    if (!$holonId) return;
+    settingsOpen.set(false);
+    void goto(hrefForPage($page.url, "apply"));
   }
-  $: askedHere = !!$holonId && asked.has(`${$holonId}|${$sessionKeyPub ?? ""}`);
 
   // Linking this key to the person's Telegram account: the proof is signed
   // and published here, Telegram only taps. The link stays shown until the
@@ -249,7 +242,6 @@
     $holonId && typeof location !== "undefined"
       ? `${publicOrigin()}/${encodeURIComponent(segmentFor($holonId))}`
       : "";
-  onDestroy(() => stopRequests?.());
   $: void loadPrivacy($holonId, $isLoggedIn, $sessionKeyPub);
 
   async function loadPrivacy(
@@ -328,6 +320,8 @@
   let onbPeople: OnboardingView[] = [];
   let onbBusy = false;
   let onbEditing = false;
+  // The holon's DNA (@holons/core/dna): its genes, edited by its admins.
+  let dnaEditing = false;
   async function loadOnb(id: string) {
     try {
       const { config, people } = await loadOnboardingAmbassador(id);
@@ -368,17 +362,11 @@
     );
 
   function watchJoins(id: string, role: "admin" | "member" | null) {
-    stopRequests?.();
-    stopRequests = null;
-    joinRequests = [];
     onbConfig = null;
     onbPeople = [];
     onbEditing = false;
     if (role !== "admin" || !keyed(id)) return;
     void loadOnb(id);
-    stopRequests = watchRequests(id, (r) => {
-      if (id === $holonId) joinRequests = r;
-    });
   }
 
   // Federation requests other holons' ambassadors made of this one (the store
@@ -422,13 +410,13 @@
     }
   }
 
-  async function approve(req: JoinRequest) {
+  async function approve(req: ReadiedRequest) {
     if (!$holonId || keyBusy) return;
     keyBusy = true;
     try {
       const pub = await seat($holonId, req.pubkey, "member", req.reason);
       hubKeys = new Map(hubKeys).set(pub, "member");
-      joinRequests = joinRequests.filter((r) => r.pubkey !== pub);
+      settleJoinAsk(pub);
     } catch (err) {
       showNotice(tr("members.failed", { reason: reasonOf(err) }));
     } finally {
@@ -436,10 +424,9 @@
     }
   }
 
-  function decline(req: JoinRequest) {
+  function decline(req: ReadiedRequest) {
     if (!$holonId) return;
-    dismissJoin($holonId, req.pubkey);
-    joinRequests = joinRequests.filter((r) => r.pubkey !== req.pubkey);
+    dismissJoinAsk($holonId, req.pubkey);
   }
 
   async function copyInvite() {
@@ -982,6 +969,26 @@
       {/if}
     </div>
 
+    {#if $isLoggedIn && may($standing, "dna")}
+      <!-- The DNA: what people read, and agree to, before they join. Only
+           whoever the holon's authority counts as an admin edits it. -->
+      <div class="field">
+        {$t("dnaEdit.row")}
+        <span class="sub">{$t("dnaEdit.rowSub")}</span>
+        <div>
+          <button
+            type="button"
+            class="found ghost"
+            on:click={() => (dnaEditing = true)}
+            ><Icon name="dna" /> {$t("dnaEdit.open")}</button
+          >
+        </div>
+      </div>
+      {#if dnaEditing && $holonId}
+        <DnaEditor holon={$holonId} on:close={() => (dnaEditing = false)} />
+      {/if}
+    {/if}
+
     {#if $holonId && $fedRequests.length}
       <!-- Other holons asking to federate with this one. Each holon's ambassadors
            set only their own half of a link; accepting writes ours. -->
@@ -1124,26 +1131,10 @@
                 </button>
               {/if}
             {/if}
-            {#if askedHere}
-              <p class="hex-note">
-                {$t(
-                  ($holonId ?? "").startsWith("-") &&
-                    isTelegramChatId($holonId ?? "")
-                    ? "members.askedTelegram"
-                    : "members.asked",
-                )}
-              </p>
-            {:else}
-              <button
-                type="button"
-                class="found"
-                disabled={askBusy}
-                on:click={askSeat}
-              >
-                <Icon name="key" />
-                {$t("members.linkMe")}
-              </button>
-            {/if}
+            <button type="button" class="found" on:click={askSeat}>
+              <Icon name="key" />
+              {$t("members.linkMe")}
+            </button>
           {:else if $writeStanding === "held" && keyLoginOffered()}
             <p class="hex-note warn">{$t("members.youNoKey")}</p>
             <button
@@ -1269,7 +1260,13 @@
                             view.steps.find((st) => st.id === view.step)
                               ?.title ?? "",
                         })}</span
-                      ></span
+                      >{#if READINESS_LABEL[view.dna]}<span
+                          class="ready"
+                          class:warn={readinessWarns(view.dna)}
+                          >{$t(
+                            READINESS_LABEL[view.dna] ?? "ready.missing",
+                          )}</span
+                        >{/if}</span
                     >
                     <div class="map-lanes">
                       {#each openAmbassadorCards(view) as card (card.id)}
@@ -1297,7 +1294,13 @@
                   <span class="map-lens key-label" title={req.pubkey}
                     >{req.reason.trim() || $nameOf(req.pubkey)}<span
                       class="shared">{shortId(req.pubkey)}</span
-                    ></span
+                    >{#if READINESS_LABEL[req.readiness]}<span
+                        class="ready"
+                        class:warn={readinessWarns(req.readiness)}
+                        >{$t(
+                          READINESS_LABEL[req.readiness] ?? "ready.missing",
+                        )}</span
+                      >{/if}</span
                   >
                   <div class="map-lanes">
                     <button
@@ -1703,6 +1706,23 @@
     opacity: 0.7;
   }
   .hex-note.warn {
+    color: var(--caution);
+  }
+  /* Where a request stands on the holon's DNA (core joinReadiness): an
+     admin may still link by hand, but sees it first. */
+  .map-lens .ready {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.72em;
+    font-weight: 600;
+    background: var(--teal-wash);
+    color: var(--ink);
+    vertical-align: 0.1em;
+  }
+  .map-lens .ready.warn {
+    background: color-mix(in srgb, var(--caution) 14%, var(--card));
     color: var(--caution);
   }
   .hex-note {
