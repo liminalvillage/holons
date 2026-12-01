@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { words } from '$lib/vocabulary';
     import { createEventDispatcher, onMount, getContext } from "svelte";
     import { fade, slide } from "svelte/transition";
@@ -7,6 +7,7 @@
     import { nameMap, resolvedName, resolvedInitials } from '$lib/stores/nameResolver';
     import { shortId } from '@holons/core/identity';
     import DisplayName from './shared/DisplayName.svelte';
+    import ModerationActions from './moderation/ModerationActions.svelte';
     import { REAAggregator, ZERO_USER_AGGREGATES, type UserAggregates } from "@holons/core/scoring";
     import { classifyMarketItem } from "@holons/core/tasks";
     import { getEventStore } from "../lib/rea/eventStore";
@@ -544,10 +545,10 @@
         {:else if user}
             <!-- Header -->
             <div class="bg-gradient-to-r from-gray-700 to-gray-600 px-8 py-6">
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center space-x-4">
                         <img
-                            src={`${API_BASE}/api/avatar?user_id=${user.id}`}
+                            src={avatarUrl(user.id)}
                             alt={resolvedName(user.id, $nameMap, user)}
                             class="w-16 h-16 rounded-full object-cover border-2 border-gray-300"
                             on:error={(e) => {
@@ -566,7 +567,8 @@
                             <p class="text-gray-400 text-sm">{shortId(user.id ?? '')}</p>
                         </div>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center justify-end gap-2">
+                        <ModerationActions person={user.id ? String(user.id) : userId} personName={resolvedName(user.id, $nameMap, user)} compact ondone={closeModal} />
                         <button
                             on:click={exportJSON}
                             disabled={!activityLoaded || activity.length === 0}

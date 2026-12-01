@@ -3,6 +3,7 @@
     import { createEdgeScroll } from '$lib/util/edgeScroll';
     import type { HoloSphere } from "holosphere";
     import { ID } from "../dashboard/store";
+    import { moderation, moderateMap } from "$lib/stores/moderation";
     import Timeline from './Timeline.svelte';
     import CalendarSettings from './CalendarSettings.svelte';
     import { formatDate } from "../utils/date";
@@ -252,7 +253,8 @@
         const e = new Date(); e.setMonth(e.getMonth() + 18);
         return { start: s, end: e };
     })();
-    $: allExpandedTaskEntries = expandTasks(tasks, expansionWindow.start, expansionWindow.end);
+    // Without cards by people the viewer blocked or reported (core/moderation).
+    $: allExpandedTaskEntries = expandTasks(moderateMap(tasks, $moderation, $ID ?? '', 'quests'), expansionWindow.start, expansionWindow.end);
     $: expandedTaskEntries = searchNeedle
         ? allExpandedTaskEntries.filter((e) =>
               matchesSearch(searchNeedle, e.task.title, e.task.name, e.task.category, e.task.description))

@@ -16,6 +16,9 @@
     type LinkRecord,
   } from '@holons/core/linking';
   import { telegramDeepLinks } from '@holons/core/claims';
+  import BlockedPeople from './moderation/BlockedPeople.svelte';
+  import { T as MT } from '$lib/moderationText';
+  import { SUPPORT_EMAIL, supportMailto } from '$lib/support';
   import { isHolonId, isTelegramChatId } from '@holons/core/protocol';
   import { signerFromSecretKey, writeAcceptance } from '@holons/core/holosphere';
   import { nostrPrivateKey } from '$lib/stores/nostr';
@@ -757,6 +760,19 @@
             </div>
           </section>
 
+          <!-- Blocked people (the signed-in person's own list, not this holon's) -->
+          <section class="settings-section" aria-labelledby="blocked-people-title">
+            <h3 id="blocked-people-title" class="settings-section__title">{MT.blockedPeople} <span class="settings-section__hint">only you</span></h3>
+            <BlockedPeople />
+          </section>
+
+          <!-- Contact -->
+          <section class="settings-section" aria-labelledby="contact-title">
+            <h3 id="contact-title" class="settings-section__title">{MT.contact}</h3>
+            <p class="contact-hint">{MT.contactHint}</p>
+            <a class="btn btn--outline contact-link" href={supportMailto()}>{MT.contactButton} · {SUPPORT_EMAIL}</a>
+          </section>
+
         {:else if activeTab === 'purpose'}
           <!-- Purpose -->
           <section class="settings-section">
@@ -1201,6 +1217,19 @@
     font-size: 0.7rem;
     color: var(--color-text-muted, var(--color-text-muted));
     font-weight: 400;
+  }
+
+  .contact-hint {
+    font-size: 0.85rem;
+    color: var(--color-text-secondary);
+    margin: 0;
+  }
+
+  .contact-link {
+    min-height: 44px;
+    margin-top: 0.5rem;
+    white-space: normal;
+    text-align: center;
   }
 
   .settings-field__readonly {

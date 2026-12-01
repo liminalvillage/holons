@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { nn } from '$lib/vocabulary';
 	import { onMount, getContext } from "svelte";
 	import { ID } from "../dashboard/store";
@@ -740,7 +740,7 @@
 								<span class="user-chip">
 									<img
 										class="user-avatar"
-										src={`${API_BASE}/api/avatar?user_id=${user.id}`}
+										src={avatarUrl(user.id)}
 										alt=""
 										loading="lazy"
 										onerror={onAvatarError}
@@ -789,7 +789,7 @@
 									<span class="user-chip">
 										<img
 											class="user-avatar"
-											src={`${API_BASE}/api/avatar?user_id=${expense.paidBy}`}
+											src={avatarUrl(expense.paidBy)}
 											alt=""
 											loading="lazy"
 											onerror={onAvatarError}
@@ -804,7 +804,7 @@
 										<span class="user-chip">
 											<img
 												class="user-avatar user-avatar--sm"
-												src={`${API_BASE}/api/avatar?user_id=${id}`}
+												src={avatarUrl(id)}
 												alt=""
 												loading="lazy"
 												onerror={onAvatarError}
@@ -925,7 +925,7 @@
 								/>
 								<img
 									class="w-5 h-5 rounded-full object-cover"
-									src={`${API_BASE}/api/avatar?user_id=${user.id}`}
+									src={avatarUrl(user.id)}
 									alt=""
 									loading="lazy"
 									onerror={onAvatarError}

@@ -13,6 +13,7 @@
 	import BrowserPanel from './browser/BrowserPanel.svelte';
 	import RouteTransition from '../components/RouteTransition.svelte';
 	import WriteNotificationToast from '../components/WriteNotificationToast.svelte';
+	import ModerationToast from '../components/moderation/ModerationToast.svelte';
 	import OfflineBanner from '../components/OfflineBanner.svelte';
 	import BetaDisclaimer from '../components/BetaDisclaimer.svelte';
 	import FeedbackButton from '../components/FeedbackButton.svelte';
@@ -171,6 +172,7 @@
 
 		<!-- Write permission denied notifications -->
 		<WriteNotificationToast />
+		<ModerationToast />
 
 		<!-- Always-on feedback shortcut — links out to the @HolonicDAO TG -->
 		<FeedbackButton />

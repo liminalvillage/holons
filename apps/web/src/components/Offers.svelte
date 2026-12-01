@@ -27,6 +27,7 @@
   import { telegramUser } from "$lib/stores/telegram";
   import { nostrPublicKey } from "$lib/stores/nostr";
   import { showFederated } from "$lib/stores/lensFilters";
+  import { moderate, moderation } from "$lib/stores/moderation";
   import { awaitName, nameMap, resolvedName } from "$lib/stores/nameResolver";
   import { loadFilters, saveFilters } from "$lib/util/persistedFilters";
   import { notifyWriteDenied } from "$lib/stores/writeNotifications";
@@ -261,8 +262,10 @@
   // ── Derivations ─────────────────────────────────────────────────────────
   $: self = getSelfInitiator();
   $: viewerId = self?.id ?? ($telegramUser ? String($telegramUser.id) : $nostrPublicKey ? String($nostrPublicKey) : null);
+  // Without cards by people the viewer blocked or reported (core/moderation).
+  $: shownQuests = moderate(quests, $moderation, holonID, "quests");
   $: board = holonID
-    ? buildOfferBoard({ holonId: holonID, viewerId, scale, quests, cell, partners: partnerGraph, hexOf })
+    ? buildOfferBoard({ holonId: holonID, viewerId, scale, quests: shownQuests, cell, partners: partnerGraph, hexOf })
     : null;
   $: supplyGroups = board ? groupByCategory(board.supply) : [];
   $: autoCards = board ? board.supply.filter((c) => c.own && c.auto) : [];

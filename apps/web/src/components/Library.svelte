@@ -8,6 +8,8 @@
     import { awaitName, resolveHologramSource, nameMap, resolveName, resolvedName, extractHolonIdFromSoul, buildHologramLink } from "$lib/stores/nameResolver";
     import { goto } from "$app/navigation";
     import { showFederated, showHolograms, passesLensFilters } from "$lib/stores/lensFilters";
+    import { moderation, moderateMap } from "$lib/stores/moderation";
+    import ModerationActions from "./moderation/ModerationActions.svelte";
     import SourceBadge from "./shared/SourceBadge.svelte";
     import PublishToFederationButton from "./shared/PublishToFederationButton.svelte";
     import TitleBar from "./shared/TitleBar.svelte";
@@ -75,7 +77,8 @@
     let currentUserId: string = '';
     let currentUsername: string = '';
 
-    $: libraryItems = Object.entries(store);
+    // Without items by people the viewer blocked or reported (core/moderation).
+    $: libraryItems = Object.entries(moderateMap(store, $moderation, holonID, 'library'));
     $: filteredItems = libraryItems.filter(([_, item]: [string, any]) => {
         if (item._deleted) return false;
         if (!passesLensFilters(item, $showHolograms, $showFederated)) return false;
@@ -1693,8 +1696,9 @@
                     </div>
                 </div>
 
-                <div class="flex justify-between gap-3 pt-6">
-                    <div>
+                <div class="flex flex-wrap justify-between gap-3 pt-6">
+                    <div class="flex flex-wrap gap-2">
+                        <ModerationActions record={selectedItem} holon={holonID} lens="library" compact ondone={() => { showItemDetail = false; selectedItem = null; }} />
                         {#if selectedItem && selectedItem.createdBy === currentUserId && detailBookings.length === 0}
                             <button
                                 type="button"

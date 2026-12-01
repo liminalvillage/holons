@@ -28,6 +28,7 @@
   import {
     holonId,
     rawQuests,
+    viewQuests,
     partnerNames,
     rotationHold,
     offersViewMode,
@@ -266,7 +267,7 @@
         holonId: hid,
         viewerId,
         scale: activeScale,
-        quests: $rawQuests,
+        quests: $viewQuests,
         cell,
         partners: partnerGraph,
         hexOf,

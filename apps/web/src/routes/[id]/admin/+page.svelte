@@ -4,6 +4,7 @@
   import { page } from '$app/stores';
   import { ID } from '../../../dashboard/store';
   import OrgAdmin from '../../../components/admin/OrgAdmin.svelte';
+  import ReportsPanel from '../../../components/moderation/ReportsPanel.svelte';
 
   $effect(() => {
     const id = $page.params.id;
@@ -17,4 +18,12 @@
 
 {#key $page.params.id}
   <OrgAdmin holonId={$page.params.id ?? ''} />
+  <!-- Reports about content in this space: any holon, organization or not. -->
+  <div class="reports-wrap">
+    <ReportsPanel holonId={$page.params.id ?? ''} />
+  </div>
 {/key}
+
+<style>
+  .reports-wrap { max-width: 64rem; margin: 0 auto; padding: 0 1rem 1rem; }
+</style>

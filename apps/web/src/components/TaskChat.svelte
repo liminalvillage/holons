@@ -10,6 +10,7 @@
     import type { HoloSphere } from "holosphere";
     import { may, writeAcceptance } from "@holons/core/holosphere";
     import {
+        TASKCHAT_LENS,
         sendTaskChatMessage,
         taskChatAvailable,
         watchTaskChat,
@@ -18,11 +19,14 @@
     } from "@holons/core/tasks";
     import { nostrPublicKey } from "../lib/stores/nostr";
     import { nameMap, resolvedName, resolveNames } from "$lib/stores/nameResolver";
+    import { moderate, moderation } from "$lib/stores/moderation";
 
     export let holosphere: HoloSphere;
     export let ref: TaskRef;
 
     let messages: TaskChatMessage[] = [];
+    // Without messages by people the viewer blocked (core/moderation).
+    $: shown = moderate(messages, $moderation, ref.holon, TASKCHAT_LENS);
     let loaded = false;
     let available = true;
     let canPost = false;
@@ -79,10 +83,10 @@
         <p class="text-gray-400">Private tasks have no chat yet.</p>
     {:else}
         <div class="max-h-60 overflow-y-auto space-y-1" role="log" aria-live="polite" bind:this={log}>
-            {#if loaded && messages.length === 0}
+            {#if loaded && shown.length === 0}
                 <p class="text-gray-400">No messages yet.</p>
             {/if}
-            {#each messages as m (m.id)}
+            {#each shown as m (m.id)}
                 {@const mine = !!$nostrPublicKey && m.author === $nostrPublicKey}
                 <div class="flex flex-col {mine ? 'items-end' : 'items-start'}">
                     <div class="max-w-[90%] rounded px-2 py-1 whitespace-pre-wrap break-words {mine ? 'bg-teal-600/40' : 'bg-gray-700'}">

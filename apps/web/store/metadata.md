@@ -91,7 +91,7 @@ Expected rating 4+. Suggested answers (TODO: a human confirms):
 
 - No violence, sexual content, profanity, gambling, horror, drugs, or medical content.
 - Unrestricted web access: No (the app shows the organisation's own records).
-- User-generated content: Yes. Members write tasks, comments and names that other members of the same organisation see. It is not public, and admins can remove members. Apple may ask how objectionable content is reported (TODO: describe the report or contact path).
+- User-generated content: Yes. Members write tasks, comments and names that other members of the same organisation see. It is not public. Every card from someone else can be reported and its author blocked, and the organisation's ambassadors (admins) answer reports and can remove the content and its author (see App Review notes).
 - Messaging between users: the in-app feedback button opens Telegram outside the app (TODO: confirm it stays in the iOS build).
 - Contests, location: none, apart from optional map and place fields.
 
@@ -99,13 +99,20 @@ Expected rating 4+. Suggested answers (TODO: a human confirms):
 
 - Holons is a workspace for organisations, so most of the app needs a signed-in member of an organisation.
 - Sign-in: "Email me a sign-in link" sends a one-time link. TODO: create a review organisation with sample data on the production tenant and a reviewer account, and give Apple the sign-in route that works without a real inbox (for example a reviewer email address whose inbox the team monitors and forwards, or a test single-sign-on account). Never reuse a real member's account.
+- Objectionable content (guideline 1.2), all in the app:
+  - Report: open any card someone else wrote (a task or event, an item in the Library, an offer or request, an announcement) and tap "Report". Pick a reason (spam, harassment or hate, sexual content, violence, something illegal, something else), add an optional note, and send. The card disappears from the reporter's view at once and a confirmation shows. Your own cards have no Report button.
+  - Block: "Block person" sits next to Report on every card and in a member's profile. After a plain confirmation ("You won't see their posts … They won't know"), everything that person wrote, and their face on other cards, leaves the blocker's views immediately. Blocked people are listed under Settings → General → "Blocked people", each with "Unblock". The list is kept in the person's own space, not shared.
+  - Acting on reports: Admin → "Reports" lists the open reports of the organisation (reason, note, the card's title with a link, who reported, when), with "Dismiss", "Remove content" and "Remove and block author". Only an ambassador's (admin's) answer counts; for everyone else the buttons are greyed out with the reason. "Show settled reports" shows the history. TODO: commit to a response time (Apple expects reports to be acted on within 24 hours) and name who on the team watches it.
+  - Contact: Settings → General → "Contact / Report a problem" opens an email to the support address (TODO: confirm the address in `src/lib/support.ts`, currently support@holons.io).
 - Sample data in the screenshots and videos is fictional ("Northwind Commons", invented members). It was captured from a local instance that is not production.
 - No in-app purchases. TODO: if Business plans are sold, state how billing works (outside the app, for organisations) and check guideline 3.1.3.
 - Encryption: the app uses standard encryption (TLS, NIP-44 record sealing). TODO: answer the export compliance question. It is usually "exempt: standard encryption", but confirm it.
 
 ### App Privacy (App Store) and Data safety (Google Play): TODO, a human completes
 
-Collected and linked to the user: email address (sign-in), name and profile (shown to members), user content (tasks, expenses, roles, lists), identifiers (a public key per member). Not used for tracking. Pictures are uploaded only when a member attaches one. Records are encrypted in transit and sealed at rest on the organisation's relay.
+Collected and linked to the user, for app functionality only: email address (sign-in), name and profile (shown to members), user content (tasks, expenses, roles, lists), identifiers (a public key per member), photos (uploaded only when a member attaches one), coarse location (only when a member places a holon on the map). Collected and not linked: audio, sent to a speech service only while the voice assistant is on, and not kept. Not used for tracking, no ads. Records are encrypted in transit and sealed at rest on the organisation's relay.
+
+The same list is in the iOS privacy manifest (`ios/App/App/PrivacyInfo.xcprivacy`); change both together. The app offers no passkey sign-in (see the passkey note in `src/lib/auth/passkey.ts`).
 
 ### Screenshots (store/screenshots)
 

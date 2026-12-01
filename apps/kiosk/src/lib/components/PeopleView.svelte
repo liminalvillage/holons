@@ -53,6 +53,10 @@
   } from "$lib/labelplace";
   import { avatarUrl, hideImg, showImg } from "./Avatars.svelte";
   import { t } from "$lib/i18n";
+  import { isBlocked } from "@holons/core/moderation";
+  import { moderation } from "$lib/stores";
+  import { askBlock } from "$lib/moderation";
+  import { currentUser } from "$lib/auth";
   import Icon from "./Icon.svelte";
 
   /** The hubs that count — the dock's. */
@@ -84,7 +88,9 @@
   $: hubName = new Map(hubs.map((h) => [h.id, h.name]));
   $: docked = $dockPeople.people
     .map((p) => ({ ...p, holons: p.holons.filter((h) => hubName.has(h)) }))
-    .filter((p) => p.holons.length > 0);
+    .filter((p) => p.holons.length > 0)
+    // Someone this person blocked is not drawn at all (their screen only).
+    .filter((p) => !p.ids.some((id) => isBlocked($moderation, id)));
   // A person by name (with all their hubs) or a hub by name (its members,
   // on that ground only) — lib/dockpeople `filterPeople`.
   $: found = (void $names, filterPeople(docked, hubs, query, $nameOf));
@@ -655,6 +661,19 @@
           </li>
         {/each}
       </ul>
+      {#if !$currentUser || String($currentUser.id).toLowerCase() !== pick.id.toLowerCase()}
+        <button
+          type="button"
+          class="row block"
+          data-testid="block-person"
+          on:click={() => pick && askBlock(pick.id, $nameOf(pick.id))}
+        >
+          <span class="bicon" aria-hidden="true"><Icon name="block" /></span>
+          <span class="label"
+            >{$t("mod.blockPerson", { name: $nameOf(pick.id) })}</span
+          >
+        </button>
+      {/if}
     </div>
   {/if}
 </section>
@@ -944,6 +963,16 @@
   }
   .row:active {
     opacity: 0.7;
+  }
+  .row.block {
+    border-top: 1px solid var(--line);
+    color: var(--danger);
+  }
+  .bicon {
+    flex: none;
+    display: inline-flex;
+    width: 0.75rem;
+    justify-content: center;
   }
   .dot {
     flex: none;

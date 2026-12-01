@@ -64,7 +64,7 @@ SPEAK TO IT
 Hold the microphone and ask, or dictate a new task. Changes the voice assistant proposes wait in a review drawer until you apply them.
 
 OPEN AND YOURS
-Sign in with Telegram, a Nostr key, a passkey or an Ethereum wallet. Every change is signed and published as open Nostr events, so your hub's data is not locked in one app. Free software under the AGPL.
+Sign in with Telegram, a Nostr key or an Ethereum wallet. Every change is signed and published as open Nostr events, so your hub's data is not locked in one app. Free software under the AGPL.
 
 Also: English, Italiano, Español · light and dark themes that follow sunset · works offline once loaded.
 
@@ -95,7 +95,7 @@ Primary: Productivity · Secondary: Social Networking (alternative: Lifestyle)
 Expected 12+ in the current questionnaire, driven by user-generated content (TODO: confirm when filling it in):
 
 - Unrestricted web access: No (TODO confirm: the app opens external links, such as a hub's dashboard, OpenCollective, or Telegram, in the system browser).
-- User-generated content: Yes. Members post tasks, events, offers, needs and free text visible to their hub and to linked hubs. Apple requires, for UGC apps: a way to report objectionable content, a way to block abusive users, and a published contact. TODO: confirm what the app offers today (a hub can hide a federated card from its board; there is no in-app report or block flow yet) and add what is missing before review.
+- User-generated content: Yes. Members post tasks, events, offers, needs and free text visible to their hub and to linked hubs. The app has the safeguards Apple asks for: report a card, block a person, filtering, and a published contact (see the Review notes for where each one lives).
 - No violence, gambling, medical or mature themes.
 - Messaging: tasks have a chat (`TaskChat`). TODO confirm that it counts as user-to-user communication in the questionnaire.
 
@@ -103,11 +103,13 @@ Expected 12+ in the current questionnaire, driven by user-generated content (TOD
 
 TODO: review with whoever writes the privacy policy.
 
-- Identifiers: the member's public key / Telegram user id (linked to the user, used for app functionality).
-- Name: first name and last-name initial shown to the hub (from Telegram or the profile).
-- User content: tasks, events, offers, expenses, photos uploaded to the hub (published as Nostr events to public relays; describe this plainly).
-- Audio: voice input is sent to a speech-to-text service only while the microphone is held; spoken replies come from a text-to-speech service.
-- Location: optional, only for the theme's sunset time and the map (kept on device), and when a member places an offer or a hub on the map.
+- Identifiers (User ID): the member's public key / Telegram user id (linked to the user, used for app functionality).
+- Name: first name and last-name initial shown to the hub (from Telegram or the profile); linked, app functionality.
+- Photos: pictures a member chooses to upload (an item, a hub logo), hosted on the hub's media server; linked, app functionality.
+- Other user content: tasks, events, offers, expenses (published as Nostr events to public relays; describe this plainly); linked, app functionality.
+- Audio: voice input is sent to a speech-to-text service only while the microphone is held, and not kept; spoken replies come from a text-to-speech service. Declared as audio data, not linked to the user.
+- Location (coarse): optional. The theme's sunset time and "near me" on the map stay on the device; a place a member puts on the map (an offer, a hub) is published as a map cell. Declared as coarse location, linked, app functionality.
+- The same list is in the iOS privacy manifest (`ios/App/App/PrivacyInfo.xcprivacy`); change both together.
 - No tracking, no ads.
 
 ### Copyright
@@ -117,9 +119,14 @@ TODO: confirm the holder and year, e.g. `© 2026 Roberto Valenti` (see LICENSING
 ### Review notes (for App Review)
 
 - The app is a client for open community boards. A reviewer can browse a hub without an account: TODO name a real, tidy demo hub (for example a `hubs.network/<label>` that is kept stocked with sample content) and give its address here.
-- To try editing: TODO provide a demo login. Options that work without a phone number: "Nostr key" with a demo nsec created for review (paste it on the login card), or a passkey created on the reviewer's device. Telegram login requires the reviewer's own Telegram account.
+- To try editing: TODO provide a demo login. Options that work without a phone number: "Nostr key" with a demo nsec created for review (paste it on the login card); the app offers no passkey sign-in. Telegram login requires the reviewer's own Telegram account.
 - Voice and AI features need the deployment's server keys; if they are not enabled on the review build their buttons are hidden.
 - All data shown in the screenshots and videos is fictional (the "Sunfield Commons" demo hub).
+- User-generated content safeguards (Guideline 1.2):
+  - **Report:** open any card (task, event or library thing) and tap **Report** (flag icon) in the card's tool row. Pick a reason (spam, bullying/hate, sexual content, violence, something illegal, something else), add an optional note, and tap **Send report**. The report goes to the ambassadors (admins) of the hub the card belongs to, and the card disappears from the reporter's screens straight away.
+  - **Block:** on any card written by someone else, tap **Block** in the same row; or in the dock's People view, tap a person and choose **Block {name}**. You can also tick "Also block" while reporting. Everything that person posts, and their face on other cards and in task chats, leaves the blocker's screens at once; the blocked person is not told. **Settings → Safety → Blocked people** lists them, with **Unblock**.
+  - **Filtering / moderation:** a hub's ambassadors see **Settings → Safety → Reports**, with **Keep it**, **Remove card** and **Remove and unseat author** for each report. Hubs can also hide a linked hub's card from their board.
+  - **Contact:** **Contact us / Report a problem** in the account menu and in **Settings → Safety** opens an email to support@holons.io (TODO-confirm the address; the constant `SUPPORT_EMAIL` in `src/lib/moderation.ts`).
 
 ---
 
@@ -146,7 +153,7 @@ Category: Productivity · Tags (pick up to 5 in Play Console): Community, Task m
 ### Contact details
 
 - Website: https://hubs.network
-- Email: TODO (required)
+- Email: support@holons.io (TODO-confirm; must match `SUPPORT_EMAIL` in `src/lib/moderation.ts`)
 - Privacy policy: TODO (same URL as the App Store)
 
 ### Content rating (IARC questionnaire)
@@ -182,7 +189,8 @@ Mirror the App Privacy section above. Data is encrypted in transit (TLS to relay
 
 - [ ] Support URL, privacy policy URL, contact email (all TODO above)
 - [ ] A demo hub and a demo login for App Review
-- [ ] UGC safeguards Apple asks for (report, block, contact) — check what exists
+- [x] UGC safeguards Apple asks for (report, block, filtering, contact) — see Review notes
+- [ ] Confirm the support address (`SUPPORT_EMAIL`) is a monitored mailbox, and that someone answers reports quickly (Apple expects action within 24 hours)
 - [ ] Age rating and App Privacy / Data safety questionnaires
 - [ ] Copyright line
 - [ ] The app preview is accepted for the 6.9" slot at 886×1920; for other slots, Apple scales it or asks for its own size

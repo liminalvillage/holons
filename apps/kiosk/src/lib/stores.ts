@@ -8,6 +8,13 @@ import { writable, derived, get, type Readable } from "svelte/store";
 import type { Quest } from "@holons/core/tasks";
 import type { WriteStanding } from "@holons/core/holosphere";
 import type { LibraryItem } from "@holons/core/library";
+import {
+  EMPTY_MODERATION,
+  filterModerated,
+  moderationView,
+  type ModerationEntry,
+  type ModerationView,
+} from "@holons/core/moderation";
 import type { Role } from "@holons/core/roles";
 import type { Checklist } from "@holons/core/checklists";
 import type { ShiftOccurrence, ShiftRsvp } from "@holons/core/shifts";
@@ -393,6 +400,33 @@ export const rawStock = writable<unknown[]>([]);
 export const rawRoles = writable<Role[]>([]);
 export const rawChecklists = writable<Checklist[]>([]);
 
+// ── Moderation (the signed-in person's own blocks and hidden cards) ──────
+// Fed by $lib/moderation; every board below reads the raw lenses through
+// core's `filterModerated`, so a blocked person's cards — and their faces on
+// other cards — leave this person's screens, and a reported card leaves the
+// reporter's. Nobody else's view changes.
+
+/** The person's entries (withdrawn ones included, for merging). */
+export const moderationEntries = writable<ModerationEntry[]>([]);
+
+/** What the boards filter against. */
+export const moderation: Readable<ModerationView> = derived(
+  moderationEntries,
+  ($e) => ($e.length ? moderationView($e) : EMPTY_MODERATION),
+);
+
+function moderated<T>(raw: Readable<T[]>, lens: string): Readable<T[]> {
+  return derived([raw, moderation, holonId], ([$r, $m, $h]) =>
+    filterModerated($r, $m, { holon: $h ?? "", lens }),
+  );
+}
+
+/** The lenses as the boards see them: raw, minus what this person moderated away. */
+export const viewQuests = moderated(rawQuests, "quests");
+export const viewLibrary = moderated(rawLibrary, "library");
+export const viewRoles = moderated(rawRoles, "roles");
+export const viewChecklists = moderated(rawChecklists, "checklists");
+
 /**
  * The displayed holon's shift schedule — occurrences and resolved signups —
  * as last built from the `shifts` and `shifts_rsvp` lenses ($lib/shifts owns
@@ -463,13 +497,13 @@ export const lensEmitAt: Record<
 // `names` is a dep wherever a card carries people: the people are named at
 // mapping time, so a name learned later (a key's kind 0) re-maps the cards.
 export const events = derived(
-  [rawQuests, partnerNames, searchFilter, scopeView, t, holonColors, names],
+  [viewQuests, partnerNames, searchFilter, scopeView, t, holonColors, names],
   ([$q, $n, $query, $s, $t, $c]) =>
     filterBySearch(toEvents(scopeLocal($q, ...$s), $n, $t, $c), $query),
 );
 export const backlog = derived(
   [
-    rawQuests,
+    viewQuests,
     partnerNames,
     searchFilter,
     scopeView,
@@ -486,7 +520,7 @@ export const backlog = derived(
 export const completedTasks = derived(
   [
     showCompleted,
-    rawQuests,
+    viewQuests,
     partnerNames,
     searchFilter,
     scopeView,
@@ -513,7 +547,7 @@ export const minute = derived(now, ($n) => Math.floor($n.getTime() / 60_000));
 
 export const things = derived(
   [
-    rawLibrary,
+    viewLibrary,
     partnerNames,
     searchFilter,
     scopeView,
@@ -533,17 +567,17 @@ export const things = derived(
 // translator input: a booking's title is the item's own name, so there is no
 // display text to re-resolve on a language switch.
 export const bookingEvents = derived(
-  [rawLibrary, partnerNames, searchFilter, scopeView, holonColors, names],
+  [viewLibrary, partnerNames, searchFilter, scopeView, holonColors, names],
   ([$l, $n, $query, $s, $c]) =>
     filterBySearch(toBookingEvents(scopeLocal($l, ...$s), $n, $c), $query),
 );
 export const roleCards = derived(
-  [rawRoles, partnerNames, searchFilter, scopeView, t, holonColors, names],
+  [viewRoles, partnerNames, searchFilter, scopeView, t, holonColors, names],
   ([$r, $n, $query, $s, $t, $c]) =>
     filterBySearch(toRoles(scopeLocal($r, ...$s), $n, $t, $c), $query),
 );
 export const checklistCards = derived(
-  [rawChecklists, partnerNames, searchFilter, scopeView, holonColors],
+  [viewChecklists, partnerNames, searchFilter, scopeView, holonColors],
   ([$c, $n, $query, $s, $col]) =>
     filterBySearch(toChecklists(scopeLocal($c, ...$s), $n, $col), $query),
 );
@@ -551,7 +585,7 @@ export const checklistCards = derived(
 // view models so the list stays stable while a query narrows the boards —
 // but scope-filtered, so local scopes don't suggest partner people/categories.
 export const searchSuggestions: Readable<SearchSuggestions> = derived(
-  [rawQuests, rawLibrary, rawRoles, rawStock, partnerNames, scopeView, t],
+  [viewQuests, viewLibrary, viewRoles, rawStock, partnerNames, scopeView, t],
   ([$q, $l, $r, $st, $n, $s, $t]) => {
     const base = toSuggestions(
       toEvents(scopeLocal($q, ...$s), $n, $t),

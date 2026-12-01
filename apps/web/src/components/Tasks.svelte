@@ -53,6 +53,7 @@
 	import { dndzone } from "svelte-dnd-action";
 	import { flip } from "svelte/animate";
 	import { showFederated, showHolograms, passesLensFilters } from "$lib/stores/lensFilters";
+	import { moderation, moderateMap } from "$lib/stores/moderation";
 	import { loadFilters, saveFilters } from "$lib/util/persistedFilters";
 	import TaskCard from "./shared/TaskCard.svelte";
 	import CompleterModal from "./shared/CompleterModal.svelte";
@@ -121,7 +122,10 @@
 	let holonID = $state(''); // Start empty so reactive block triggers on first valid ID
 	let holonName = $derived(resolvedName(holonID, $nameMap, null, 'Tasks'));
 	let store: Store = $state({});
-	let quests = $derived(Object.entries(store));
+	// What the signed-in person sees: without cards by people they blocked or
+	// cards they reported (core/moderation). `store` stays the raw lens.
+	let shown: Store = $derived(moderateMap(store, $moderation, holonID, 'quests'));
+	let quests = $derived(Object.entries(shown));
 	// Cards sealed on the relays (the lock glyph): the whole lens, or single
 	// cards locked from their own view. Read from vault records, no key needed.
 	let lockedIds = $state(new Set<string>());
@@ -153,7 +157,7 @@
 	// Stats - computed reactively from store
 	let statsUnassigned = $derived.by(() => {
 		let count = 0;
-		for (const quest of Object.values(store)) {
+		for (const quest of Object.values(shown)) {
 			if (quest._deleted) continue;
 			if (!matchesFilterType(quest, filterType)) continue;
 			if (!quest.participants?.length && quest.status !== "completed") count++;
@@ -163,7 +167,7 @@
 
 	let statsOpenItems = $derived.by(() => {
 		let count = 0;
-		for (const quest of Object.values(store)) {
+		for (const quest of Object.values(shown)) {
 			if (quest._deleted) continue;
 			if (!matchesFilterType(quest, filterType)) continue;
 			if (quest.status !== "completed") count++;
@@ -173,7 +177,7 @@
 
 	let statsRecurring = $derived.by(() => {
 		let count = 0;
-		for (const quest of Object.values(store)) {
+		for (const quest of Object.values(shown)) {
 			if (quest._deleted) continue;
 			if (!matchesFilterType(quest, filterType)) continue;
 			if (quest.status === "recurring" || quest.status === "repeating") count++;
@@ -183,7 +187,7 @@
 
 	let statsCompleted = $derived.by(() => {
 		let count = 0;
-		for (const quest of Object.values(store)) {
+		for (const quest of Object.values(shown)) {
 			if (quest._deleted) continue;
 			if (!matchesFilterType(quest, filterType)) continue;
 			if (quest.status === "completed") count++;
@@ -193,7 +197,7 @@
 
 	let statsFilterSpecific = $derived.by(() => {
 		let count = 0;
-		for (const quest of Object.values(store)) {
+		for (const quest of Object.values(shown)) {
 			if (quest._deleted) continue;
 			if (!matchesFilterType(quest, filterType)) continue;
 
@@ -322,7 +326,7 @@
 	let categories = $derived([
 		"all",
 		...new Set(
-			Object.values(store)
+			Object.values(shown)
 				.filter((quest: any) => quest.category)
 				.map((quest: any) => quest.category)
 		),
@@ -350,7 +354,7 @@
 
 		// Add users from quest participants. Normalize id to string — participant
 		// rows can arrive with id as number (Telegram) or string (MCP writes).
-		Object.values(store).forEach(quest => {
+		Object.values(shown).forEach(quest => {
 			if (quest.participants) {
 				quest.participants.forEach(p => {
 					if (p.id == null) return;
@@ -530,7 +534,7 @@
 	// Look up the title of a dependency task — used by TaskCard's dep badges
 	// in both the list and kanban views.
 	function resolveDepTitle(id: string): string | undefined {
-		return (store as Record<string, Quest | undefined>)[id]?.title;
+		return (shown as Record<string, Quest | undefined>)[id]?.title;
 	}
 
 	// Handle dependency click to open dependency task modal
@@ -544,7 +548,7 @@
 		replaceState(url.toString(), { replaceState: true });
 		
 		// Open the dependency task modal
-		handleTaskClick(dependencyId, store[dependencyId]);
+		handleTaskClick(dependencyId, shown[dependencyId]);
 	}
 
 	// Add this helper function after the existing functions
@@ -1086,8 +1090,8 @@
 
 	function maybeOpenSelectedTask() {
 		if (!selectedTaskId || selectedTask) return;
-		if (store[selectedTaskId]) {
-			openLinked(selectedTaskId, store[selectedTaskId], 'quests');
+		if (shown[selectedTaskId]) {
+			openLinked(selectedTaskId, shown[selectedTaskId], 'quests');
 			return;
 		}
 		// Not among the quests: an event the bot created lives in `events`.

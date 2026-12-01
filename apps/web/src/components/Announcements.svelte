@@ -1,7 +1,9 @@
 <script lang="ts">
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { onMount, getContext } from "svelte";
 	import { ID } from "../dashboard/store";
+	import { moderation, moderateMap } from "$lib/stores/moderation";
+	import ModerationActions from "./moderation/ModerationActions.svelte";
 	import { page } from "$app/stores";
 	import type { HoloSphere } from "holosphere";
 	import { Bell } from 'svelte-feathers';
@@ -49,7 +51,8 @@
 
 	let store: Record<string, Announcement> = {};
 	$: holonID = $ID;
-	$: announcements = Object.entries(store);
+	// Without posts by people the viewer blocked or reported (core/moderation).
+	$: announcements = Object.entries(moderateMap(store, $moderation, holonID ?? '', 'announcements'));
 
 	// Helper to validate holon ID
 	const isValidHolonId = (id: string | undefined | null): id is string =>
@@ -109,7 +112,7 @@
 			{#each announcements.reverse() as [key, announcement]}
 				<div class="list-row list-row--static items-start">
 					<img
-						src="{API_BASE}/api/avatar?user_id={announcement.user?.id}"
+						src={avatarUrl(announcement.user?.id)}
 						alt="profile"
 						class="object-cover w-8 h-8 rounded-full flex-shrink-0"
 					/>
@@ -147,6 +150,7 @@
 						<p class="my-1 text-sm text-gray-300">
 							{announcement.content}
 						</p>
+						<ModerationActions record={announcement} itemKey={key} holon={holonID ?? ''} lens="announcements" compact />
 						<p class="list-row__meta justify-end">
 							{new Date(announcement.created ?? announcement.date ?? '').toLocaleDateString()}
 							{new Date(announcement.created ?? announcement.date ?? '').toLocaleTimeString()}

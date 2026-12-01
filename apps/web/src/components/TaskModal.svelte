@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { API_BASE } from '$lib/native/api';
-	import { apiFetch } from '$lib/native/api';
+	import { apiFetch, avatarUrl } from '$lib/native/api';
 	import { nn, words } from '$lib/vocabulary';
     import { createEventDispatcher, getContext, onMount } from "svelte";
+    import ModerationActions from "./moderation/ModerationActions.svelte";
     import { fade, scale } from "svelte/transition";
     import { goto } from '$app/navigation';
     import type { HoloSphere } from "holosphere";
@@ -2065,7 +2065,7 @@
                                                 {/if}
                                             </div>
                                             <img
-                                                src={`${API_BASE}/api/avatar?user_id=${user.id}`}
+                                                src={avatarUrl(user.id)}
                                                 alt={resolvedName(user.id, $nameMap, user)}
                                                 class="w-7 h-7 rounded-full"
                                                 loading="lazy"
@@ -2233,7 +2233,7 @@
 
             <!-- Footer Actions -->
             <div class="border-t border-gray-700 p-4">
-                <div class="flex gap-2 justify-between">
+                <div class="flex flex-wrap gap-2 justify-between">
                     <button
                         class="px-3 py-2 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20 border border-red-500/30 transition-colors text-sm flex items-center gap-2"
                         on:click={deleteQuest}
@@ -2244,8 +2244,9 @@
                         </svg>
                         Delete
                     </button>
+                    <ModerationActions record={quest} itemKey={questId} holon={holonId} {lens} compact ondone={closeModal} />
 
-                    <div class="flex gap-2">
+                    <div class="flex gap-2 ml-auto">
                     <PublishToFederationButton
                         {holonId}
                         {lens}

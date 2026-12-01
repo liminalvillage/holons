@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { formatDate, formatTime } from '../../utils/date';
 	import { pictureUrl } from '$lib/native/api';
 	import SourceBadge from './SourceBadge.svelte';
@@ -163,7 +163,7 @@
 								<span class="note-av-ini">{participantInitial(participant)}</span>
 								{#if participant.id}
 									<img
-										src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
+										src={avatarUrl(participant.id)}
 										alt=""
 										loading="lazy"
 										onerror={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }}
@@ -262,7 +262,7 @@
 							<span class="row-av-ini">{participantInitial(participant)}</span>
 							{#if participant.id}
 								<img
-									src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
+									src={avatarUrl(participant.id)}
 									alt=""
 									loading="lazy"
 									onerror={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }}
@@ -374,7 +374,7 @@
 						{#if participant.id}
 							<img
 								class="avatar"
-								src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
+								src={avatarUrl(participant.id)}
 								alt={participantLabel(participant)}
 								onerror={(e) => {
 									const img = e.currentTarget as HTMLImageElement;

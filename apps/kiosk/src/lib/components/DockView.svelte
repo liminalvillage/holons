@@ -1922,7 +1922,10 @@
     top: calc((100% - var(--dock-tray)) / 2);
     transform: translate(-50%, -50%);
     z-index: 3;
-    width: min(22rem, 84vw);
+    /* Sized against the dock itself, border-box: at phone width (≈390px)
+       84vw plus the padding used to push the card past the right edge. */
+    box-sizing: border-box;
+    width: min(22rem, calc(100% - 2rem));
     padding: 1.3rem 1.4rem;
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--card) 92%, transparent);
@@ -1933,7 +1936,21 @@
     text-transform: none;
     letter-spacing: 0;
     pointer-events: auto;
-    animation: dock-pop 0.4s ease both;
+    overflow-wrap: anywhere;
+    /* Its own pop: the shared one animates `transform` to a bare scale(1),
+       which (fill-mode both) dropped the centring translate and left the
+       card hanging off the right edge. */
+    animation: dock-empty-pop 0.4s ease both;
+  }
+  @keyframes dock-empty-pop {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(0.7);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
   }
   .empty h2 {
     margin: 0 0 0.4rem;

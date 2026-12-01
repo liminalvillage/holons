@@ -10,7 +10,8 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { may } from "@holons/core/holosphere";
   import { isLoggedIn, loginOpen } from "$lib/auth";
-  import { showNotice } from "$lib/stores";
+  import { moderation, showNotice } from "$lib/stores";
+  import { filterModerated } from "@holons/core/moderation";
   import { sessionKeyPub } from "$lib/sessionKey";
   import { nameOf } from "$lib/names";
   import { linkify } from "$lib/linkify";
@@ -36,7 +37,11 @@
   let log: HTMLElement | null = null;
   let stop: (() => void) | null = null;
 
-  $: rows = chatRows(messages, $sessionKeyPub);
+  // A blocked person's messages leave this person's view of the chat.
+  $: rows = chatRows(
+    filterModerated(messages, $moderation, { holon: "", lens: "chat" }),
+    $sessionKeyPub,
+  );
 
   async function scrollToEnd(): Promise<void> {
     await tick();

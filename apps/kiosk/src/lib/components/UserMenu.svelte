@@ -1,6 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   import Icon from "$lib/components/Icon.svelte";
+  import { SUPPORT_EMAIL } from "$lib/moderation";
   import { shortId } from "@holons/core/identity";
   import { toNpub, toNsec } from "@holons/core/nostr";
   // The single entry point behind the header account chip, in two parts:
@@ -423,6 +424,12 @@
     {/if}
   {/if}
 
+  <a class="row" href={`mailto:${SUPPORT_EMAIL}`} on:click={close}>
+    <span class="ico"><Icon name="mail" /></span>
+    <span class="label">{$t("mod.contact")}</span>
+    <span class="chev"><Icon name="arrow-up-right" /></span>
+  </a>
+
   {#if $currentUser}
     <div class="foot">
       <button class="row danger" on:click={logout}>
@@ -655,6 +662,8 @@
     background: var(--paper);
     color: var(--ink);
     text-align: left;
+    text-decoration: none;
+    box-sizing: border-box;
     transition:
       background 0.15s ease,
       transform 0.1s ease;

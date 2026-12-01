@@ -48,6 +48,7 @@
     toggleAppreciate,
   } from "$lib/membership";
   import { nameFor } from "$lib/names";
+  import { askBlock, askReport, authorOf } from "$lib/moderation";
   import {
     checkComplete,
     checkOccurrenceComplete,
@@ -172,6 +173,48 @@
   $: initiatorName =
     $names && quest?.initiator ? personName(quest.initiator) : "";
   $: item = sel && sel.kind === "thing" ? sel.item : null;
+  // Report / block: anyone may flag a card someone else wrote, and block its
+  // author for themselves ($lib/moderation, core owns the meaning).
+  $: modRecord = quest ?? item;
+  $: modAuthor = modRecord ? authorOf(modRecord) : null;
+  $: modMine =
+    !!$currentUser &&
+    !!modAuthor &&
+    modAuthor === String($currentUser.id).toLowerCase();
+  $: canModerate = !!modRecord && !isNew && !!$holonId && !modMine;
+  /** The author as the card names them, else as the kiosk knows them. */
+  function authorName(): string | undefined {
+    const rec = modRecord as {
+      initiator?: {
+        username?: string;
+        firstName?: string;
+        first_name?: string;
+      };
+      createdByUsername?: string;
+    } | null;
+    return (
+      rec?.initiator?.firstName ??
+      rec?.initiator?.first_name ??
+      rec?.initiator?.username ??
+      rec?.createdByUsername ??
+      (modAuthor ? nameFor(modAuthor) : undefined)
+    );
+  }
+  function reportCard(): void {
+    if (!modRecord || !$holonId) return;
+    const rec = modRecord as { title?: unknown; name?: unknown };
+    askReport({
+      record: modRecord,
+      holon: $holonId,
+      lens: quest ? "quests" : "library",
+      title: String(rec.title ?? rec.name ?? ""),
+      author: modAuthor,
+      authorName: authorName(),
+    });
+  }
+  function blockAuthor(): void {
+    if (modAuthor) askBlock(modAuthor, authorName());
+  }
   $: tint = isThing ? "var(--card)" : noteColor(quest?.category);
 
   // ── Recurrence ────────────────────────────────────────────────────────────
@@ -1943,6 +1986,16 @@
                   {$t(cardLocked ? "detail.locked" : "detail.lock")}</button
                 >
               {/if}
+              {#if canModerate}
+                <button class="ghost" on:click={reportCard}
+                  ><Icon name="flag" /> {$t("mod.report")}</button
+                >
+                {#if modAuthor}
+                  <button class="ghost" on:click={blockAuthor}
+                    ><Icon name="block" /> {$t("mod.block")}</button
+                  >
+                {/if}
+              {/if}
             </div>
           {/if}
         {:else}
@@ -2752,6 +2805,24 @@
                   >{$t(cardLocked ? "detail.locked" : "detail.lock")}</span
                 ></button
               >
+            {/if}
+            {#if canModerate}
+              <button
+                type="button"
+                class="tool"
+                on:click={reportCard}
+                data-testid="report-card"
+                ><Icon name="flag" /><span>{$t("mod.report")}</span></button
+              >
+              {#if modAuthor}
+                <button
+                  type="button"
+                  class="tool"
+                  on:click={blockAuthor}
+                  data-testid="block-author"
+                  ><Icon name="block" /><span>{$t("mod.block")}</span></button
+                >
+              {/if}
             {/if}
             <button
               type="button"

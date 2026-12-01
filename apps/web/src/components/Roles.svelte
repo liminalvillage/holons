@@ -1,6 +1,6 @@
 <script lang="ts">
 	// @ts-nocheck
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { nn } from '$lib/vocabulary';
 
 	import { onMount, onDestroy, getContext } from "svelte";
@@ -449,7 +449,7 @@
 											<div class="relative group">
 												<img
 													class="w-8 h-8 rounded-full border-2 border-white/30 object-cover"
-													src={`${API_BASE}/api/avatar?user_id=${todayAssignment.id}`}
+													src={avatarUrl(todayAssignment.id)}
 													alt={todayAssignment.username}
 													on:error={(e) => {
 														e.currentTarget.style.display = 'none';
@@ -512,7 +512,7 @@
 											<div class="relative">
 												<img
 													class="w-16 h-16 rounded-full border-4 border-white/30 object-cover"
-													src={`${API_BASE}/api/avatar?user_id=${todayAssignment.id}`}
+													src={avatarUrl(todayAssignment.id)}
 													alt={todayAssignment.username}
 													on:error={(e) => {
 														e.currentTarget.style.display = 'none';

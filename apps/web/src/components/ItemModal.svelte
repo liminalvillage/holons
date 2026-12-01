@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { API_BASE } from '$lib/native/api';
+  import { avatarUrl } from '$lib/native/api';
     import { createEventDispatcher, getContext, onMount } from 'svelte';
+    import ModerationActions from './moderation/ModerationActions.svelte';
     import { fade, scale } from 'svelte/transition';
     import { goto } from '$app/navigation';
     import type { HoloSphere } from "holosphere";
@@ -366,7 +367,7 @@
                                 <div class="flex items-center justify-between bg-gray-700 p-2 rounded-lg">
                                     <div class="flex items-center gap-2">
                                         <img
-                                            src={`${API_BASE}/api/avatar?user_id=${participant.id}`}
+                                            src={avatarUrl(participant.id)}
                                             alt={resolvedName(participant.id, $nameMap, participant)}
                                             class="w-8 h-8 rounded-full object-cover border border-gray-500"
                                             on:error={(e) => {
@@ -418,7 +419,7 @@
                                 >
                                     <div class="flex items-center gap-2 flex-1">
                                         <img
-                                            src={`${API_BASE}/api/avatar?user_id=${user.id || userId}`}
+                                            src={avatarUrl(user.id || userId)}
                                             alt={resolvedName(user.id || userId, $nameMap, user)}
                                             class="w-6 h-6 rounded-full object-cover border border-gray-500"
                                             on:error={(e) => {
@@ -530,13 +531,14 @@
                     {/if}
                 </div>
 
-                <div class="flex justify-between pt-6">
+                <div class="flex flex-wrap gap-2 justify-between pt-6">
                     <button
                         class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
                         on:click={deleteItem}
                     >
                         Delete {itemType.slice(0, -1)}
                     </button>
+                    <ModerationActions record={item} itemKey={itemId} holon={holonId} lens={itemType} compact ondone={closeModal} />
                     
                     <div class="space-x-2">
                         <button

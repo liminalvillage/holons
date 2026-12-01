@@ -64,6 +64,7 @@
   import { may, writeAcceptance } from "@holons/core/holosphere";
   import { bindFedRequests } from "$lib/fedrequests";
   import { bindMyHolonOpen } from "$lib/myholon";
+  import { bindModeration } from "$lib/moderation";
   import { sessionKeyPub } from "$lib/sessionKey";
   import { applyHolonEdition } from "$lib/edition";
   import { loadSettings } from "@holons/core/settings";
@@ -181,6 +182,7 @@
   import Settings from "$lib/components/Settings.svelte";
   import CompleteConfirm from "$lib/components/CompleteConfirm.svelte";
   import SwitchConfirm from "$lib/components/SwitchConfirm.svelte";
+  import ModerationSheet from "$lib/components/ModerationSheet.svelte";
   import VoiceWidget from "$lib/components/VoiceWidget.svelte";
   import VoiceDrawer from "$lib/components/VoiceDrawer.svelte";
   import { swallowsContextMenu } from "$lib/holdmenu";
@@ -1145,6 +1147,8 @@
   // count on their face and on the menu's "My holon" link.
   $: if (mounted)
     bindMyHolonOpen($currentUser ? String($currentUser.id) : null);
+  // Their blocks and hidden cards, which every board filters against.
+  $: if (mounted) bindModeration($currentUser ? String($currentUser.id) : null);
 
   $: if (mounted && $holonIdStore) {
     rememberBoard($holonIdStore, "");
@@ -1320,6 +1324,9 @@
     <Settings />
   </Modal>
 {/if}
+
+<!-- Report a card / block a person: above any open card, on every screen. -->
+<ModerationSheet />
 
 <!-- Board-only companions: they all act on the displayed holon, and the
      front door has none. -->

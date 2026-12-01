@@ -102,6 +102,19 @@ export const ICONS = {
   warning: {
     paths: s("M12 3.5L2.5 20h19L12 3.5Z", "M12 9.5v4.5", "M12 17v.5"),
   },
+  // A flag on a pole: report this card.
+  flag: {
+    paths: s("M5 21V4", "M5 4h12l-2.5 4L17 12H5"),
+  },
+  // A circle struck through: block a person.
+  block: { paths: s(CIRCLE, "M5.6 5.6l12.8 12.8") },
+  // An envelope: write to us.
+  mail: {
+    paths: s(
+      "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5Z",
+      "M3 7l9 6.5L21 7",
+    ),
+  },
   sparkles: {
     paths: f(
       "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z",
@@ -392,6 +405,13 @@ export const ICONS = {
     paths: s(
       "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z",
       "M12 9.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6Z",
+    ),
+  },
+  // The eye struck through: a hidden card.
+  "eye-off": {
+    paths: s(
+      "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z",
+      "M4 4l16 16",
     ),
   },
   sort: {

@@ -483,7 +483,9 @@ describe("QueryManager", () => {
 // Tests: HoloSphere Write with Identity (app-level wrapper)
 // ============================================================================
 
-describe("writeWithIdentity", () => {
+// The cold import of holosphereWrite pulls the whole store graph; under the
+// parallel root run it can outlast vitest's 5 s default.
+describe("writeWithIdentity", { timeout: 30_000 }, () => {
   it("passes actingAs from activeHolonIdentity store", async () => {
     const writeCalls: any[] = [];
     const mockHs = createMockHoloSphere({

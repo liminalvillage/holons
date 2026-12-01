@@ -1,7 +1,8 @@
 <script lang="ts">
 	// @ts-nocheck
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { createEventDispatcher } from 'svelte';
+	import ModerationActions from './moderation/ModerationActions.svelte';
 	import Modal from './shared/Modal.svelte';
 	import DisplayName from './shared/DisplayName.svelte';
 	import SourceBadge from './shared/SourceBadge.svelte';
@@ -161,7 +162,7 @@
 					{#if item.initiator?.id}
 						<img
 							class="detail__avatar"
-							src={`${API_BASE}/api/avatar?user_id=${item.initiator.id}`}
+							src={avatarUrl(item.initiator.id)}
 							alt={item.initiator.firstName || item.initiator.username || 'User'}
 						/>
 					{/if}
@@ -269,7 +270,7 @@
 								<li class="detail__participant detail__response">
 									<img
 										class="detail__user-avatar"
-										src={`${API_BASE}/api/avatar?user_id=${response.responder?.id}`}
+										src={avatarUrl(response.responder?.id)}
 										alt={response.responder?.name || 'Responder'}
 									/>
 									<div class="detail__response-body">
@@ -404,7 +405,7 @@
 							>
 								<img
 									class="detail__user-avatar"
-									src={`${API_BASE}/api/avatar?user_id=${user.id}`}
+									src={avatarUrl(user.id)}
 									alt={resolvedName(user.id, $nameMap, user)}
 								/>
 								<span class="detail__user-name">
@@ -424,7 +425,7 @@
 							<li class="detail__participant">
 								<img
 									class="detail__user-avatar"
-									src={`${API_BASE}/api/avatar?user_id=${p.id}`}
+									src={avatarUrl(p.id)}
 									alt={resolvedName(p.id, $nameMap, { first_name: p.firstName, last_name: p.lastName, username: p.username })}
 								/>
 								<span class="detail__user-name">
@@ -451,12 +452,19 @@
 		</div>
 
 		<svelte:fragment slot="footer">
+			<div class="detail__moderation">
+				<ModerationActions record={item} holon={holonID ?? ''} lens="quests" compact ondone={handleClose} />
+			</div>
 			<button class="btn btn--secondary" on:click={handleClose}>Close</button>
 		</svelte:fragment>
 	</Modal>
 {/if}
 
 <style>
+	.detail__moderation {
+		margin-right: auto;
+	}
+
 	.detail__header {
 		display: flex;
 		flex-direction: column;

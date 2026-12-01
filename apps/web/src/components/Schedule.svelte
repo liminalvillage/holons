@@ -2,6 +2,7 @@
 
 	import { onMount, getContext } from 'svelte';
 	import { ID } from '../dashboard/store';
+	import { moderation, moderateMap } from "$lib/stores/moderation";
 	import { browser } from '$app/environment';
 	
 	import Announcements from './Announcements.svelte';
@@ -19,7 +20,7 @@
 	let error = '';
 	let unsubscribe: (() => void) | null = null;
 
-	$: quests = Object.entries(store);
+	$: quests = Object.entries(moderateMap(store, $moderation, holonID, 'quests'));
 
 	// Wait for holosphere to be ready
 	async function waitForHolosphere(): Promise<boolean> {

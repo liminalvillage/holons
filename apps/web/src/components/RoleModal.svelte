@@ -1,6 +1,6 @@
 <script lang="ts">
     // @ts-nocheck
-	import { API_BASE } from '$lib/native/api';
+	import { avatarUrl } from '$lib/native/api';
 	import { nn, words } from '$lib/vocabulary';
 
     $: if (role && !role.participants) {
@@ -446,7 +446,7 @@
                                                 {/if}
                                             </div>
                                             <img
-                                                src={`${API_BASE}/api/avatar?user_id=${userId}`}
+                                                src={avatarUrl(userId)}
                                                 alt={resolvedName(userId, $nameMap, user)}
                                                 class="w-7 h-7 rounded-full"
                                                 loading="lazy"

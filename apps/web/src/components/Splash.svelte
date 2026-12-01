@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { apiFetch } from '$lib/native/api';
+	import { apiFetch, isNative } from '$lib/native/api';
 	import { onMount, createEventDispatcher } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { telegramStore, type TelegramUser } from '$lib/stores/telegram';
@@ -19,7 +19,8 @@
 
 	// View states — loading (restoring a session), the sign-in card, or the
 	// one-click confirmation that redeems an emailed sign-in link.
-	type View = 'loading' | 'welcome' | 'magic';
+	// 'open-app': an emailed link the app asked for, opened in a browser.
+	type View = 'loading' | 'welcome' | 'magic' | 'open-app';
 	let view: View = skipLoading ? 'welcome' : 'loading';
 
 	let error = '';
@@ -27,8 +28,14 @@
 	// A magic link lands on `/#magic=<token>`: the token rides in the fragment
 	// (never sent to servers or Referers) and is redeemed only on a click, so
 	// mail scanners that prefetch links cannot burn it.
+	//
+	// A link the native app asked for lands on `/auth/app#magic=…` (a
+	// universal / App Link). Redeeming it yields a handoff sealed to the app,
+	// never a browser session: in the app it is exchanged right here; in a
+	// browser the person gets an "Open in the app" button (the app scheme).
 	let magicToken = '';
 	let magicBusy = false;
+	let openAppUrl = '';
 	function takeMagicToken(): string {
 		const m = /^#magic=([\w.-]+)$/.exec(window.location.hash);
 		if (!m) return '';
@@ -49,6 +56,19 @@
 			const body = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(body?.error || 'This sign-in link is not valid.');
 			magicToken = '';
+			if (body?.native) {
+				if (!isNative) {
+					openAppUrl = String(body.open ?? '');
+					view = 'open-app';
+					return;
+				}
+				const { redeemMagicHandoff } = await import('$lib/native/login');
+				if (!(await redeemMagicHandoff(String(body.handoff ?? ''))))
+					throw new Error('This sign-in link was requested for another sign-in attempt. Request a new one.');
+				view = 'loading';
+				await restoreFromServer();
+				return;
+			}
 			const rt = typeof body.returnTo === 'string' ? body.returnTo : '/';
 			if (rt !== window.location.pathname + window.location.search) {
 				window.location.replace(rt);
@@ -64,6 +84,22 @@
 			magicBusy = false;
 		}
 	}
+
+	// The app hands a universal link's token over through the fragment
+	// (native/platform.ts), possibly after this card has mounted.
+	function onHashChange() {
+		if (skipLoading || magicBusy) return;
+		const token = takeMagicToken();
+		if (token) {
+			magicToken = token;
+			error = '';
+			view = 'magic';
+		}
+	}
+	onMount(() => {
+		window.addEventListener('hashchange', onHashChange);
+		return () => window.removeEventListener('hashchange', onHashChange);
+	});
 
 	onMount(async () => {
 		// In modal mode (skipLoading), skip auto-login logic and just show welcome.
@@ -229,6 +265,20 @@
 			</div>
 		</div>
 	</div>
+{:else if view === 'open-app'}
+	<div class="splash-container" transition:fade={{ duration: 300 }}>
+		<div class="card-slot">
+			<div class="magic-card" in:fly={{ y: 24, duration: 400 }}>
+				<div class="logo-icon magic-logo" aria-hidden="true"><MyHolonsIcon /></div>
+				<h1>Continue in the app</h1>
+				<p>You asked for this link in the Holons app. Open the app to finish signing in there.</p>
+				{#if openAppUrl}
+					<a class="magic-btn" href={openAppUrl}>Open in the Holons app</a>
+				{/if}
+				<p>Not on that phone? Open the email on the device where you asked for it, or request a new link.</p>
+			</div>
+		</div>
+	</div>
 {:else if view === 'welcome'}
 	<!-- Welcome View -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -346,6 +396,12 @@
 		font-size: 1rem;
 		font-weight: 600;
 		cursor: pointer;
+	}
+	a.magic-btn {
+		display: block;
+		box-sizing: border-box;
+		text-align: center;
+		text-decoration: none;
 	}
 	.magic-btn:disabled {
 		opacity: 0.6;
