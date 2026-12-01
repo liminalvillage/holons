@@ -331,7 +331,7 @@ export default class HolonDna {
         translated(
           language,
           'dnaUsage',
-          "Send /dna in a group to see what it stands for, or /dna followed by a holon's id here."
+          "Send /dna in a group to see what it stands for, or /dna followed by {@a_holon}'s id here."
         )
       );
       return;
@@ -348,7 +348,7 @@ export default class HolonDna {
         translated(
           language,
           'dnaUsage',
-          "Send /dna in a group to see what it stands for, or /dna followed by a holon's id here."
+          "Send /dna in a group to see what it stands for, or /dna followed by {@a_holon}'s id here."
         )
       );
       return;
