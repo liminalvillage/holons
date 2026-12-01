@@ -14,6 +14,7 @@ import { signerFromSecretKey } from '@holons/core/holosphere';
 import {
   approveJoin,
   createHolon,
+  declineJoin,
   forgetHolon,
   holonDnaHash,
   joinReadiness,
@@ -141,6 +142,26 @@ export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
     },
   );
   server.registerTool(
+    'holon_join_decline',
+    {
+      description:
+        "Decline a pending join request (admins only): the holon's own answer, kept in its `joinrequests` lens, so it leaves every admin's list (kiosk gear, dashboard, holon_join_requests), the admins' review tasks are closed, and the person reads that they were declined. It answers the request as it stands now; a newer request from the same key stands again. Fails when that key has no pending request.",
+      inputSchema: { holon: z.string(), pubkey: z.string(), windowMs: z.number().int().min(100).max(10000).optional() },
+    },
+    async (args) => {
+      try {
+        const hs = await deps.getHoloSphere();
+        const key = String(args.pubkey).trim().toLowerCase();
+        const request = (await listJoinRequests(hs, args.holon, { windowMs: args.windowMs })).find((r) => r.pubkey === key);
+        if (!request) return fail('That key has no pending join request for this holon.');
+        const record = await declineJoin(hs, args.holon, request, { by: hs.currentPubkey ?? undefined });
+        return ok({ success: true, holon: args.holon, pubkey: record.id, status: record.status, eventId: record.eventId });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+  server.registerTool(
     'holon_member_remove',
     { description: 'Unseat a key from a holon (ambassadors only; never this key itself). Publishes the NIP-29 remove-user and refreshed state.', inputSchema: { holon: z.string(), key: z.string() } },
     async (args) => {
@@ -159,7 +180,7 @@ export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
     'holon_apply',
     {
       description:
-        "Ask to join a holon as this MCP key: a NIP-29 kind-9021 request carrying a display name and the DNA hash the person agreed to (the one way to ask; there is no request without it). Before calling: dna_get (or dna_walk_steps), show the person the holon's DNA, and get their explicit agreement to it; pass its hash (`dna.hash`) as `acknowledged`. Never pass a hash the person did not agree to. `acknowledged` is null only when the holon has no DNA to agree to. A hash that is not the current one is refused with the current one (the DNA changed since: show it again); so is none when there is a DNA. An ambassador links the key with holon_join_approve; a Telegram-born holon's bot may link it itself once the hash is the current one. `telegramId` claims a Telegram identity, which counts only when this key is the one that id derives.",
+        "Ask to join a holon as this MCP key: a NIP-29 kind-9021 request carrying a display name and the DNA hash the person agreed to (the one way to ask; there is no request without it). Before calling: dna_get (or dna_walk_steps), show the person the holon's DNA, and get their explicit agreement to it; pass its hash (`dna.hash`) as `acknowledged`. Never pass a hash the person did not agree to. `acknowledged` is null only when the holon has no DNA to agree to. A hash that is not the current one is refused with the current one (the DNA changed since: show it again); so is none when there is a DNA. An ambassador links the key with holon_join_approve; a Telegram-born holon's bot may link it itself once the hash is the current one. `telegramId` claims a Telegram identity, which counts only when this key is the one that id derives. For a holon with no Telegram group, the bot messages the ambassadors it can reach and deals each a review task carrying a one-shot link (<board>/<holon>?link=<key>); the kiosk shows the ask on its settings gear.",
       inputSchema: {
         holon: z.string(),
         acknowledged: z.string().regex(/^[0-9a-fA-F]{64}$/).nullable().optional().describe('The DNA hash the person agreed to (dna_get `dna.hash`); null when the holon has none.'),
@@ -185,7 +206,7 @@ export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
     'holon_join_requests',
     {
       description:
-        "The pending join requests of a holon (verified kind-9021 events, newest per key, linked keys left out), collected over a short window. Each carries the DNA hash it agreed to (`dna`) and its `readiness` against the holon's DNA as it is now: acknowledged, outdated (agreed to an older version), missing (agreed to none), none-required (the holon has no DNA to agree to) or unknown (the genes could not be read). Only acknowledged and none-required keys are ever linked without an admin; holon_join_approve may still link any.",
+        "The pending join requests of a holon (verified kind-9021 events, newest per key, linked keys left out), collected over a short window. Each carries the DNA hash it agreed to (`dna`) and its `readiness` against the holon's DNA as it is now: acknowledged, outdated (agreed to an older version), missing (agreed to none), none-required (the holon has no DNA to agree to) or unknown (the genes could not be read). Only acknowledged and none-required keys are ever linked without an admin; holon_join_approve may still link any, and holon_join_decline declines one for every admin. This is the same list the kiosk gear and the admins' review tasks are built from.",
       inputSchema: { holon: z.string(), windowMs: z.number().int().min(100).max(10000).optional() },
     },
     async (args) => {

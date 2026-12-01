@@ -70,6 +70,8 @@ export type MyOnboarding =
   | { state: "off"; config: OnboardingConfig }
   | { state: "linked"; config: OnboardingConfig }
   | { state: "none"; config: OnboardingConfig }
+  /** The holon's admins (or its bot) said no to the request. */
+  | { state: "declined"; config: OnboardingConfig }
   | {
       state: "walking";
       config: OnboardingConfig;
@@ -100,6 +102,7 @@ export async function loadMyOnboarding(holon: string): Promise<MyOnboarding> {
   const view = await onboardingView(hs, holon, pub);
   if (!view) return { state: config.enabled ? "none" : "off", config };
   if (view.status === "approved") return { state: "linked", config };
+  if (view.status === "declined") return { state: "declined", config };
   const canTick = (await writeAcceptance(hs, view.home)).status !== "held";
   const step = config.steps.find((s) => s.id === view.step);
   if (canTick && step && view.status === "pending")

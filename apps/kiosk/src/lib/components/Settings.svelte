@@ -69,7 +69,7 @@
   import { invalidateName, nameOf, primeNames } from "$lib/names";
   import { shortId } from "@holons/core/identity";
   import { seat, unseat, type ReadiedRequest } from "$lib/hubmembers";
-  import { dismissJoinAsk, joinAsks, settleJoinAsk } from "$lib/joinasks";
+  import { declineJoinAsk, joinAsks, settleJoinAsk } from "$lib/joinasks";
   import { nameBoard, segmentFor } from "$lib/dock";
   import {
     answerFedRequest,
@@ -86,6 +86,7 @@
     type OnboardingView,
   } from "$lib/onboarding";
   import FederationLens from "./FederationLens.svelte";
+  import { onboardingRunner } from "@holons/core/onboarding";
   import OnboardingEditor from "./OnboardingEditor.svelte";
   import DnaEditor from "./DnaEditor.svelte";
   import { READINESS_LABEL, readinessWarns } from "$lib/dna";
@@ -424,9 +425,17 @@
     }
   }
 
-  function decline(req: ReadiedRequest) {
-    if (!$holonId) return;
-    dismissJoinAsk($holonId, req.pubkey);
+  // The holon's answer, kept in the holon: it leaves every admin's screen.
+  async function decline(req: ReadiedRequest) {
+    if (!$holonId || keyBusy) return;
+    keyBusy = true;
+    try {
+      await declineJoinAsk($holonId, req);
+    } catch (err) {
+      showNotice(tr("members.failed", { reason: reasonOf(err) }));
+    } finally {
+      keyBusy = false;
+    }
   }
 
   async function copyInvite() {
@@ -1203,7 +1212,8 @@
 
           <!-- Ambassadors: who asked, who is linked, link one more. -->
           {#if hubRole === "admin"}
-            {#if onbConfig}
+            <!-- An onboarding is offered only where somebody runs it. -->
+            {#if onbConfig && onboardingRunner($holonId)}
               <div class="onb">
                 <div class="onb-head">
                   <span class="onb-text">

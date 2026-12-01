@@ -925,12 +925,16 @@ export const es: Record<MessageKey, Msg> = {
   "joinlink.body":
     "{name} pide vincular su clave a {holon}. Una vez vinculada, lee y escribe aquí como cualquier miembro.",
   "joinlink.login": "Inicia sesión como admin de {holon} para responder.",
+  "joinlink.unasked":
+    "No consta ninguna solicitud de esta clave. ¿Vincularla de todos modos? Una vez vinculada, lee y escribe aquí como cualquier miembro.",
   "joinlink.notAdmin": "Solo un admin de {holon} puede vincularla.",
   "joinlink.later": "Ahora no",
   "joinlink.linked": "{name} ya forma parte de {holon}.",
   "joinlink.already": "{name} ya estaba en {holon}.",
+  "joinlink.declined": "{name} no se vinculó a {holon}.",
+  "joinlink.wasDeclined": "La solicitud de {name} a {holon} ya fue rechazada.",
   "members.approve": "Vincular",
-  "members.decline": "Descartar",
+  "members.decline": "Rechazar",
   "members.roleAmbassador": "embajador",
   "members.roleMember": "miembro",
   "members.you": "tú",
@@ -2277,7 +2281,9 @@ export const es: Record<MessageKey, Msg> = {
   "onb.title": "Acogida en {holon}",
   "onb.intro":
     "Recorre estos pasos; tu clave se vincula a {holon} cuando termines.",
-  "onb.loginFirst": "Inicia sesión para empezar la acogida.",
+  "onb.loginFirst": "Inicia sesión para ver en qué punto estás con este holon.",
+  "onb.declined": "Los admins de {holon} rechazaron tu solicitud.",
+  "onb.askAgain": "Pedir de nuevo",
   "onb.login": "Iniciar sesión",
   "onb.loading": "Cargando…",
   "onb.linked": "Tu clave está vinculada a {holon}. ¡Te damos la bienvenida!",

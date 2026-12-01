@@ -918,12 +918,16 @@ export const en = {
   "joinlink.body":
     "{name} asks to link their key to {holon}. Linked, they read and write here like any member.",
   "joinlink.login": "Log in as an admin of {holon} to answer.",
+  "joinlink.unasked":
+    "No request from this key is on record. Link it anyway? Linked, they read and write here like any member.",
   "joinlink.notAdmin": "Only an admin of {holon} can link them.",
   "joinlink.later": "Not now",
   "joinlink.linked": "{name} is linked to {holon}.",
   "joinlink.already": "{name} is already linked to {holon}.",
+  "joinlink.declined": "{name} was not linked to {holon}.",
+  "joinlink.wasDeclined": "{name}'s request to {holon} was already declined.",
   "members.approve": "Link",
-  "members.decline": "Dismiss",
+  "members.decline": "Decline",
   "members.roleAmbassador": "ambassador",
   "members.roleMember": "member",
   "members.you": "you",
@@ -2238,7 +2242,9 @@ export const en = {
   "onb.title": "Onboarding into {holon}",
   "onb.intro":
     "Walk these steps; your key is linked to {holon} once you finish.",
-  "onb.loginFirst": "Log in to start the onboarding.",
+  "onb.loginFirst": "Log in to see where you stand with this holon.",
+  "onb.declined": "The admins of {holon} declined your request.",
+  "onb.askAgain": "Ask again",
   "onb.login": "Log in",
   "onb.loading": "Loading…",
   "onb.linked": "Your key is linked to {holon}. Welcome in!",

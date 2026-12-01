@@ -519,7 +519,9 @@
         "askmissing_invalid": "Eso no parece correcto.",
         "askmissing_not_yours": "Solo quien envió el comando puede hacer eso.",
         "askmissing_cancelled": "Cancelado",
-        "askmissing_failed": "⚠️ Ha ocurrido un error. Por favor, inténtalo de nuevo."
+        "askmissing_failed": "⚠️ Ha ocurrido un error. Por favor, inténtalo de nuevo.",
+        "joinYouAreLinked": "✅ Estás vinculado a <b>{{holon}}</b>.",
+        "joinOpenHolon": "Abrir {{holon}}"
     },
     "week": [
         "Do",

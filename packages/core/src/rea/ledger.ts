@@ -205,6 +205,10 @@ function planQuest(ctx: LedgerContext): LedgerPlan {
   const holon = ctx.holonId;
   const next = ctx.next;
 
+  // A join-review card (`@holons/core/holons` reviews) is a reminder dealt to
+  // an admin, not an economic event: it never entered the ledger.
+  if (next ? next.joinReview : ctx.prev?.joinReview) return EMPTY;
+
   if (!next) {
     // A finished quest keeps its history; an abandoned one is withdrawn.
     const wasDone = str(ctx.prev?.status) === 'completed' || str(ctx.prev?.status) === 'fulfilled';

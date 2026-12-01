@@ -72,6 +72,30 @@ word is not pruned. A record counts only when an ambassador of the holon signed 
 `JOIN_NOTICES=off` silences the service on one of two bots sharing a
 namespace.
 
+**Declining is the holon's answer, not a screen's.** NIP-29 has no decline
+event, so a decline is a `declined` record in that same lens, written by
+`declineJoin` from any admin's surface (kiosk Settings → Members and the
+one-shot link prompt, the dashboard, the group's Decline button, MCP
+`holon_join_decline`) — whether or not a bot had recorded the ask before.
+`watchJoinRequests` leaves out a request its holon declined and follows the
+lens live, so the ask leaves every admin's list at once; the bot's sweep
+closes the review cards it dealt; and the person reads it back
+(`joinStanding`: `none | pending | linked | declined`). A record declines
+the request it names and any older one (`declinesRequest`) — a newer ask
+from the same key stands again.
+
+A holon founded from a screen (`holon_…`) has no group: the bot only tells
+its admins (a review card on their own board and a message, both carrying
+the one-shot link `<kiosk>/<holon>?link=<key>`), and a person who signed in
+with Telegram is told in their chat with the bot once their key is linked.
+Someone not linked who opens such a holon lands on its front page — even
+with no DNA written — because the bare board gives them no way to ask
+(`joinGate`, `keyed`). An onboarding's steps are promised only where
+somebody runs them (`onboardingRuns`: the bot, for a Telegram group; nobody
+yet for a holon founded from a screen). The dashboard hands joining off to
+the kiosk: its "request sent" screen points at the kiosk's page for the
+request, and a one-shot link that lands on it is redirected there.
+
 On screen the whole story is told with one word, **link**: a Telegram chat
 is linked to the hub (a hub born in a chat stays linked to it by default), a
 person's key is linked to the hub directly or through that chat, ambassadors link

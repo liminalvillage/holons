@@ -10,13 +10,16 @@ import { bytesToHex } from 'nostr-tools/utils';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { createHoloSphere, signerFromSecretKey } from '@holons/core/holosphere';
 import { deriveTelegramNostrKey } from '@holons/core/auth';
+import i18next from 'i18next';
 import {
   addHolonMember,
   holonMembers,
+  removeHolonMember,
   syncMembersLog,
 } from '@holons/core/protocol';
 import {
   approvedJoinKeys,
+  declineJoin,
   joinRequestRecords,
   joinReviewId,
   parseJoinRequest,
@@ -369,6 +372,82 @@ describe('a join request for a holon with no Telegram group', () => {
     expect(await service.sweepReviews()).toBe(0);
   });
 
+  it('closes the admin’s card once an admin declined the ask in the holon; a replay tells nobody', async () => {
+    const { hs, telegram, service, ask } = await keyed();
+    const t0 = Math.floor(Date.now() / 1000);
+    const req = ask(A.sk, { reason: 'Kamala', now: () => t0 });
+    await service.tellAdmins(req);
+    const card = () => hs.get(ADMIN, 'quests', joinReviewId(H, A.pk));
+    expect(await service.sweepReviews()).toBe(0);
+    // Declined on an admin's screen: the holon's own record.
+    await declineJoin(hs, H, req);
+    expect(await service.sweepReviews()).toBe(1);
+    expect((await card()).status).toBe('completed');
+    expect(await service.sweepReviews()).toBe(0);
+    // The same event again (a restart replays the relay): nobody is told.
+    expect(await service.tellAdmins(req)).toBe('declined');
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(1);
+    // A newer ask stands again and reaches the admin.
+    const later = ask(A.sk, { reason: 'Kamala', now: () => t0 + 60 });
+    expect(await service.tellAdmins(later)).toBe('told');
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells someone who signed in with Telegram once they are linked', async () => {
+    const { hs, telegram, service, ask } = await keyed();
+    const kamala = deriveTelegramNostrKey('6539', SECRET);
+    await service.tellAdmins(
+      ask(kamala.privateKey, { reason: 'Kamala', telegramId: '6539' })
+    );
+    expect(await service.sweepReviews()).toBe(0);
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(1); // the admin only
+    await addHolonMember(hs, H, kamala.publicKey, 'member');
+    expect(await service.sweepReviews()).toBe(1);
+    const [chat, text, extra] = telegram.sendMessage.mock.calls[1];
+    expect(chat).toBe('6539');
+    expect(text).toContain('linked to <b>Solstice &lt;Celebration&gt;</b>');
+    expect(JSON.stringify(extra)).toContain(`/${H}`);
+    // Once.
+    await service.sweepReviews();
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('a declined Telegram applicant is not messaged; a plain key never is', async () => {
+    const { hs, telegram, service, ask } = await keyed();
+    const kamala = deriveTelegramNostrKey('6539', SECRET);
+    const req = ask(kamala.privateKey, {
+      reason: 'Kamala',
+      telegramId: '6539',
+    });
+    await service.tellAdmins(req);
+    await declineJoin(hs, H, req);
+    expect(await service.sweepReviews()).toBe(1);
+    const own = ask(A.sk, { reason: 'Ada' });
+    await service.tellAdmins(own);
+    await addHolonMember(hs, H, A.pk, 'member');
+    expect(await service.sweepReviews()).toBe(1);
+    // Two admin notices, nothing to either applicant.
+    expect(telegram.sendMessage.mock.calls.map(c => c[0])).toEqual([
+      ADMIN,
+      ADMIN,
+    ]);
+  });
+
+  it('a Telegram applicant is told once linked even when no admin was reachable', async () => {
+    const { hs, telegram, service, ask } = await keyed({ known: false });
+    const kamala = deriveTelegramNostrKey('6539', SECRET);
+    const req = ask(kamala.privateKey, {
+      reason: 'Kamala',
+      telegramId: '6539',
+    });
+    expect(await service.tellAdmins(req)).toBe('unreachable');
+    // Unreachable admins are tried again on the next ask, not "known".
+    expect(await service.tellAdmins(req)).toBe('unreachable');
+    await addHolonMember(hs, H, kamala.publicKey, 'member');
+    await service.sweepReviews();
+    expect(telegram.sendMessage.mock.calls.map(c => c[0])).toEqual(['6539']);
+  });
+
   it('an admin who blocked the bot still gets the card', async () => {
     const { hs, telegram, service, ask } = await keyed();
     telegram.sendMessage.mockRejectedValue(new Error('403: blocked'));
@@ -388,6 +467,120 @@ describe('a join request for a holon with no Telegram group', () => {
     expect(await unmet.service.tellAdmins(unmet.ask(A.sk))).toBe('unreachable');
     expect(unmet.telegram.sendMessage).not.toHaveBeenCalled();
   });
+
+  it('a re-ask from the same key (a new event) tells nobody again', async () => {
+    const { telegram, service, ask } = await keyed();
+    const t0 = Math.floor(Date.now() / 1000);
+    const first = ask(A.sk, { reason: 'Kamala', now: () => t0 });
+    expect(await service.tellAdmins(first)).toBe('told');
+    const again = ask(A.sk, {
+      reason: 'Kamala',
+      dna: 'ab'.repeat(32),
+      now: () => t0 + 5,
+    });
+    expect(again.eventId).not.toBe(first.eventId);
+    expect(await service.tellAdmins(again)).toBe('known');
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('a lost note does not tell an admin whose card is already dealt', async () => {
+    const { hs, telegram, service, ask } = await keyed();
+    const req = ask(A.sk, { reason: 'Kamala' });
+    expect(await service.tellAdmins(req)).toBe('told');
+    // A fresh disk: the bot's own notes are gone, the card is not.
+    await hs.deleteAll('joinnotices', 'told');
+    expect(await hs.getAll('joinnotices', 'told')).toEqual([]);
+    const restarted = new JoinRequests(null, hs, null, {
+      derivationSecret: SECRET,
+    });
+    restarted.bot = { telegram };
+    expect(await restarted.tellAdmins(req)).toBe('told');
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(1);
+    // The note is back, so the card is still closed once they are linked.
+    await addHolonMember(hs, H, A.pk, 'member');
+    expect(await restarted.sweepReviews()).toBe(1);
+  });
+
+  it('someone linked, then unlinked, who asks again is told again', async () => {
+    const { hs, telegram, service, ask } = await keyed();
+    const t0 = Math.floor(Date.now() / 1000);
+    await service.tellAdmins(ask(A.sk, { reason: 'Kamala', now: () => t0 }));
+    await addHolonMember(hs, H, A.pk, 'member');
+    expect(await service.sweepReviews()).toBe(1);
+    await removeHolonMember(hs, H, A.pk);
+    expect((await holonMembers(hs, H)).has(A.pk)).toBe(false);
+    const later = ask(A.sk, { reason: 'Kamala', now: () => t0 + 60 });
+    expect(await service.tellAdmins(later)).toBe('told');
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('a card that could not be read is left for the next sweep', async () => {
+    const { hs, service, ask } = await keyed();
+    await service.tellAdmins(ask(A.sk, { reason: 'Kamala' }));
+    await addHolonMember(hs, H, A.pk, 'member');
+    const get = hs.get.bind(hs);
+    let down = true;
+    hs.get = async (holon, lens, ...rest) => {
+      if (down && lens === 'quests') throw new Error('relay down');
+      return get(holon, lens, ...rest);
+    };
+    expect(await service.sweepReviews()).toBe(0);
+    const note = (await hs.getAll('joinnotices', 'told'))[0];
+    expect(note.open).not.toBe(false);
+    down = false;
+    expect(await service.sweepReviews()).toBe(1);
+    expect((await hs.get(ADMIN, 'quests', joinReviewId(H, A.pk))).status).toBe(
+      'completed'
+    );
+    expect((await hs.getAll('joinnotices', 'told'))[0].open).toBe(false);
+  });
+
+  it('finds an admin on a key they linked to their Telegram account', async () => {
+    const ctx = await setup();
+    const own = key();
+    await syncMembersLog(ctx.hs, H, new Map([[own.pk, 'admin']]));
+    await ctx.hs.put('42', 'users', {
+      id: 42,
+      first_name: 'Bo',
+      linkedKeys: [own.pk.toUpperCase()],
+    });
+    const req = { ...ctx.ask(A.sk, { reason: 'Kamala' }), holon: H };
+    expect(await ctx.service.tellAdmins(req)).toBe('told');
+    expect(ctx.telegram.sendMessage).toHaveBeenCalledTimes(1);
+    expect(ctx.telegram.sendMessage.mock.calls[0][0]).toBe('42');
+    expect(
+      await ctx.hs.get('42', 'quests', joinReviewId(H, A.pk))
+    ).toMatchObject({ joinReview: { holon: H, pubkey: A.pk } });
+  });
+
+  it('writes to each admin in their own language', async () => {
+    const { hs, telegram, service, ask } = await keyed();
+    service.settings = {
+      getLanguage: async holon => (holon === ADMIN ? 'it' : 'en'),
+    };
+    const t = vi
+      .spyOn(i18next, 't')
+      .mockImplementation((k, o) =>
+        o?.lng === 'it' && k === 'joinAsksHolon'
+          ? `🔑 <b>${o.name}</b> chiede di collegarsi a <b>${o.holon}</b>.`
+          : o?.lng === 'it' && k === 'joinReviewTitle'
+            ? `Collega ${o.name} a ${o.holon}`
+            : o?.defaultValue
+      );
+    try {
+      expect(await service.tellAdmins(ask(A.sk, { reason: 'Kamala' }))).toBe(
+        'told'
+      );
+    } finally {
+      t.mockRestore();
+    }
+    expect(telegram.sendMessage.mock.calls[0][1]).toContain(
+      'chiede di collegarsi a'
+    );
+    expect((await hs.get(ADMIN, 'quests', joinReviewId(H, A.pk))).title).toBe(
+      'Collega Kamala a Solstice <Celebration>'
+    );
+  });
 });
 
 describe('Approve / Decline in the group', () => {
@@ -401,8 +594,21 @@ describe('Approve / Decline in the group', () => {
     expect((await holonMembers(hs, T)).has(A.pk)).toBe(false);
   });
 
+  it('a Telegram login linked by an admin hears it in their own chat', async () => {
+    // In Telegram, but not in the group: the admins decide.
+    const { telegram, service, ask, press } = await setup();
+    const kamala = deriveTelegramNostrKey('6539', SECRET);
+    await service.handle(
+      ask(kamala.privateKey, { reason: 'Kamala', telegramId: '6539' })
+    );
+    await service.decide(press(kamala.publicKey), 'approved');
+    const [chat, text] = telegram.sendMessage.mock.calls.at(-1);
+    expect(chat).toBe('6539');
+    expect(text).toMatch(/You are linked to/);
+  });
+
   it('an approved key is seated and stays seated through the roster sync', async () => {
-    const { hs, service, ask, press } = await setup();
+    const { hs, telegram, service, ask, press } = await setup();
     await service.handle(ask(A.sk, { reason: 'Alice' }));
     const ctx = press(A.pk);
     await service.decide(ctx, 'approved');
@@ -411,6 +617,8 @@ describe('Approve / Decline in the group', () => {
     expect(ctx.editMessageText.mock.calls[0][0]).toMatch(
       /<b>Alice<\/b> is linked.*@boss/
     );
+    // Their own key, no Telegram login: nobody to message.
+    expect(telegram.sendMessage).toHaveBeenCalledTimes(1);
     // Pressed again: closed.
     const again = press(A.pk);
     await service.decide(again, 'approved');

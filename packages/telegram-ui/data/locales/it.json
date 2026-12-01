@@ -606,7 +606,9 @@
         "readyMissing": "DNA non accettato",
         "readyUnknown": "DNA non leggibile",
         "onbDnaChanged": "⚠️ Il DNA di <b>{{holon}}</b> è cambiato da quando l'hai accettato. Rivedilo e chiedi di nuovo, e la tua chiave verrà collegata.",
-        "onbCannotAsk": "Non è possibile unirsi a questo holon da qui."
+        "onbCannotAsk": "Non è possibile unirsi a questo holon da qui.",
+        "joinYouAreLinked": "✅ Sei collegato a <b>{{holon}}</b>.",
+        "joinOpenHolon": "Apri {{holon}}"
     },
     "settings_enter_ambassador_username": "Invia lo @username del nuovo ambasciatore."
 }

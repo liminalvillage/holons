@@ -11,7 +11,7 @@
 
 import { writable } from "svelte/store";
 import { isHolonId, isTelegramChatId } from "@holons/core/protocol";
-import { dismissJoin, watchRequests, type ReadiedRequest } from "./hubmembers";
+import { decline, watchRequests, type ReadiedRequest } from "./hubmembers";
 
 /** The pending asks of the bound board — empty unless this key can answer them. */
 export const joinAsks = writable<ReadiedRequest[]>([]);
@@ -51,8 +51,16 @@ export function settleJoinAsk(pubkey: string): void {
   joinAsks.update((l) => l.filter((r) => r.pubkey !== pubkey));
 }
 
-/** Wave an ask away on this screen (NIP-29 has no decline event). */
-export function dismissJoinAsk(holon: string, pubkey: string): void {
-  dismissJoin(holon, pubkey);
-  settleJoinAsk(pubkey);
+/**
+ * Decline an ask: the holon's answer, kept in the holon — it leaves every
+ * admin's screen, not only this one. Throws when it could not be written
+ * (the ask then stays).
+ */
+export async function declineJoinAsk(
+  holon: string,
+  request: ReadiedRequest,
+  say: typeof decline = decline,
+): Promise<void> {
+  await say(holon, request);
+  settleJoinAsk(request.pubkey);
 }

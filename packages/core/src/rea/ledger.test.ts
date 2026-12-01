@@ -3,8 +3,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { planLedger, type LedgerContext } from './ledger.js';
-import type { REAEvent } from './event-store.js';
+import { REAEventStore, type REAEvent } from './event-store.js';
 import { toValueFlowsJsonLd } from './valueflows.js';
+import { createHoloSphere } from '../holosphere/factory.js';
+import { joinReviewCard } from '../holons/reviews.js';
 
 const NOW = Date.parse('2026-09-08T12:00:00.000Z');
 const H = '-1001';
@@ -99,6 +101,20 @@ describe('planLedger: quests', () => {
       }),
     );
     expect(kinds(plan).filter((k) => k === 'quest:joined')).toHaveLength(1);
+  });
+
+  it('leaves out a join-review card: a reminder, not an economic event', async () => {
+    const holon = 'holon_aaaaaaaaaaaaaaaa';
+    const card = joinReviewCard(holon, '4242', { pubkey: 'ab'.repeat(32), eventId: 'e'.repeat(64) }, { name: 'Kamala' });
+    const key = String(card.id);
+    expect(planLedger(ctx({ lens: 'quests', key, next: card }))).toEqual({ upserts: [], deletes: [] });
+    expect(planLedger(ctx({ lens: 'quests', key, next: { ...card, status: 'completed' } }))).toEqual({ upserts: [], deletes: [] });
+    expect(planLedger(ctx({ lens: 'quests', key, next: null, prev: card }))).toEqual({ upserts: [], deletes: [] });
+    // Through a real put, the way every surface writes it.
+    const hs = createHoloSphere({ appName: 'ledger-test', store: { adapter: 'memory' } });
+    await hs.put('4242', 'quests', card);
+    expect(await new REAEventStore(hs as never).getAll('4242')).toEqual([]);
+    await hs.close();
   });
 });
 

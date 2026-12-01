@@ -10,7 +10,12 @@
   // linked; opened again it only says so.
   import { onMount } from "svelte";
   import { replaceState } from "$app/navigation";
-  import { JOIN_LINK_PARAM, parseJoinLink } from "@holons/core/holons";
+  import {
+    JOIN_LINK_PARAM,
+    joinStanding,
+    parseJoinLink,
+    type JoinRequest,
+  } from "@holons/core/holons";
   import { may } from "@holons/core/holosphere";
   import { holonMembers } from "@holons/core/protocol";
   import { shortId } from "@holons/core/identity";
@@ -19,7 +24,7 @@
   import { sessionKeyPub } from "$lib/sessionKey";
   import { getHolosphere } from "$lib/holosphere";
   import { seat } from "$lib/hubmembers";
-  import { joinAsks, settleJoinAsk } from "$lib/joinasks";
+  import { declineJoinAsk, joinAsks, settleJoinAsk } from "$lib/joinasks";
   import { nameOf } from "$lib/names";
   import { READINESS_LABEL, readinessWarns } from "$lib/dna";
   import { t } from "$lib/i18n";
@@ -32,6 +37,16 @@
   let busy = false;
   /** null until the roster was read for this key. */
   let linked: boolean | null = null;
+  /**
+   * The key's signed join request is on the relay. Without one the link
+   * claims an ask nobody made, and the name shown is only what the key
+   * calls itself: the prompt says so.
+   */
+  let onRecord = false;
+  /** That request, as the relay holds it: what a decline answers. */
+  let request: JoinRequest | null = null;
+  /** What the request on record says (by convention, their name). */
+  let recorded = "";
 
   onMount(() => {
     key = parseJoinLink(location.search);
@@ -42,7 +57,9 @@
   $: canLink = !!$standing && may($standing, "members");
   $: label = $holonName || $holonId || "";
   $: asked = key ? ($joinAsks.find((r) => r.pubkey === key) ?? null) : null;
-  $: who = key ? asked?.reason.trim() || $nameOf(key) || shortId(key) : "";
+  $: who = key
+    ? asked?.reason.trim() || recorded || $nameOf(key) || shortId(key)
+    : "";
 
   // Already linked? Read once the admin's key is up (and again per key).
   let checkedFor = "";
@@ -58,7 +75,25 @@
       if (has) {
         showNotice($t("joinlink.already", { name: who, holon: label }));
         done();
-      } else linked = false;
+        return;
+      }
+      const stands = await joinStanding(hs, holon, pub);
+      if (pub !== key) return;
+      // Another admin already said no to this very ask: nothing to answer.
+      if (stands.status === "declined") {
+        showNotice(
+          $t("joinlink.wasDeclined", {
+            name: stands.request.reason.trim() || who,
+            holon: label,
+          }),
+        );
+        done();
+        return;
+      }
+      request = stands.status === "pending" ? stands.request : null;
+      onRecord = !!request;
+      recorded = request?.reason.trim() ?? "";
+      linked = false;
     } catch {
       if (pub === key) linked = false;
     }
@@ -81,9 +116,36 @@
     if (!key || !forHolon || busy) return;
     busy = true;
     try {
-      const pub = await seat(forHolon, key, "member", asked?.reason);
+      const pub = await seat(
+        forHolon,
+        key,
+        "member",
+        asked?.reason || recorded || undefined,
+      );
       settleJoinAsk(pub);
       showNotice($t("joinlink.linked", { name: who, holon: label }));
+      done();
+    } catch (err) {
+      showNotice(
+        $t("members.failed", {
+          reason: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Say no: the holon's answer, kept in the holon for every admin. */
+  async function refuse() {
+    if (!key || !forHolon || !request || busy) return;
+    busy = true;
+    try {
+      await declineJoinAsk(forHolon, {
+        ...request,
+        readiness: asked?.readiness ?? "unknown",
+      });
+      showNotice($t("joinlink.declined", { name: who, holon: label }));
       done();
     } catch (err) {
       showNotice(
@@ -132,7 +194,11 @@
     <Modal on:close={done} label={$t("joinlink.title", { name: who })}>
       <div class="ask">
         <h4>{$t("joinlink.title", { name: who })}</h4>
-        <p>{$t("joinlink.body", { name: who, holon: label })}</p>
+        {#if onRecord}
+          <p>{$t("joinlink.body", { name: who, holon: label })}</p>
+        {:else}
+          <p>{$t("joinlink.unasked")}</p>
+        {/if}
         <p class="key" title={key}>
           {shortId(
             key ?? "",
@@ -146,6 +212,11 @@
           <button type="button" disabled={busy} on:click={done}
             >{$t("joinlink.later")}</button
           >
+          {#if onRecord}
+            <button type="button" disabled={busy} on:click={refuse}
+              >{$t("members.decline")}</button
+            >
+          {/if}
           <button type="button" class="primary" disabled={busy} on:click={link}
             >{$t("members.approve")}</button
           >

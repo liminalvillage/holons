@@ -643,7 +643,9 @@
         "readyMissing": "DNA not acknowledged",
         "readyUnknown": "DNA not readable",
         "onbDnaChanged": "⚠️ The DNA of <b>{{holon}}</b> changed since you agreed to it. Review it and ask again, and your key is linked.",
-        "onbCannotAsk": "This holon can't be joined from here."
+        "onbCannotAsk": "This holon can't be joined from here.",
+        "joinYouAreLinked": "✅ You are linked to <b>{{holon}}</b>.",
+        "joinOpenHolon": "Open {{holon}}"
     },
     "settings_enter_ambassador_username": "Send the @username of the new ambassador."
 }

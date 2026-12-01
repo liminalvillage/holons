@@ -49,6 +49,12 @@ export function planTaskCompletion(
   const expenses: PlannedExpense[] = [];
   const now = options.now ?? Date.now();
 
+  // A join-review card is a reminder dealt to an admin (`@holons/core/holons`
+  // reviews): ticking it earns nobody anything.
+  if ((task as { joinReview?: unknown }).joinReview) {
+    return { task, actions, expenses, releasedHolograms: ((task as any).activeHolograms ?? []) as unknown[] };
+  }
+
   const initiatedAmount = getActionScore('initiated', 1, equation).points;
   const completedAmount = getActionScore('completed', 1, equation).points;
   const sentAmount = getActionScore('sent', 1, equation).points;
