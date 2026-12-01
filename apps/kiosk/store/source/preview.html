@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The App Store app preview, 886×1920: the screen itself, full bleed,
+     with one caption pill. Same timeline as the promo, from the drop (5 s)
+     to the outro (30 s). Rendered by renderv.mjs: preview.html?fr=<url> -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <script src="timeline.js"></script>
+    <style>
+      * {
+        margin: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 886px;
+        height: 1920px;
+        overflow: hidden;
+        background: #fffdf8;
+        font-family:
+          ui-rounded,
+          "SF Pro Rounded",
+          -apple-system,
+          system-ui,
+          sans-serif;
+      }
+      #screen {
+        position: absolute;
+        inset: 0;
+        width: 886px;
+        height: 1920px;
+      }
+      #cap {
+        position: absolute;
+        left: 50%;
+        bottom: 300px;
+        transform: translateX(-50%);
+        padding: 22px 42px;
+        border-radius: 999px;
+        background: rgba(14, 107, 102, 0.94);
+        color: #fff;
+        font-weight: 800;
+        font-size: 50px;
+        letter-spacing: -0.015em;
+        white-space: nowrap;
+        box-shadow: 0 20px 60px rgba(28, 48, 46, 0.35);
+      }
+      #cap small {
+        display: block;
+        text-align: center;
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: 0.26em;
+        text-transform: uppercase;
+        color: var(--note);
+        margin-bottom: 6px;
+      }
+      #flash {
+        position: absolute;
+        inset: 0;
+        background: #fff;
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="screen" />
+    <div id="cap"><small id="k"></small><span id="t"></span></div>
+    <div id="flash"></div>
+    <script>
+      const FR = new URLSearchParams(location.search).get("fr"),
+        FPS = 30;
+      const ease = (x) => (x < 0 ? 0 : x > 1 ? 1 : 1 - Math.pow(1 - x, 3)),
+        $ = (id) => document.getElementById(id);
+      const SC = window.SCENES.filter((s) => s.clip),
+        T0 = SC[0].t0;
+      window.TOTAL = SC.at(-1).t0 + SC.at(-1).dur - T0;
+      window.render = async (t) => {
+        const tt = t + T0;
+        const s = SC.find((s) => tt >= s.t0 && tt < s.t0 + s.dur) || SC.at(-1),
+          lt = tt - s.t0;
+        document.documentElement.style.setProperty("--note", s.note);
+        const n = (window.N || {})[s.clip] || 1;
+        const idx = Math.min(
+            Math.floor((s.from + lt * (s.speed || 1)) * FPS) + 1,
+            n,
+          ),
+          src = `${FR}${s.clip}/${String(idx).padStart(5, "0")}.jpg`,
+          img = $("screen");
+        if (img.dataset.src !== src) {
+          img.dataset.src = src;
+          img.src = src;
+          try {
+            await img.decode();
+          } catch (e) {}
+        }
+        let b = s.beats[0];
+        for (const x of s.beats) if (lt >= x[0]) b = x;
+        const bt = lt - b[0];
+        $("k").textContent = s.kick;
+        $("t").textContent = b[1];
+        const k = ease(bt / 0.3),
+          o = s.cut ? 1 : Math.min(1, (s.dur - lt) / 0.2);
+        $("cap").style.opacity = Math.min(k, o);
+        $("cap").style.transform =
+          `translateX(-50%) translateY(${(1 - k) * 20}px) scale(${0.94 + 0.06 * k})`;
+        $("flash").style.opacity =
+          SC.indexOf(s) > 0 && lt < 0.1 ? 0.3 * (1 - lt / 0.1) : 0;
+      };
+    </script>
+    <script>
+      document.write(`<script src="${FR}n.js"><\/script>`);
+    </script>
+  </body>
+</html>

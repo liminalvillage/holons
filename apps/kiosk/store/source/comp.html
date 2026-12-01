@@ -1,0 +1,318 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The promo, rendered frame by frame by renderv.mjs:
+       comp.html?fr=<clips/fr url>            1080×1920 portrait
+       comp.html?fr=<clips/fr url>&land=1     1920×1080 landscape
+     Paper, teal ink and a post-it colour per scene: the kiosk's own look. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <script src="timeline.js"></script>
+    <style>
+      * {
+        margin: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        overflow: hidden;
+        background: #f7f4ec;
+        color: #20302f;
+        font-family:
+          ui-rounded,
+          "SF Pro Rounded",
+          -apple-system,
+          system-ui,
+          sans-serif;
+      }
+      #bg {
+        position: absolute;
+        inset: 0;
+      }
+      .blob {
+        position: absolute;
+        border-radius: 50%;
+        filter: blur(60px);
+        opacity: 0.8;
+      }
+      #phone {
+        position: absolute;
+        border-radius: 96px;
+        padding: 16px;
+        background: linear-gradient(145deg, #3b4442, #0f1413 40%, #2c3331);
+        box-shadow:
+          0 60px 120px rgba(28, 48, 46, 0.32),
+          0 0 0 2px rgba(255, 255, 255, 0.08) inset;
+        width: 676px;
+        height: 1424px;
+      }
+      #screen {
+        width: 644px;
+        height: 1392px;
+        border-radius: 80px;
+        display: block;
+        object-fit: cover;
+        background: #fffdf8;
+      }
+      #cap {
+        position: absolute;
+      }
+      #kick {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 30px;
+        letter-spacing: 0.28em;
+        text-transform: uppercase;
+        font-weight: 800;
+        color: #0a4f4a;
+        height: 44px;
+      }
+      #kick i {
+        display: inline-block;
+        width: 22px;
+        height: 22px;
+        border-radius: 7px;
+        background: var(--note);
+        box-shadow: 0 0 0 2px rgba(10, 79, 74, 0.25) inset;
+      }
+      #title {
+        font-size: 80px;
+        line-height: 1.04;
+        font-weight: 850;
+        letter-spacing: -0.025em;
+        margin-top: 16px;
+        min-height: 96px;
+      }
+      #title span {
+        display: inline-block;
+      }
+      #sub {
+        font-size: 36px;
+        color: #4d5e5c;
+        font-weight: 600;
+        margin-top: 20px;
+        line-height: 1.3;
+      }
+      #intro,
+      #outro {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+      .mk {
+        width: 300px;
+        height: 300px;
+        border-radius: 66px;
+        box-shadow: 0 40px 90px rgba(14, 107, 102, 0.35);
+      }
+      .word {
+        font-size: 128px;
+        font-weight: 850;
+        letter-spacing: -0.035em;
+        margin-top: 52px;
+      }
+      .tag {
+        font-size: 42px;
+        color: #0a4f4a;
+        font-weight: 700;
+        margin-top: 14px;
+      }
+      .url {
+        font-size: 40px;
+        font-weight: 800;
+        color: #fff;
+        background: #0e6b66;
+        border-radius: 999px;
+        padding: 16px 40px;
+        margin-top: 54px;
+      }
+      .plat {
+        font-size: 30px;
+        color: #4d5e5c;
+        margin-top: 28px;
+        letter-spacing: 0.08em;
+        font-weight: 600;
+      }
+      #flash {
+        position: absolute;
+        inset: 0;
+        background: #fff;
+        opacity: 0;
+        pointer-events: none;
+      }
+      body.land .word {
+        font-size: 120px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bg">
+      <div class="blob" id="b1"></div>
+      <div class="blob" id="b2"></div>
+    </div>
+    <div id="cap">
+      <div id="kick"><i></i><span id="kt"></span></div>
+      <div id="title"></div>
+      <div id="sub"></div>
+    </div>
+    <div id="phone"><img id="screen" /></div>
+    <div id="intro">
+      <img class="mk" id="imark" src="../brand/hubsnetwork-mark.svg" />
+      <div class="word" id="iword">Hubs Network</div>
+      <div class="tag" id="itag">Your community, organised together.</div>
+    </div>
+    <div id="outro">
+      <img class="mk" src="../brand/hubsnetwork-mark.svg" />
+      <div class="word">Hubs Network</div>
+      <div class="tag">Your community, organised together.</div>
+      <div class="url">hubs.network</div>
+      <div class="plat">iPhone · iPad · Android</div>
+    </div>
+    <div id="flash"></div>
+    <script>
+      const q = new URLSearchParams(location.search),
+        LAND = q.has("land"),
+        FR = q.get("fr");
+      const W = LAND ? 1920 : 1080,
+        H = LAND ? 1080 : 1920,
+        FPS = 30;
+      document.body.classList.toggle("land", LAND);
+      document.documentElement.style.width = document.body.style.width =
+        W + "px";
+      document.documentElement.style.height = document.body.style.height =
+        H + "px";
+      const $ = (id) => document.getElementById(id);
+      const ease = (x) => (x < 0 ? 0 : x > 1 ? 1 : 1 - Math.pow(1 - x, 3)),
+        clamp = (x) => Math.max(0, Math.min(1, x));
+      // Layout: portrait — captions on top, phone below; landscape — captions
+      // left, phone right (scaled to the height).
+      const ph = $("phone"),
+        cap = $("cap");
+      if (LAND) {
+        const k = (H - 100) / 1456;
+        ph.style.left = "1200px";
+        ph.style.top = "50px";
+        ph.style.transformOrigin = "top left";
+        ph.dataset.k = k;
+        Object.assign(cap.style, {
+          left: "150px",
+          top: "330px",
+          width: "900px",
+          textAlign: "left",
+        });
+      } else {
+        ph.style.left = (W - 676) / 2 + "px";
+        ph.style.top = "470px";
+        ph.dataset.k = 1;
+        Object.assign(cap.style, {
+          left: "60px",
+          right: "60px",
+          top: "110px",
+          textAlign: "center",
+        });
+      }
+      Object.assign($("b1").style, {
+        left: -W * 0.15 + "px",
+        top: H * 0.45 + "px",
+        width: W * 0.6 + "px",
+        height: W * 0.6 + "px",
+      });
+      Object.assign($("b2").style, {
+        right: -W * 0.2 + "px",
+        top: H * (LAND ? 0.3 : 0.6) + "px",
+        width: W * 0.7 + "px",
+        height: W * 0.7 + "px",
+        background: "#9fd3cd",
+      });
+      window.TOTAL = window.SONG;
+      window.render = async function (t) {
+        const S = window.SCENES,
+          s = S.find((s) => t >= s.t0 && t < s.t0 + s.dur) || S[S.length - 1],
+          lt = t - s.t0,
+          idx0 = S.indexOf(s);
+        const note = s.note || "#ffe79a";
+        document.documentElement.style.setProperty("--note", note);
+        $("bg").style.background =
+          `linear-gradient(${LAND ? "110deg" : "180deg"},#f7f4ec 0%,#f7f4ec 40%,${note} 100%)`;
+        $("b1").style.background = note;
+        $("b1").style.transform =
+          `translate(${Math.sin(t * 0.4) * 40}px,${Math.cos(t * 0.3) * 30}px)`;
+        $("b2").style.transform =
+          `translate(${Math.cos(t * 0.35) * 40}px,${Math.sin(t * 0.45) * 30}px)`;
+        const isIntro = s.kind === "intro",
+          isOutro = s.kind === "outro";
+        $("intro").style.display = isIntro ? "flex" : "none";
+        $("outro").style.display = isOutro ? "flex" : "none";
+        ph.style.display = cap.style.display = isIntro || isOutro ? "none" : "";
+        $("flash").style.opacity =
+          idx0 > 0 && lt < 0.12 ? (s.cut ? 0.35 : 0.5) * (1 - lt / 0.12) : 0;
+        if (isIntro) {
+          const k = ease(lt / 1.2);
+          $("imark").style.transform =
+            `scale(${0.3 + 0.7 * k}) rotate(${(1 - k) * -90}deg)`;
+          $("imark").style.opacity = k;
+          const w = ease((lt - 1.0) / 0.6);
+          $("iword").style.opacity = w;
+          $("iword").style.transform = `translateY(${(1 - w) * 40}px)`;
+          const g = ease((lt - 1.9) / 0.6);
+          $("itag").style.opacity = g;
+          $("itag").style.transform = `translateY(${(1 - g) * 24}px)`;
+          const z = clamp((lt - 4.4) / 0.6);
+          $("intro").style.transform = `scale(${1 + z * 0.6})`;
+          $("intro").style.opacity = 1 - z;
+          return;
+        }
+        if (isOutro) {
+          const k = ease(lt / 0.9);
+          $("outro").style.opacity = k;
+          $("outro").style.transform = `scale(${1.15 - 0.15 * k})`;
+          return;
+        }
+        const first = idx0 === 1,
+          enter = first ? ease(lt / 0.8) : 1,
+          k = +ph.dataset.k;
+        ph.style.transform = `translateY(${(1 - enter) * 600}px) rotate(${Math.sin(t * 0.6) * 0.5}deg) scale(${k * (0.985 + 0.015 * Math.sin(t * 0.9))})`;
+        const n = (window.N || {})[s.clip] || 1;
+        const idx = Math.min(
+            Math.floor((s.from + lt * (s.speed || 1)) * FPS) + 1,
+            n,
+          ),
+          src = `${FR}${s.clip}/${String(idx).padStart(5, "0")}.jpg`;
+        const img = $("screen");
+        if (img.dataset.src !== src) {
+          img.dataset.src = src;
+          img.src = src;
+          try {
+            await img.decode();
+          } catch (e) {}
+        }
+        let beat = s.beats[0];
+        for (const b of s.beats) if (lt >= b[0]) beat = b;
+        const bt = lt - beat[0];
+        $("kt").textContent = s.kick;
+        $("kick").style.opacity = ease(lt / 0.3);
+        $("title").innerHTML = beat[1]
+          .split(" ")
+          .map((w, i) => {
+            const e = ease((bt - i * 0.07) / 0.35);
+            return `<span style="opacity:${e};transform:translateY(${(1 - e) * 28}px)">${w}&nbsp;</span>`;
+          })
+          .join("");
+        $("sub").textContent = s.sub;
+        $("sub").style.opacity = ease((lt - 0.3) / 0.4);
+        cap.style.opacity = s.cut ? 1 : clamp((s.dur - lt) / 0.25);
+      };
+    </script>
+    <script>
+      /* frame counts per clip, written by build.sh next to the frames */
+      document.write(
+        `<script src="${new URLSearchParams(location.search).get("fr")}n.js"><\/script>`,
+      );
+    </script>
+  </body>
+</html>

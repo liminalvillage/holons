@@ -1,0 +1,346 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+    <!-- The 1080×1920 promo: rendered frame by frame by renderv.mjs. -->
+    <style>
+      * {
+        margin: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: #0b1120;
+        font-family:
+          -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif;
+        color: #fff;
+      }
+      #bg {
+        position: absolute;
+        inset: 0;
+      }
+      #grid {
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+        background-size: 90px 90px;
+        -webkit-mask-image: linear-gradient(#000, transparent 60%);
+      }
+      #rings {
+        position: absolute;
+        left: 50%;
+        top: 58%;
+        width: 2200px;
+        height: 2200px;
+        margin: -1100px 0 0 -1100px;
+        opacity: 0.1;
+      }
+      #phone {
+        position: absolute;
+        left: 50%;
+        top: 470px;
+        width: 676px;
+        height: 1440px;
+        margin-left: -338px;
+        border-radius: 92px;
+        padding: 16px;
+        background: linear-gradient(145deg, #4a4f57, #0c0e12 40%, #30343b);
+        box-shadow:
+          0 80px 160px rgba(0, 0, 0, 0.6),
+          0 0 0 2px rgba(255, 255, 255, 0.1) inset,
+          0 0 140px var(--glow);
+      }
+      #screen {
+        width: 644px;
+        height: 1408px;
+        border-radius: 76px;
+        display: block;
+        object-fit: cover;
+        object-position: top;
+        background: #111827;
+      }
+      #cap {
+        position: absolute;
+        top: 118px;
+        left: 60px;
+        right: 60px;
+        text-align: center;
+      }
+      #kick {
+        font-size: 30px;
+        letter-spacing: 0.32em;
+        text-transform: uppercase;
+        font-weight: 700;
+        color: var(--acc);
+        height: 40px;
+      }
+      #title {
+        font-size: 90px;
+        line-height: 1.03;
+        font-weight: 850;
+        letter-spacing: -0.03em;
+        margin-top: 14px;
+        min-height: 96px;
+      }
+      #title span {
+        display: inline-block;
+      }
+      #sub {
+        font-size: 36px;
+        color: rgba(255, 255, 255, 0.76);
+        font-weight: 500;
+        margin-top: 18px;
+      }
+      #intro,
+      #outro {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      #intro img,
+      #outro img {
+        width: 560px;
+        height: 560px;
+      }
+      .word {
+        font-size: 140px;
+        font-weight: 850;
+        letter-spacing: -0.04em;
+        margin-top: -40px;
+      }
+      .tag {
+        font-size: 40px;
+        letter-spacing: 0.06em;
+        color: #a5b4fc;
+        font-weight: 600;
+        margin-top: 18px;
+      }
+      .plat {
+        font-size: 32px;
+        color: rgba(255, 255, 255, 0.62);
+        margin-top: 46px;
+        letter-spacing: 0.08em;
+      }
+      #flash {
+        position: absolute;
+        inset: 0;
+        background: var(--acc);
+        opacity: 0;
+        pointer-events: none;
+        mix-blend-mode: screen;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bg"></div>
+    <div id="grid"></div>
+    <img id="rings" src="mark.svg" />
+    <div id="cap">
+      <div id="kick"></div>
+      <div id="title"></div>
+      <div id="sub"></div>
+    </div>
+    <div id="phone"><img id="screen" /></div>
+    <div id="intro">
+      <img id="imark" src="mark.svg" />
+      <div class="word" id="iword">Holons</div>
+      <div class="tag" id="itag">for teams that run themselves</div>
+    </div>
+    <div id="outro">
+      <img src="mark.svg" />
+      <div class="word">Holons</div>
+      <div class="tag">tasks · schedules · roles · shared money</div>
+      <div class="plat">iPhone · iPad · Android · Web</div>
+    </div>
+    <div id="flash"></div>
+    <script>
+      const FPS = 30,
+        FR = "../clips/fr/",
+        N = window.N || {};
+      const ease = (x) => (x < 0 ? 0 : x > 1 ? 1 : 1 - Math.pow(1 - x, 3)),
+        clamp = (x) => Math.max(0, Math.min(1, x));
+      const SC = [];
+      let T = 0;
+      function scene(o) {
+        o.t0 = T;
+        T += o.dur;
+        SC.push(o);
+        return o;
+      }
+      // One song at 96 bpm (music.mjs): every scene is a whole number of bars
+      // (2.5 s); every caption change sits on a beat (0.625 s).
+      const BAR = 2.5,
+        BEAT = 0.625;
+      scene({
+        kind: "intro",
+        dur: 2 * BAR,
+        acc: "#818cf8",
+        bg: ["#26305a", "#0b1120"],
+      });
+      scene({
+        clip: "P-tasks",
+        from: 0.3,
+        speed: 1.25,
+        dur: 2 * BAR,
+        acc: "#818cf8",
+        bg: ["#312e81", "#0b1120"],
+        kick: "tasks",
+        beats: [[0, "Every task, owned."]],
+        sub: "Priorities, due dates and who is on it.",
+      });
+      scene({
+        clip: "P-expenses",
+        from: 0.3,
+        speed: 1.25,
+        dur: 2 * BAR,
+        acc: "#34d399",
+        bg: ["#064e3b", "#0b1120"],
+        kick: "expenses",
+        beats: [
+          [0, "Shared costs,"],
+          [4 * BEAT, "fairly split."],
+        ],
+        sub: "Everyone sees who owes whom.",
+      });
+      scene({
+        clip: "P-flows",
+        from: 0,
+        speed: 0.78,
+        dur: 2 * BAR,
+        acc: "#2dd4bf",
+        bg: ["#134e4a", "#0b1120"],
+        kick: "value flows",
+        beats: [
+          [0, "See value move."],
+          [6 * BEAT, "Know where you stand."],
+        ],
+        sub: "Drawn from your own records.",
+      });
+      scene({
+        clip: "P-status",
+        from: 0.3,
+        speed: 1.25,
+        dur: 2 * BAR,
+        acc: "#f472b6",
+        bg: ["#4a1238", "#0b1120"],
+        kick: "status",
+        beats: [[0, "Credit where it’s due."]],
+        sub: "Scored by a value equation you set.",
+      });
+      [
+        ["P-roles", "roles", "#a78bfa"],
+        ["P-library", "library", "#fbbf24"],
+        ["P-shopping", "shopping list", "#60a5fa"],
+        ["P-flows", "value flows", "#2dd4bf", 3.0],
+      ].forEach(([c, k, a, f]) =>
+        scene({
+          clip: c,
+          from: f ?? 0.4,
+          speed: 1,
+          dur: BAR / 2,
+          acc: a,
+          bg: [a + "40", "#0b1120"],
+          kick: k,
+          beats: [[0, "Run it together."]],
+          sub: "Roles, resources and lists your team shares.",
+          cut: true,
+        }),
+      );
+      scene({
+        kind: "outro",
+        dur: 2 * BAR,
+        acc: "#818cf8",
+        bg: ["#26305a", "#0b1120"],
+      });
+      window.TOTAL = T;
+      const $ = (id) => document.getElementById(id);
+      window.render = async function (t) {
+        const s =
+          SC.find((s) => t >= s.t0 && t < s.t0 + s.dur) || SC[SC.length - 1];
+        const lt = t - s.t0;
+        document.documentElement.style.setProperty("--acc", s.acc);
+        document.documentElement.style.setProperty("--glow", s.acc + "55");
+        $("bg").style.background =
+          `radial-gradient(110% 70% at 50% 25%, ${s.bg[0]} 0%, #111827 55%, ${s.bg[1]} 100%)`;
+        $("rings").style.transform =
+          `rotate(${t * 6}deg) scale(${1 + 0.05 * Math.sin((t * 2 * Math.PI) / 5)})`;
+        const isIntro = s.kind === "intro",
+          isOutro = s.kind === "outro";
+        $("intro").style.display = isIntro ? "flex" : "none";
+        $("outro").style.display = isOutro ? "flex" : "none";
+        $("phone").style.display = $("cap").style.display =
+          isIntro || isOutro ? "none" : "";
+        $("flash").style.opacity =
+          SC.indexOf(s) > 0 && lt < 0.12
+            ? (s.cut ? 0.14 : 0.09) * (1 - lt / 0.12)
+            : 0;
+        if (isIntro) {
+          // The two rings slide together on the beat, then the name lands.
+          const k = ease(lt / 1.25);
+          $("imark").style.transform = `scale(${0.5 + 0.5 * k})`;
+          $("imark").style.opacity = k;
+          $("iword").style.opacity = ease((lt - 1.25) / 0.5);
+          $("iword").style.transform =
+            `translateY(${(1 - ease((lt - 1.25) / 0.5)) * 40}px)`;
+          $("itag").style.opacity = ease((lt - 1.875) / 0.6);
+          const z = clamp((lt - 4.4) / 0.6);
+          $("intro").style.transform = `scale(${1 + z * 2.2})`;
+          $("intro").style.opacity = 1 - z;
+          return;
+        }
+        if (isOutro) {
+          const k = ease(lt / 0.8);
+          $("outro").style.opacity = k;
+          $("outro").style.transform = `scale(${1.3 - 0.3 * k})`;
+          return;
+        }
+        const first = SC.indexOf(s) === 1,
+          enter = first ? ease(lt / 0.7) : 1;
+        $("phone").style.transform =
+          `translateY(${(1 - enter) * 520}px) rotate(${Math.sin(t * 0.6) * 0.5}deg) scale(${0.985 + 0.015 * Math.sin(t * 0.9)})`;
+        const idx = Math.max(
+          1,
+          Math.min(
+            Math.floor((s.from + lt * (s.speed || 1)) * FPS) + 1,
+            N[s.clip] || 1,
+          ),
+        );
+        const src = `${FR}${s.clip}/${String(idx).padStart(5, "0")}.jpg`;
+        const img = $("screen");
+        if (!img.src.endsWith(src.slice(2))) {
+          img.src = src;
+          try {
+            await img.decode();
+          } catch (e) {}
+        }
+        let beat = s.beats[0];
+        for (const b of s.beats) if (lt >= b[0]) beat = b;
+        const bt = lt - beat[0];
+        $("kick").textContent = s.kick;
+        $("kick").style.opacity = s.cut ? 1 : ease(lt / 0.3);
+        const words = beat[1].split(" "),
+          still = s.cut && SC[SC.indexOf(s) - 1]?.cut;
+        $("title").innerHTML = words
+          .map((w, i) => {
+            const k = still ? 1 : ease((bt - i * 0.08) / 0.35);
+            return `<span style="opacity:${k};transform:translateY(${(1 - k) * 30}px) scale(${0.9 + 0.1 * k})">${w}&nbsp;</span>`;
+          })
+          .join("");
+        $("sub").style.opacity = still ? 1 : ease((lt - 0.35) / 0.4);
+        $("sub").textContent = s.sub;
+        const nxt = SC[SC.indexOf(s) + 1];
+        $("cap").style.opacity =
+          s.cut && nxt?.cut ? 1 : clamp((s.dur - lt) / 0.25);
+      };
+    </script>
+  </body>
+</html>

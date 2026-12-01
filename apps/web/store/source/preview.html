@@ -1,0 +1,176 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+    <!-- The App Store app preview (886×1920): app footage full-bleed with a caption pill. -->
+    <style>
+      * {
+        margin: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 886px;
+        height: 1920px;
+        overflow: hidden;
+        background: #111827;
+        font-family:
+          -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif;
+      }
+      #screen {
+        position: absolute;
+        inset: 0;
+        width: 886px;
+        height: 1920px;
+        object-fit: cover;
+        object-position: top;
+      }
+      #cap {
+        position: absolute;
+        left: 50%;
+        bottom: 170px;
+        transform: translateX(-50%);
+        padding: 22px 42px;
+        border-radius: 999px;
+        background: rgba(17, 24, 39, 0.82);
+        backdrop-filter: blur(18px);
+        color: #fff;
+        font-weight: 800;
+        font-size: 52px;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+      #cap small {
+        display: block;
+        text-align: center;
+        font-size: 23px;
+        font-weight: 700;
+        letter-spacing: 0.28em;
+        text-transform: uppercase;
+        color: var(--acc);
+        margin-bottom: 6px;
+      }
+      #flash {
+        position: absolute;
+        inset: 0;
+        background: var(--acc);
+        opacity: 0;
+        mix-blend-mode: screen;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="screen" />
+    <div id="cap"><small id="k"></small><span id="t"></span></div>
+    <div id="flash"></div>
+    <script>
+      const FPS = 30,
+        FR = "../clips/fr/",
+        N = window.N || {};
+      const ease = (x) => (x < 0 ? 0 : x > 1 ? 1 : 1 - Math.pow(1 - x, 3));
+      const SC = [];
+      let T = 0;
+      const scene = (o) => {
+        o.t0 = T;
+        T += o.dur;
+        SC.push(o);
+      };
+      // The promo's song from the drop (music.mjs preview): 96 bpm, bars of 2.5 s.
+      const BAR = 2.5,
+        BEAT = 0.625;
+      scene({
+        clip: "P-tasks",
+        from: 0.3,
+        speed: 1.25,
+        dur: 2 * BAR,
+        acc: "#818cf8",
+        kick: "tasks",
+        beats: [[0, "Every task, owned"]],
+      });
+      scene({
+        clip: "P-expenses",
+        from: 0.3,
+        speed: 1.25,
+        dur: 2 * BAR,
+        acc: "#34d399",
+        kick: "expenses",
+        beats: [[0, "Shared costs, fairly split"]],
+      });
+      scene({
+        clip: "P-flows",
+        from: 0,
+        speed: 0.78,
+        dur: 2 * BAR,
+        acc: "#2dd4bf",
+        kick: "value flows",
+        beats: [
+          [0, "See value move"],
+          [6 * BEAT, "Know where you stand"],
+        ],
+      });
+      scene({
+        clip: "P-status",
+        from: 0.3,
+        speed: 1.25,
+        dur: 2 * BAR,
+        acc: "#f472b6",
+        kick: "status",
+        beats: [[0, "Credit where it’s due"]],
+      });
+      [
+        ["P-roles", "Roles", "#a78bfa"],
+        ["P-library", "Library", "#fbbf24"],
+        ["P-shopping", "Shopping list", "#60a5fa"],
+        ["P-flows", "Value flows", "#2dd4bf", 3.0],
+      ].forEach(([c, n, a, f]) =>
+        scene({
+          clip: c,
+          from: f ?? 0.4,
+          speed: 1,
+          dur: BAR / 2,
+          acc: a,
+          kick: "run it together",
+          beats: [[0, n]],
+          cut: true,
+        }),
+      );
+      window.TOTAL = T;
+      const $ = (id) => document.getElementById(id);
+      window.render = async (t) => {
+        const s = SC.find((s) => t >= s.t0 && t < s.t0 + s.dur) || SC.at(-1),
+          lt = t - s.t0;
+        document.documentElement.style.setProperty("--acc", s.acc);
+        const idx = Math.max(
+            1,
+            Math.min(
+              Math.floor((s.from + lt * (s.speed || 1)) * FPS) + 1,
+              N[s.clip] || 1,
+            ),
+          ),
+          src = `${FR}${s.clip}/${String(idx).padStart(5, "0")}.jpg`,
+          img = $("screen");
+        if (!img.src.endsWith(src.slice(2))) {
+          img.src = src;
+          try {
+            await img.decode();
+          } catch (e) {}
+        }
+        let b = s.beats[0];
+        for (const x of s.beats) if (lt >= x[0]) b = x;
+        const bt = lt - b[0];
+        $("k").textContent = s.kick;
+        $("t").textContent = b[1];
+        const k = ease(bt / 0.3),
+          o = s.cut ? 1 : Math.min(1, (s.dur - lt) / 0.2);
+        $("cap").style.opacity = Math.min(k, o);
+        $("cap").style.transform =
+          `translateX(-50%) translateY(${(1 - k) * 20}px) scale(${0.94 + 0.06 * k})`;
+        $("flash").style.opacity =
+          SC.indexOf(s) > 0 && lt < 0.1 ? 0.1 * (1 - lt / 0.1) : 0;
+      };
+    </script>
+  </body>
+</html>
