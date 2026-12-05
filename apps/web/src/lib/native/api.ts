@@ -6,7 +6,7 @@
 // On the web the routes are same-origin: `apiUrl("/api/x")` is "/api/x" and
 // the session rides in the httpOnly cookie, exactly as before. The native
 // apps (Capacitor) are served from the device, so the routes live on the
-// deploy named by VITE_API_BASE (https://dashboard.holons.io for the store build)
+// deploy named by VITE_API_BASE (https://business.holons.io for the store build)
 // and the session is a bearer token this module keeps — the webview would
 // drop the deploy's cookie as a third-party one. The server half (CORS for
 // the app origins, bearer read as the cookie) is in hooks.server.ts.

@@ -9,7 +9,7 @@
 //    the home indicator with env(safe-area-inset-*) (`html.native`).
 //  - Deep links: `it.rigenerativa.holons://auth/callback` finishes a login
 //    (login.ts); any other `…://<path>` opens that page. Universal / App
-//    Links on the deploy (https://dashboard.holons.io/…, see
+//    Links on the deploy (https://business.holons.io/…, see
 //    routes/.well-known): `/auth/app#magic=…` is an emailed sign-in link,
 //    handed to Splash through the fragment; any other path opens that page.
 //  - Android Back: back through the history, else put the app aside.

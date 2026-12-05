@@ -22,7 +22,7 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "cap:build": "SVELTE_ADAPTER=static VITE_API_BASE=${VITE_API_BASE:-https://dashboard.holons.io} vite build",
+    "cap:build": "SVELTE_ADAPTER=static VITE_API_BASE=${VITE_API_BASE:-https://business.holons.io} HOLONS_APP=${HOLONS_APP:-HolonsBusiness} VITE_HOLONS_TENANT=${VITE_HOLONS_TENANT:-business} VITE_HOLONS_TENANT_RELAY=${VITE_HOLONS_TENANT_RELAY:-shared} VITE_HOLOSPHERE_RELAYS=${VITE_HOLOSPHERE_RELAYS:-wss://relay.holons.io} vite build",
     "cap:assets": "node ../../scripts/native-assets.mjs . --bg \"#1f2937\" --fg \"#ffffff\"",
     "ios": "pnpm cap:build && npx cap sync ios && npx cap open ios",
     "ios:release": "pnpm cap:build && cap sync ios",

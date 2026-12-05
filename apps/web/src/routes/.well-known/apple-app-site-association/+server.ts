@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // GET /.well-known/apple-app-site-association — lets the Holons iOS app
-// (J9HFMWY2G6.it.rigenerativa.holons) open dashboard.holons.io links (universal links) and use
+// (J9HFMWY2G6.it.rigenerativa.holons) open business.holons.io links (universal links) and use
 // this domain's passkeys and passwords (webcredentials). The app claims the
 // domain in ios/App/App/App.entitlements; Apple's CDN fetches this file.
 // First matching rule wins.

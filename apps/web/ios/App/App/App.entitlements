@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Universal links (https://dashboard.holons.io/... opens the app; the site serves
+	<!-- Universal links (https://business.holons.io/... opens the app; the site serves
 	     /.well-known/apple-app-site-association) and the site's credentials
-	     (webcredentials: passwords and passkeys bound to dashboard.holons.io). -->
+	     (webcredentials: passwords and passkeys bound to business.holons.io). -->
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>applinks:dashboard.holons.io</string>
-		<string>webcredentials:dashboard.holons.io</string>
+		<string>applinks:business.holons.io</string>
+		<string>webcredentials:business.holons.io</string>
 	</array>
 </dict>
 </plist>

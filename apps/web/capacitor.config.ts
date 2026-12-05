@@ -3,7 +3,7 @@
 //
 // Holons — the dashboard (Business edition) as an iOS/Android app.
 // The app ships the static SPA (`pnpm cap:build` → build-native/); nothing is
-// served remotely. Its /api/* calls go to https://dashboard.holons.io
+// served remotely. Its /api/* calls go to https://business.holons.io
 // (VITE_API_BASE, src/lib/native/api.ts), whose routes answer CORS for the
 // app origins and read the session as a bearer token (hooks.server.ts).
 import type { CapacitorConfig } from "@capacitor/cli";

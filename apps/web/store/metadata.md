@@ -1,7 +1,7 @@
 # Holons: App Store and Google Play listing
 
 The mobile app is the dashboard in `apps/web`, the Business edition
-(dashboard.holons.io). Every claim below is something that edition does
+(business.holons.io). Every claim below is something that edition does
 today. Modules marked _optional_ are off by default in the Business edition,
 and an organisation admin switches them on (Admin → Modules).
 

@@ -28,7 +28,7 @@
                 <data android:scheme="@string/custom_url_scheme" />
             </intent-filter>
 
-            <!-- App Links (verified: https://dashboard.holons.io/.well-known/assetlinks.json).
+            <!-- App Links (verified: https://business.holons.io/.well-known/assetlinks.json).
                  /auth/app is an emailed sign-in link the app asked for.
                  Android has no "exclude", so the board paths are spelled
                  out: holon ids that are Telegram chat ids (digits, "-…") or
@@ -38,7 +38,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
-                <data android:host="dashboard.holons.io" />
+                <data android:host="business.holons.io" />
                 <data android:path="/auth/app" />
                 <data android:pathPrefix="/auth/app/" />
                 <data android:pathPrefix="/holon_" />

@@ -22,13 +22,13 @@ type PrfResults = {
 
 // Not in the native app (Capacitor). The page lives at capacitor://localhost
 // (iOS) or https://localhost (Android), so WebAuthn there has no rpId of the
-// site's: a passkey made on dashboard.holons.io — the one that derives this
+// site's: a passkey made on business.holons.io — the one that derives this
 // person's key — cannot be asserted, and one made for "localhost" would
 // derive a different key. Reaching the site's passkeys from the app needs
 // the system passkey API (iOS ASAuthorizationPlatformPublicKeyCredential-
 // Provider with the PRF extension, iOS 18+; Android Credential Manager)
 // behind a Capacitor plugin — new native code, as KronOS does with its own
-// plugin. The app already claims webcredentials:dashboard.holons.io and the
+// plugin. The app already claims webcredentials:business.holons.io and the
 // site serves it in its AASA / assetlinks.json, so that plugin is the only
 // missing piece. Until then the app offers email and work-account sign-in.
 export function isPasskeySupported(): boolean {
