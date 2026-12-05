@@ -67,6 +67,15 @@ export interface AcceptedActors {
    * list only knows `roleAt`).
    */
   rankAt?(pubkey: string, at: number): import('holosphere/capabilities.js').RbacRole | null;
+  /**
+   * Is an admin-only record this key signed in `lens`, dated `at`, void?
+   * True when a removal or demotion of the key that looked through that
+   * lens stands, is dated at or after the record, and does not name it
+   * (`eventId`): a date is the signer's word, so a removed admin's record
+   * counts only if its removal saw it. A signed log knows; a bootstrap list
+   * has no removals to ask.
+   */
+  voids?(pubkey: string, at: number, eventId: string, lens: string): boolean;
 }
 
 /** A holon's rule for one log lens. */

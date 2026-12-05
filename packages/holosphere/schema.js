@@ -1,6 +1,5 @@
 // holo_schema.js
 
-import Ajv2019 from 'ajv/dist/2019.js';
 
 /**
  * Sets the JSON schema for a specific lens.

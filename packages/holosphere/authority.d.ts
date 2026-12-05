@@ -4,6 +4,8 @@ import type { MembershipTimeline } from './signing.js';
 
 export const MEMBERS_LENS: '_members';
 export const SETTINGS_LENS: 'settings';
+/** The settings fields only an admin's signature counts for (capabilities.js). */
+export const GUARDED_SETTINGS_FIELDS: readonly string[];
 /** Is this holon id a pubkey (a personal holon)? */
 export function isPubkeyHolon(holon: unknown): holon is string;
 /** Every signed `_members` envelope the store holds for a holon, as stored (forensics). */

@@ -53,3 +53,25 @@ describe('seat changes resync the holon keys', () => {
     expect(syncCalls).toEqual([org.id, org.id, org.id]);
   });
 });
+
+describe('the founder\'s seat', () => {
+  it('is the founder\'s own: another owner is told so before anything is signed', async () => {
+    hs = createHoloSphere({ appName: 'seats-test', privateKey: bytesToHex(owner.sk), store: { adapter: 'memory' } });
+    const org = await createOrganization(hs, { name: 'Acme' });
+    vi.setSystemTime(Date.now() + 5_000);
+    await seatKey(hs, org.id, other.pk, 'owner');
+
+    const theirs = createHoloSphere({ appName: 'seats-test', privateKey: bytesToHex(other.sk), store: { adapter: 'memory' } });
+    try {
+      await theirs.ready();
+      const mine = hs.store as unknown as { listEventIds(h: string, l: string): string[]; getEvents(h: string, l: string, id: string): unknown[] };
+      const store = theirs.store as unknown as { apply(e: unknown, o: { origin: string }): unknown };
+      for (const id of mine.listEventIds(org.id, '_members')) for (const e of mine.getEvents(org.id, '_members', id)) store.apply(e, { origin: 'remote' });
+      vi.setSystemTime(Date.now() + 5_000);
+      await expect(unseatKey(theirs, org.id, owner.pk)).rejects.toThrow(/Only the founder/);
+      await expect(seatKey(theirs, org.id, owner.pk, 'member')).rejects.toThrow(/Only the founder/);
+    } finally {
+      await theirs.close();
+    }
+  });
+});

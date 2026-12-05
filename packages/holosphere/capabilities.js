@@ -104,13 +104,14 @@ export function seatRank(rank, coarse) {
  *   admin    anything but an owner seat (seating one, or touching one)
  *   manager  only member / guest / viewer seats, onto those ranks
  * `targetRank` is the seat's current rank (undefined when unseated, null for
- * the genesis key, which no one but an owner may touch); `newRank` is null
+ * the genesis key: only the founder changes that seat, and the fold checks
+ * that it IS the founder — this rule sees ranks, not keys); `newRank` is null
  * for a removal. A community log knows only admin and member, so this is the
  * historical "only ambassadors mutate membership" rule there.
  */
 export function maySeat(authorRank, targetRank, newRank) {
   if (authorRank === 'owner') return true;
-  if (authorRank === 'admin') return targetRank !== 'owner' && newRank !== 'owner';
+  if (authorRank === 'admin') return targetRank !== 'owner' && targetRank !== null && newRank !== 'owner';
   if (authorRank === 'manager') {
     return (targetRank === undefined || MANAGED_RANKS.includes(targetRank)) && (newRank === null || MANAGED_RANKS.includes(newRank));
   }

@@ -83,6 +83,8 @@ export function holonKey(holon: string | null | undefined): string;
 export function holonFromKey(key: string): string | null;
 export function lensKey(holon: string | null | undefined, lens: string): string;
 export function addr(holon: string | null | undefined, lens: string, id: string): string;
+/** Key of a lens's sync cursor on one wire (the kind-30078 envelope when `wire` is omitted). */
+export function cursorKey(holon: string | null | undefined, lens: string, wire?: string): string;
 export function parseLensKey(key: string): { holon: string | null; lens: string };
 export function parseAddr(a: string): { holon: string | null; lens: string; id: string } | null;
 export function lensKeyOfAddr(a: string): string;

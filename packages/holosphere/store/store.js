@@ -143,6 +143,8 @@ export class Store {
         this._writeChain = Promise.resolve();
         this._opsSinceCompact = 0;
         this._driftWarned = new Set();
+        /** Replays of watches taken before `open()` (see `watch`). */
+        this._replaysOnOpen = [];
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -165,6 +167,7 @@ export class Store {
             for (const evt of snapshot.outbox || []) if (evt && evt.id) this.outbox.set(evt.id, evt);
         }
         this._opened = true;
+        for (const run of this._replaysOnOpen.splice(0)) queueMicrotask(run);
         return this;
     }
 
@@ -241,19 +244,45 @@ export class Store {
         if (!this.wire.accepts(event.kind)) return { applied: false, reason: 'kind' };
         const n = tag(event, 'n');
         if (n !== undefined && n !== this.appName) return { applied: false, reason: 'foreign' };
-        const claims = this.wire.decode(event);
-        if (!claims) return { applied: false, reason: 'malformed' };
+        // An echo or a duplicate — our own write coming back, the same event
+        // from a second relay, the overlap every catch-up re-reads — is
+        // answered from the copy already held, without parsing (or unsealing)
+        // its content again.
+        const held = this.events.get(event.id);
+        if (held) {
+            let record;
+            try {
+                const c = this._decode(held);
+                record = c && c.length ? this.records.get(addr(c[0].holon, c[0].lens, c[0].id)) : undefined;
+            } catch { record = undefined; }
+            return { applied: false, reason: 'seen', record };
+        }
+        // Anybody can sign and publish an event: one whose address cannot be
+        // built (the separator inside an id, a lens or a holon) is malformed,
+        // never an exception — a throw here aborts the relay pull it rides in.
+        let claims;
+        let addrs;
+        try {
+            claims = this.wire.decode(event);
+            if (!claims || !claims.length) return { applied: false, reason: 'malformed' };
+            addrs = claims.map((c) => addr(c.holon, c.lens, c.id));
+            this._decoded.set(event, claims);   // the fold below reads the same decode
+        } catch (e) {
+            // A local write is the caller's own: it hears why it cannot be stored.
+            if (origin === 'local') throw e;
+            return { applied: false, reason: 'malformed' };
+        }
 
-        const first = this.records.get(addr(claims[0].holon, claims[0].lens, claims[0].id));
-        if (this.events.has(event.id)) return { applied: false, reason: 'seen', record: first };
+        const first = this.records.get(addrs[0]);
         if (origin !== 'local' && Number.isFinite(this.maxFutureSkew)
             && event.created_at > nowSec() + this.maxFutureSkew) return { applied: false, reason: 'future' };
         if (verify && !verifyEvent(event)) return { applied: false, reason: 'invalid' };
 
         const records = [];
         let staleAt = 0;
-        for (const decoded of claims) {
-            const a = addr(decoded.holon, decoded.lens, decoded.id);
+        for (let i = 0; i < claims.length; i++) {
+            const decoded = claims[i];
+            const a = addrs[i];
             const current = this.records.get(a);
             this._storeEvent(a, decoded, event);
             const folded = this._foldAt(a, current);
@@ -425,7 +454,7 @@ export class Store {
         const entry = { cb, active: true, liveBeforeReplay: replay ? new Set() : null };
         set.add(entry);
         if (replay) {
-            queueMicrotask(() => {
+            const run = () => {
                 const skip = entry.liveBeforeReplay;
                 entry.liveBeforeReplay = null;
                 if (!entry.active) return;
@@ -436,7 +465,12 @@ export class Store {
                     if (isTombstone(rec.item) || isLocked(rec.item) || skip.has(rec.id)) continue;
                     this._deliver(entry, rec, true);
                 }
-            });
+            };
+            // A watch taken before `open()` has hydrated the tables would
+            // replay an empty index and never hear of what the adapter held
+            // (hydration does not emit): its replay waits for the open.
+            if (this._opened || this._closed) queueMicrotask(run);
+            else this._replaysOnOpen.push(run);
         }
         return () => {
             entry.active = false;

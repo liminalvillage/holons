@@ -4,33 +4,43 @@ HoloSphere's federation system allows different holons (spaces) to share and acc
 
 ## Key Concepts
 
-- **Federation Relationship**: A connection between two spaces that allows data to flow between them.
-- **Soul References**: Lightweight references that point to data in its original location (single source of truth).
-- **Notification Flow**: Data notifications flow from source spaces to target spaces that are in the notify list.
-- **Source-Target Relationship**: Each federation sets up a source space (federation list) and a target space (notify list).
+- **Federation link**: a record per holon naming its partners and, per
+  partner, which lenses it receives (`inbound`) and which it sends
+  (`outbound`). Nothing flows that a link does not name.
+- **Holograms**: by default a propagated record is a pointer `{ id, soul }`
+  to the original (single source of truth), resolved on read.
+- **Opt-in propagation**: a write is propagated only when the caller asks
+  (`autoPropagate: true`, or an explicit `propagate`) — the home-hex placement
+  below is the one exception.
 
-## Federation Data Flow
+## The federation record
 
-The HoloSphere federation system works with a clear source-target relationship:
+```javascript
+{
+  id, name,
+  federated: string[],     // every partner
+  inbound:   string[],     // partners this holon receives from
+  outbound:  string[],     // partners this holon sends to
+  lensConfig: { [partner]: { inbound: string[], outbound: string[], hops?: number, timestamp } },
+  partnerNames: { [partner]: string },
+  timestamp
+}
+```
 
-1. **Federation List**: When space A federates with space B, space A adds B to its federation list.
-2. **Notify List**: Space B adds space A to its notify list.
-3. **Data Flow**: When space A changes, space B gets notified (but not vice versa unless bidirectional).
+It lives in the global `federation` table, keyed by the holon it describes;
+read it with `getFederation(holon)`.
 
 ## Creating Federation
 
-Create federation relationships between spaces:
-
 ```javascript
-// Create federation between space1 and space2
-await holoSphere.federate('space1', 'space2');
-
-// This sets up:
-// - space1.federation includes space2
-// - space2.notify includes space1
+// space1 sends its `items` lens to space2.
+await holoSphere.federate('space1', 'space2', null, null, true, { inbound: [], outbound: ['items'] });
 ```
 
-The bidirectional parameter is largely unused in the current implementation since the federation system naturally sets up the correct notification flow. The default relationship allows space2 to be notified of changes in space1.
+`lensConfig` (the sixth argument) is written from the first holon's point of
+view. With `bidirectional` (the fifth, default `true`) the mirror image is
+written for the second holon, so both records agree. Without a `lensConfig`
+the two holons are linked but no lens flows.
 
 ## Who may federate
 

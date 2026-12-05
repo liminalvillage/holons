@@ -13,6 +13,7 @@
 
 import type { HoloSphere } from 'holosphere';
 import { maySeat } from 'holosphere/capabilities.js';
+import { membersGenesis } from 'holosphere/authority.js';
 import { nextMembersAt } from '../protocol/membership.js';
 import { sync as syncPrivacy } from '../privacy/audience.js';
 import type { RbacRole } from './types.js';
@@ -36,6 +37,18 @@ export async function seatsOf(hs: HoloSphere, holon: string): Promise<Map<string
   return out;
 }
 
+/**
+ * The founder's seat is the founder's own: the fold ignores anyone else's op
+ * about it (an admin's, another owner's), so say so before signing one.
+ */
+function whyNotFounderSeat(hs: HoloSphere, holon: string, target: string, me: string): string | null {
+  const store = (hs as HoloSphere & { store?: unknown }).store;
+  if (!store) return null;
+  let founder: string | null = null;
+  try { founder = membersGenesis(store as never, String(holon)); } catch { founder = null; }
+  return founder && founder.toLowerCase() === target && me !== target ? 'Only the founder changes the founder\'s seat.' : null;
+}
+
 /** Why this key may not make that seat change, or null when it may. */
 export function whyNotSeat(myRank: RbacRole | null | undefined, targetRank: RbacRole | null | undefined, newRank: RbacRole | null): string | null {
   if (maySeat(myRank ?? undefined, targetRank, newRank)) return null;
@@ -56,7 +69,7 @@ export async function seatKey(hs: HoloSphere, holon: string, pubkey: string, ran
   const seats = await seatsOf(hs, holon);
   const have = seats.get(key);
   if (have === rank) return false;
-  const why = whyNotSeat(seats.get(me), have, rank);
+  const why = whyNotFounderSeat(hs, holon, key, me) ?? whyNotSeat(seats.get(me), have, rank);
   if (why) throw new Error(`seatKey: ${why}`);
   const at = await nextMembersAt(hs, holon);
   // Ops fold by (time, id): a re-rank is a remove then an add one second later.
@@ -74,7 +87,7 @@ export async function unseatKey(hs: HoloSphere, holon: string, pubkey: string): 
   const seats = await seatsOf(hs, holon);
   const have = seats.get(key);
   if (!have) return false;
-  const why = whyNotSeat(seats.get(me), have, null);
+  const why = whyNotFounderSeat(hs, holon, key, me) ?? whyNotSeat(seats.get(me), have, null);
   if (why) throw new Error(`unseatKey: ${why}`);
   await hs.removeMember(holon, key, { at: await nextMembersAt(hs, holon) });
   (hs as AuthorityHost)._readAuthority?.invalidate?.(holon);

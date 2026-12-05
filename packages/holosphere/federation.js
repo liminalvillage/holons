@@ -488,8 +488,6 @@ export async function unfederate(holosphere, spaceId1, spaceId2, password1 = nul
             if (!fedInfo1.lensConfig) fedInfo1.lensConfig = {};
             if (!fedInfo1.partnerNames) fedInfo1.partnerNames = {};
 
-            const beforeIn  = fedInfo1.inbound.length;
-            const beforeOut = fedInfo1.outbound.length;
 
             fedInfo1.federated = fedInfo1.federated.filter(id => id !== spaceId2);
             fedInfo1.inbound   = fedInfo1.inbound.filter(id => id !== spaceId2);
@@ -498,7 +496,6 @@ export async function unfederate(holosphere, spaceId1, spaceId2, password1 = nul
             delete fedInfo1.partnerNames[spaceId2];
             fedInfo1.timestamp = Date.now();
 
-            console.log(`Unfederate: removed ${spaceId2} from ${spaceId1}: inbound ${beforeIn} -> ${fedInfo1.inbound.length}, outbound ${beforeOut} -> ${fedInfo1.outbound.length}`);
 
             try {
                 await holosphere.putGlobal('federation', fedInfo1, password1);
@@ -667,8 +664,6 @@ export async function getFederated(holosphere, holon, lens, options = {}) {
         includeUnverified = false
     } = options;
     
-    console.log(`resolveReferences option: ${resolveReferences}`);
-    console.log(`Querying specific IDs:`, queryIds ? queryIds.join(', ') : 'No (fetching all)');
 
     // Validate required parameters
     if (!holosphere || !holon || !lens) {
@@ -736,7 +731,6 @@ export async function getFederated(holosphere, holon, lens, options = {}) {
     for (const currentSpace of spacesToQuery) {
         if (queryIds && Array.isArray(queryIds)) {
             // --- Fetch specific IDs using holosphere.get ---
-            console.log(`Fetching specific IDs from ${currentSpace}: ${queryIds.join(', ')}`);
             for (const itemId of queryIds) {
                 if (fetchedItems.has(itemId)) continue; // Skip if already fetched
                 fetchPromises.push(
@@ -751,10 +745,6 @@ export async function getFederated(holosphere, holon, lens, options = {}) {
             }
         } else {
             // --- Fetch all data using holosphere.getAll (Fallback - inefficient) ---
-            if(currentSpace === holon && includeLocal) { // Only warn once for local
-                 console.warn(`getFederated: No queryIds provided. Falling back to fetching ALL items from ${currentSpace} using getAll. This can be inefficient.`);
-            }
-            console.log(`Fetching ALL items from ${currentSpace}`);
             // Only surface tagged `_unverified` rows under enforce — mirrors the
             // local subscribe path (QueryManager passes includeUnverified:
             // enforceActive). In shadow/off, getAll already returns raw rows
@@ -783,14 +773,12 @@ export async function getFederated(holosphere, holon, lens, options = {}) {
 
     // Now resolve references if needed
     if (resolveReferences && result.length > 0) {
-        console.log(`Resolving references for ${result.length} fetched items`);
         
         for (let i = 0; i < result.length; i++) {
             const item = result[i];
             
             // Check for simplified reference (item with id and soul)
             if (item.soul && item.id) {
-                console.log(`Found simple reference with soul: ${item.soul}`);
                 
                 try {
                     // Resolve via the typed resolver: it reads the source with
@@ -1404,6 +1392,16 @@ export async function propagateDeletion(holosphere, holon, lens, key = null, opt
 
     const result = { success: 0, errors: 0, skipped: 0, messages: [], hexPartners: [] };
 
+    // A retraction ends the echo window of what it retracts: publishing the
+    // same item again right after is a new propagation, not an echo.
+    if (holosphere._recentPropagations) {
+        if (key !== null && key !== undefined) holosphere._recentPropagations.delete(`${holon}/${lens}/${key}`);
+        else {
+            const prefix = `${holon}/${lens}/`;
+            for (const k of holosphere._recentPropagations.keys()) if (k.startsWith(prefix)) holosphere._recentPropagations.delete(k);
+        }
+    }
+
     // Mirror image of the automatic hex placement on write. This runs BEFORE
     // the ancestry check below, because the holon doing the deleting is
     // normally not a cell at all — it is a group whose items were mirrored
@@ -1582,6 +1580,40 @@ export async function retractFromHexPartners(holosphere, holon, lens, key = null
     return retracted;
 }
 
+/** How long the same propagation, repeated, counts as an echo (see `propagate`). */
+const PROPAGATE_DEDUP_MS = 4000;
+
+/** JSON with object keys in a fixed order, so equal values give equal text. */
+function stableJson(value) {
+    return JSON.stringify(value, (_k, v) => (v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.keys(v).sort().reduce((o, k) => { o[k] = v[k]; return o; }, {})
+        : v));
+}
+
+/**
+ * What one `propagate` call would put on the wire, as a string: where to, in
+ * which mode, and — for detached copies — the payload without the store's own
+ * bookkeeping (`_clock`, `_federation`, `_meta`…: an echo carries different
+ * stamps over the same content). A pointer is the same pointer whatever the
+ * record holds, so in hologram mode the payload is not part of it.
+ */
+function propagationFingerprint(data, options = {}) {
+    const useHolograms = options.useHolograms !== false;
+    const shape = {
+        h: useHolograms,
+        t: Array.isArray(options.targetSpaces) ? options.targetSpaces.map(String).sort() : null,
+        p: options.propagateToParents !== false,
+        l: options.maxParentLevels ?? null,
+        f: options.federateToPartners !== false,
+    };
+    let body = null;
+    if (!useHolograms && data && typeof data === 'object') {
+        body = {};
+        for (const k of Object.keys(data)) if (!k.startsWith('_')) body[k] = data[k];
+    }
+    try { return stableJson({ shape, body }); } catch { return `${Date.now()}:${Math.random()}`; }   // unserialisable: never an echo
+}
+
 /**
  * Propagates data to federated spaces
  * @param {object} holosphere - The HoloSphere instance
@@ -1617,25 +1649,25 @@ export async function propagate(holosphere, holon, lens, data, options = {}) {
 
     // Cascade / re-entrancy guard. Under mutual federation a propagated item can
     // echo back and re-propagate, and the echoes compound until the heap blows
-    // up. If we already propagated THIS item very recently, treat it as an echo:
-    // skip it and log the trigger stack so the cascade source is identifiable.
-    // A genuine fresh write is always the first occurrence, so it passes.
+    // up. An echo is the SAME thing sent the SAME way again within a few
+    // seconds — and only that is skipped. A second edit, another set of
+    // targets or another mode is a propagation of its own: skipping those on
+    // the item's id alone left a partner holding the first version for good.
     const __dedupKey = `${holon}/${lens}/${data.id}`;
+    const __print = propagationFingerprint(data, options);
     const __now = Date.now();
     if (!holosphere._recentPropagations) holosphere._recentPropagations = new Map();
     const __recent = holosphere._recentPropagations;
     const __last = __recent.get(__dedupKey);
-    const PROPAGATE_DEDUP_MS = 4000;
-    if (__last && (__now - __last) < PROPAGATE_DEDUP_MS) {
+    if (__last && __last.print === __print && (__now - __last.at) < PROPAGATE_DEDUP_MS) {
         // Working as designed (the guard exists to swallow echoes), so keep the
         // console clean: debug-level, visible only under the Verbose filter.
-        const __stack = (new Error().stack || '').split('\n').slice(2, 7).join('\n');
-        console.debug(`[propagate] dedup skip ${__dedupKey} (${__now - __last}ms since last) — federation cascade echo. Trigger:\n${__stack}`);
+        console.debug(`[propagate] dedup skip ${__dedupKey} (${__now - __last.at}ms since last) — federation cascade echo`);
         return { success: 0, errors: 0, skipped: 1, messages: ['deduped: recent propagation'], parentPropagation: { success: 0, errors: 0, skipped: 0, messages: [] } };
     }
-    __recent.set(__dedupKey, __now);
+    __recent.set(__dedupKey, { at: __now, print: __print });
     if (__recent.size > 5000) {
-        for (const [k, t] of __recent) { if (__now - t > PROPAGATE_DEDUP_MS) __recent.delete(k); }
+        for (const [k, v] of __recent) { if (__now - v.at > PROPAGATE_DEDUP_MS) __recent.delete(k); }
     }
 
     // Default propagation options
@@ -1878,7 +1910,6 @@ export async function propagate(holosphere, holon, lens, data, options = {}) {
                 const { isValidH3, resolution: holonResolution, parents: parentHexagons } = ancestry;
                 for (const message of ancestry.messages) {
                     result.parentPropagation.messages.push(message);
-                    if (!isValidH3) console.log(`[Federation] ${message}`);
                 }
                 if (!isValidH3) {
                     result.parentPropagation.messages.push(`Skipping parent propagation for ${holon}.`);
@@ -1979,7 +2010,6 @@ export async function propagate(holosphere, holon, lens, data, options = {}) {
                                     preserveFederationMeta: true
                                 });
 
-                                console.log(`[Federation] Successfully propagated to parent hexagon: ${parentHexagon}`);
                                 result.parentPropagation.success++;
                                 return true;
                             } catch (error) {

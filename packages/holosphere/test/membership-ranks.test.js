@@ -70,14 +70,14 @@ describe('the fold: ranks', () => {
       op(owner.sk, { op: 'genesis' }, T0),
       op(owner.sk, { op: 'add', pubkey: admin.pk, role: 'admin' }, T0 + 1),
       op(admin.sk, { op: 'add', pubkey: alice.pk, role: 'member' }, T0 + 2),
-      op(admin.sk, { op: 'remove', pubkey: owner.pk }, T0 + 3), // the anchor still counts
+      op(admin.sk, { op: 'remove', pubkey: owner.pk }, T0 + 3), // nobody removes the founder but the founder
     ]);
     expect(tl.roleAt(alice.pk, T0 + 5)).toBe('member');
     expect(tl.rankAt(alice.pk, T0 + 5)).toBe('member');
     expect(tl.rankAt(admin.pk, T0 + 5)).toBe('admin');
     expect(tl.roleAt(owner.pk, T0 + 5)).toBe('admin');
     expect(tl.rankAt(owner.pk, T0 + 5)).toBe('owner');
-    expect([...tl.currentMembers().keys()].sort()).toEqual([admin.pk, alice.pk].sort());
+    expect([...tl.currentMembers().keys()].sort()).toEqual([owner.pk, admin.pk, alice.pk].sort());
   });
 
   test('ranks ride on the coarse role; inconsistent ranks fall back to it', () => {
@@ -127,6 +127,24 @@ describe('the fold: ranks', () => {
     expect(tl.rankAt(bob.pk, T0 + 9)).toBeNull();
     expect(tl.rankAt(co.pk, T0 + 9)).toBeNull();
     expect(tl.rankAt(admin.pk, T0 + 9)).toBe('admin');
+  });
+
+  test('the genesis key speaks as an owner at every instant, whatever an admin wrote about it', () => {
+    const tl = buildTimeline([
+      op(owner.sk, { op: 'genesis' }, T0),
+      op(owner.sk, { op: 'add', pubkey: admin.pk, role: 'admin' }, T0 + 1),
+      op(admin.sk, { op: 'remove', pubkey: owner.pk }, T0 + 2),                     // cannot silence the founder
+      op(admin.sk, { op: 'add', pubkey: owner.pk, role: 'member' }, T0 + 3),        // nor demote it
+      op(owner.sk, { op: 'remove', pubkey: admin.pk }, T0 + 4),                     // the founder's removal counts
+      op(admin.sk, { op: 'add', pubkey: bob.pk, role: 'admin' }, T0 + 5),           // so this one does not
+      op(owner.sk, { op: 'add', pubkey: alice.pk, role: 'member' }, T0 + 6),        // and the founder still seats
+    ]);
+    expect(tl.rankAt(owner.pk, T0 + 9)).toBe('owner');
+    expect(tl.rankAt(admin.pk, T0 + 3)).toBe('admin');
+    expect(tl.rankAt(admin.pk, T0 + 9)).toBeNull();
+    expect(tl.rankAt(bob.pk, T0 + 9)).toBeNull();
+    expect(tl.rankAt(alice.pk, T0 + 9)).toBe('member');
+    expect(tl.isAuthorizedAt(bob.pk, T0 + 9)).toBe(false);
   });
 
   test('a member mutates nothing', () => {

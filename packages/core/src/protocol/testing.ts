@@ -55,15 +55,19 @@ export function membershipOp(input: {
   created_at: number;
   holon?: string;
   app?: string;
+  /** Event ids the op names as being in front of its writer (the chain). */
+  prev?: string[];
+  /** The lenses a removal or re-seat says it looked through. */
+  seen?: string[];
 }): MembershipEnvelope {
   const holon = input.holon ?? 'h1';
   const id = input.op === 'genesis' ? 'genesis' : `${input.op}:${input.pubkey}:${input.created_at}`;
-  const body = { id, op: input.op, ...(input.pubkey ? { pubkey: input.pubkey } : {}), ...(input.role ? { role: input.role } : {}) };
+  const body = { id, op: input.op, ...(input.pubkey ? { pubkey: input.pubkey } : {}), ...(input.role ? { role: input.role } : {}), ...(input.seen ? { seen: input.seen } : {}) };
   return finalizeEvent(
     {
       kind: 30078,
       created_at: input.created_at,
-      tags: [['h', holon], ['l', '_members'], ['d', `${holon}/_members/${id}`], ['n', input.app ?? 'protocol-test']],
+      tags: [['h', holon], ['l', '_members'], ['d', `${holon}/_members/${id}`], ['n', input.app ?? 'protocol-test'], ...(input.prev ?? []).map((e) => ['e', e, '', 'prev'])],
       content: JSON.stringify(body),
     },
     input.sk,

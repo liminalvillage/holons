@@ -60,11 +60,18 @@ async function wrapWithSigner(signer, recipientPubkey, content, subject) {
   }, wrapKey);
 }
 
-/** Open a wrap through a remote signer; the rumor must be the seal author's. */
-async function unwrapWithSigner(signer, wrap) {
-  const seal = JSON.parse(await signer.nip44Decrypt(wrap.pubkey, wrap.content));
+/**
+ * Open a wrap. The rumor inside is unsigned: what says who wrote it is the
+ * kind-13 seal, so the seal's signature must hold and the rumor must be the
+ * seal author's — a rumor naming any other key is somebody else's claim.
+ * (nostr-tools' `nip17.unwrapEvent` only decrypts; it checks neither.)
+ * `decrypt(peerPubkey, ciphertext)` is the recipient's NIP-44, by a local
+ * key or through a remote signer.
+ */
+async function unwrap(decrypt, wrap) {
+  const seal = JSON.parse(await decrypt(wrap.pubkey, wrap.content));
   if (!seal || seal.kind !== SEAL_KIND || !verifyEvent(seal)) return null;
-  const rumor = JSON.parse(await signer.nip44Decrypt(seal.pubkey, seal.content));
+  const rumor = JSON.parse(await decrypt(seal.pubkey, seal.content));
   if (!rumor || rumor.pubkey !== seal.pubkey) return null;
   return rumor;
 }
@@ -85,13 +92,14 @@ export async function wrapDirectMessage({ senderPrivateKey, recipientPubkey, con
  */
 export async function unwrapDirectMessage(wrap, recipientPrivateKey) {
   try {
-    let rumor;
+    let decrypt;
     if (isRemoteSigner(recipientPrivateKey)) {
-      rumor = await unwrapWithSigner(recipientPrivateKey, wrap);
+      decrypt = (peer, ciphertext) => recipientPrivateKey.nip44Decrypt(peer, ciphertext);
     } else {
-      const { unwrapEvent } = await nip17();
-      rumor = unwrapEvent(wrap, toBytes(recipientPrivateKey));
+      const sk = toBytes(recipientPrivateKey);
+      decrypt = (peer, ciphertext) => nip44.decrypt(ciphertext, nip44.utils.getConversationKey(sk, peer));
     }
+    const rumor = await unwrap(decrypt, wrap);
     if (!rumor || rumor.kind !== DM_KIND) return null;
     const subject = (rumor.tags || []).find((t) => t[0] === 'subject')?.[1];
     return { content: rumor.content, sender: rumor.pubkey, createdAt: rumor.created_at, subject, rumor };

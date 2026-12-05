@@ -24,7 +24,7 @@ import { createStore, createAppendWire, CAPABILITIES_HOLON } from './store/index
 import { mayFound } from './genesis.js';
 import * as LogOps from './log.js';
 import { createSigner, MEMBERSHIP_LENS as MEMBERS_LENS } from './signing.js';
-import { isRole, wireRole } from './capabilities.js';
+import { isRole, wireRole, GUARDED_LENSES, HOLON_OWNED_GLOBAL_TABLES } from './capabilities.js';
 import { createRelayTransport } from './relay-transport.js';
 import { createPrivacy, VAULT_LENS } from './privacy.js';
 import { generateSecretKey, normalizeSecretKey } from './nostr-events.js';
@@ -90,7 +90,6 @@ class HoloSphere {
         }
         this.client = { publicKey: this._remoteSigner ? this._remoteSigner.pubkey : this._privateKey ? this._derivePubKey(this._privateKey) : '' };
 
-        console.log('HoloSphere v' + HOLOSPHERE_VERSION);
 
         this.validator = new Ajv2019({
             allErrors: true,
@@ -169,11 +168,23 @@ class HoloSphere {
         // Open the store, then (with relays) bring the transport up. Every
         // read/write path awaits this.
         this._relayTransport = null;
-        this._ready = this.store.open()
-            .then(() => {
-                if (this._relays.length) this._startTransport(this._relays);
-            })
-            .catch((e) => { console.warn('[holosphere] init failed:', e?.message); });
+        // A store that cannot open is fatal and the caller's to hear: `ready()`
+        // and every read and write reject with it (see `_awaitBackend`) — the
+        // alternative is writes that report success and are kept nowhere. A
+        // relay transport that cannot start is not: the instance stays local.
+        this._initError = null;
+        this._ready = this.store.open().then(
+            () => {
+                if (!this._relays.length) return;
+                try { this._startTransport(this._relays); } catch (e) {
+                    console.warn('[holosphere] the relay transport did not start — local-only:', e?.message);
+                }
+            },
+            (e) => {
+                this._initError = e instanceof Error ? e : new Error(String(e));
+                console.warn('[holosphere] init failed:', this._initError.message);
+            },
+        );
     }
 
     _startTransport(relays) {
@@ -225,6 +236,9 @@ class HoloSphere {
     /** Await store + transport init before touching data. */
     async _awaitBackend() {
         await this._ready;
+        if (this._initError) {
+            throw new Error(`holosphere: the store did not open (${this._initError.message}) — nothing can be read or written`, { cause: this._initError });
+        }
     }
 
     /**
@@ -526,7 +540,9 @@ class HoloSphere {
     subscribeLog(holon, lens, callback, options = {}) {
         this._ready.then(() => this._relaySync(holon, lens)).catch(() => {});
         const release = this._relayWatch(holon, lens);
-        const off = LogOps.subscribeLog(this, holon, lens, callback, options);
+        let off;
+        // A refused subscription (not a log lens, no callback) holds no watch.
+        try { off = LogOps.subscribeLog(this, holon, lens, callback, options); } catch (e) { release(); throw e; }
         return () => { release(); off(); };
     }
 
@@ -596,7 +612,8 @@ class HoloSphere {
         }
         this._ready.then(() => this._relaySync(null, lens)).catch(() => {});
         const release = this._relayWatch(null, lens);
-        const sub = GlobalOps.subscribeGlobal(this, lens, key, callback, options);
+        let sub;
+        try { sub = GlobalOps.subscribeGlobal(this, lens, key, callback, options); } catch (e) { release(); throw e; }
         const unsubscribe = () => { release(); sub.unsubscribe(); };
         return { unsubscribe, stop: unsubscribe };
     }
@@ -697,7 +714,8 @@ class HoloSphere {
             .then(() => this._privacyKeys(holon, lens))
             .catch(() => {});
         const release = this._relayWatch(holon, lens);
-        const sub = this._subscribeStore(holon, lens, callback, options);
+        let sub;
+        try { sub = this._subscribeStore(holon, lens, callback, options); } catch (e) { release(); throw e; }
         return { unsubscribe: () => { release(); sub.unsubscribe(); } };
     }
 
@@ -838,7 +856,10 @@ class HoloSphere {
         if (ok && options.partnerName) {
             try {
                 const fedInfo = await this.getFederation(sourceHolon);
-                if (fedInfo) {
+                // Only onto the holon's real record: the empty one a holon
+                // without a (counted) record reads as has no id, and saving
+                // it would file a stray record under a generated one.
+                if (fedInfo && fedInfo.id) {
                     if (!fedInfo.partnerNames) fedInfo.partnerNames = {};
                     fedInfo.partnerNames[targetHolon] = options.partnerName;
                     await this.putGlobal('federation', fedInfo);
@@ -864,7 +885,7 @@ class HoloSphere {
      */
     async getFederation(holonId, password = null) {
         const result = await Federation.getFederation(this, holonId, password);
-        if (!result) return { federated: [], lensConfig: {}, partnerNames: {} };
+        if (!result) return { federated: [], inbound: [], outbound: [], lensConfig: {}, partnerNames: {} };
         if (!result.federated) result.federated = result.federation || [];
         if (!result.partnerNames) result.partnerNames = {};
         if (!result.lensConfig) result.lensConfig = {};
@@ -1006,6 +1027,10 @@ class HoloSphere {
             vouch: opts.vouch ?? base.vouch,
             perActorLenses: opts.perActorLenses ?? prev?.getPerActorLenses?.() ?? base.perActorLenses ?? [],
         });
+        // A transport already up was started with whatever key the instance had
+        // then (an ephemeral device key, the previous login): it signs as the
+        // identity that is signing in now.
+        this._relayTransport?.setIdentity({ privateKey, remoteSigner: remote });
         const relays = (opts.relays || []).map((r) => String(r).trim()).filter(Boolean);
         if (relays.length && !this._relayTransport) {
             const cfg = this.config || {};
@@ -1091,10 +1116,15 @@ class HoloSphere {
         return [...this._relays];
     }
 
-    /** Stop signing (writes become raw, local-only records). */
+    /**
+     * Stop signing (writes become raw, local-only records). The relay
+     * transport stops signing with it: it was started with a key of its own
+     * copy, and would otherwise keep publishing under an identity that left.
+     */
     disableSigning() {
         try { this._signer?.close(); } catch { /* ignore */ }
         this._signer = null;
+        try { this._relayTransport?.setIdentity({}); } catch { /* transport gone */ }
     }
 
     /**
@@ -1266,7 +1296,9 @@ class HoloSphere {
     async removeReadKey(key) {
         const hex = (nostrUtils.parseNpubOrHex && nostrUtils.parseNpubOrHex(key)) || key;
         this._allowedAuthors.delete(hex);
-        if (this._readSpace && hex) { try { await this.unfederate(this._readSpace, hex); } catch { /* ignore */ } }
+        // One-sided, like `addReadKey`: your read-list is yours. Rewriting the
+        // other key's federation record too would sign a change to THEIR list.
+        if (this._readSpace && hex) { try { await this.unfederate(this._readSpace, hex, null, null, false); } catch { /* ignore */ } }
     }
 
     async refreshReadKeys() {
@@ -1307,6 +1339,26 @@ class HoloSphere {
         return this._signer.pubkey;
     }
 
+    /**
+     * The lenses an op that removes or re-seats a key may say it looked
+     * through (`seen`): the log itself and the admin-only records — each one
+     * only when this instance holds a relay's answer for it (all of them on a
+     * local-only instance, whose store is the whole truth). Readers void what
+     * the key dates before the op and the op does not name; an op that could
+     * not look says nothing, and voids nothing.
+     */
+    async _lookedThrough(holon) {
+        const lenses = [
+            [holon, MEMBERS_LENS], [holon, 'settings'],
+            ...GUARDED_LENSES.map((lens) => [holon, lens]),
+            ...HOLON_OWNED_GLOBAL_TABLES.map((table) => [null, table]),
+        ];
+        const t = this._relayTransport;
+        if (!t) return lenses.map(([, lens]) => lens);
+        await Promise.all(lenses.map(([h, lens]) => this._relaySync(h, lens, { await: true })));
+        return lenses.filter(([h, lens]) => t.isSynced(h, lens)).map(([, lens]) => lens);
+    }
+
     /** Add a member (only effective if the local key is an ambassador of the holon). */
     async addMember(holon, pubkey, role = 'member', opts = {}) {
         if (!this._signer) throw new Error('addMember: signing not enabled');
@@ -1318,6 +1370,9 @@ class HoloSphere {
         const coarse = wireRole(role) || 'member';
         const op = { id: `add:${pubkey}:${at ?? Date.now()}`, op: 'add', pubkey, role: coarse };
         if (isRole(role) && role !== coarse) op.rank = role;
+        // Re-seating a seated key may be a demotion: it says what it saw, like a removal.
+        const seated = (await this._signer.resolveMembership(this, holon)).currentRanks().has(String(pubkey).toLowerCase());
+        if (seated) op.seen = await this._lookedThrough(holon);
         await this._signer.signAndStore(this, holon, '_members', op, { at });
     }
 
@@ -1326,7 +1381,8 @@ class HoloSphere {
         if (!this._signer) throw new Error('removeMember: signing not enabled');
         await this._awaitBackend();
         const at = opts.at;
-        await this._signer.signAndStore(this, holon, '_members', { id: `remove:${pubkey}:${at ?? Date.now()}`, op: 'remove', pubkey }, { at });
+        const seen = await this._lookedThrough(holon);
+        await this._signer.signAndStore(this, holon, '_members', { id: `remove:${pubkey}:${at ?? Date.now()}`, op: 'remove', pubkey, seen }, { at });
     }
 
     /** Current authorized members → Map(pubkey -> role). */

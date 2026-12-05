@@ -70,12 +70,15 @@ export interface WatchMeta {
 
 export type WatchCallback<T = any> = (item: T, id: string, meta: WatchMeta) => void;
 
-export type ApplyReason = 'seen' | 'kind' | 'foreign' | 'malformed' | 'invalid' | 'stale';
+export type ApplyReason = 'seen' | 'kind' | 'foreign' | 'malformed' | 'invalid' | 'stale' | 'future';
 
 export interface ApplyResult {
     applied: boolean;
     reason?: ApplyReason;
+    /** The first record the event touched (the only one, for every kind but a multi-address NIP-09 kind 5). */
     record?: StoreRecord;
+    /** Every record the event changed, when it applied. */
+    records?: StoreRecord[];
 }
 
 export interface StoreOptions {
@@ -93,7 +96,7 @@ export type Unsealer = (claim: { holon: string | null; lens: string; id: string;
 /** NIP-44 ciphertext inside a kind-30078 envelope (see sealed.js). */
 export interface SealedContent {
     enc: 'nip44';
-    v: 1;
+    v: 2;
     kid: string;
     ct: string;
     /** The item's content key wrapped under the lens key; absent on self-sealed records. */

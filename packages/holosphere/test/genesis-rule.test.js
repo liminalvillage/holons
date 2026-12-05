@@ -271,6 +271,38 @@ describe('genesis rule: a backdated genesis on an open relay', () => {
     expect(reader.store.getGenesisPin(H)).toBe(founder.pk);
   }, 30000);
 
+  test('a legacy id: a pull no relay answered is not a complete view, and never pins', async () => {
+    const attacker = key();
+    const H = 'holon_legacydead2345';
+    // The only relay is unreachable: the pull of `_members` comes back empty
+    // because nothing answered, not because the log is empty.
+    const reader = new HoloSphere({
+      appName: APP, privateKey: key().sk, relays: ['ws://127.0.0.1:9'],
+      store: { adapter: 'memory' },
+      nostr: { syncTimeoutMs: 400, freshnessMs: 0, grants: false, projections: [], reverseSync: false },
+    });
+    spheres.push(reader);
+    await reader.ready();
+    // A stranger's genesis reaches the reader some other way meanwhile.
+    reader.store.apply(membersOp(attacker.sk, { op: 'genesis', role: 'admin' }, nowSec() - 5, H));
+    await reader.getMembers(H);                    // pulls `_members` (nobody answers) and folds
+    expect(reader.store.genesisPolicy.mayPin(H)).toBe(false);
+    expect(reader.store.getGenesisPin(H)).toBeNull();
+  }, 30000);
+
+  test('a legacy id: a pull a relay answered in full is a complete view', async () => {
+    const founder = key();
+    const H = 'holon_legacyfull2345';
+    const fs = make(founder.sk);
+    await fs.ready();
+    await fs.foundHolon(H);
+    const reader = make(key().sk);
+    await reader.ready();
+    await reader.getMembers(H);
+    expect(reader.store.genesisPolicy.mayPin(H)).toBe(true);
+    expect(reader.store.getGenesisPin(H)).toBe(founder.pk);
+  }, 30000);
+
   test('a legacy id: a reader that folded it first keeps its founder, and hears of the attempt once', async () => {
     const founder = key(), member = key(), attacker = key(), accomplice = key();
     const H = 'holon_legacyopen2345';

@@ -86,8 +86,10 @@ async function coordinateResources(region) {
         })
     );
     
-    // Roll the localities' totals up into the parent holon
-    await sphere.compute(region, 'resources', { operation: 'aggregate', fields: ['quantity'] });
+    // Roll the localities' totals up into the region: `compute` on any one
+    // cell sums that cell and its siblings into their shared parent, as
+    // `{ id: '<region>_aggregate', quantity: <total> }`.
+    await sphere.compute(localities[0], 'resources', { operation: 'aggregate', fields: ['quantity'] });
 }
 ```
 
@@ -134,13 +136,27 @@ async function coordinateEmergency(incident) {
 npm install holosphere
 ```
 
+HoloSphere is the data layer on its own. For the Holons domain rules on top of
+it (tasks, flows, federation, membership), install
+[`@holons/core`](https://github.com/liminalvillage/holons/tree/dev/packages/core)
+instead — `npm install @holons/core` brings the matching HoloSphere with it.
+
+Node 20 or newer. On Node older than 22 also install `ws` (an optional
+dependency): those versions have no built-in WebSocket.
+
 ## Quick Start
 
 ```javascript
 import HoloSphere from 'holosphere';
+import { generateSecretKey } from 'holosphere/nostr-events';
 
-// Initialize HoloSphere
-const sphere = new HoloSphere('my-app');
+const sphere = new HoloSphere({
+    appName: 'my-app',                        // namespace: instances share data only within one
+    privateKey: generateSecretKey(),          // signs every write — keep it, it is your identity
+    relays: ['wss://relay.example.org'],      // the wire; leave out for a local-only instance
+    store: { adapter: 'file', dir: './holosphere-store' }   // 'memory' | 'indexeddb' | 'file'
+});
+await sphere.ready();                         // store open, relays connected; rejects if the store cannot open
 
 // Store data at a location
 const holon = await sphere.getHolon(40.7128, -74.0060, 7); // NYC at resolution 7
@@ -149,7 +165,27 @@ await sphere.put(holon, 'observations', {
     temperature: 22.5,
     timestamp: Date.now()
 });
+
+await sphere.close();                         // flush the store, close the relays
 ```
+
+What the constructor's choices mean:
+
+- **No `relays`** — local-only: the store works, nothing is published or
+  synced. `new HoloSphere('my-app')` (the examples below) is this form.
+- **`relays` but no `privateKey`** — a throwaway key is generated, with a
+  warning: writes are signed, but the identity is gone at the next start.
+- **`store.adapter`** — defaults to IndexedDB in a browser and to memory
+  elsewhere. A Node process that should keep its data passes `'file'`.
+- **`signing.enforce`** — off by default: a read returns whatever was written
+  last, by anyone. Turn it on (`'membership'`, or `'authority'` with your own
+  rule) to read only what a holon's accepted keys signed. See
+  [SIGNING.md](./SIGNING.md).
+
+Records are signed Nostr events (kind 30078) on the relays, mirrored into the
+local store; reads are local-first and catch up from the relays. More in
+[NOSTR-BACKEND.md](./NOSTR-BACKEND.md) and [STORE.md](./STORE.md); sealed
+(private) lenses in [PRIVACY.md](./PRIVACY.md).
 
 ## Real-World Examples
 
@@ -191,10 +227,11 @@ async function getAreaReadings(lat, lng) {
     return sphere.getAll(holon, 'temperature');
 }
 
-// Monitor an area for new readings
-function monitorArea(lat, lng, callback) {
-    const holon = sphere.getHolon(lat, lng, 8);
-    sphere.subscribe(holon, 'temperature', callback);
+// Monitor an area: the readings already there, then every new one.
+// Returns `{ unsubscribe }` — call it when you stop watching.
+async function monitorArea(lat, lng, callback) {
+    const holon = await sphere.getHolon(lat, lng, 8);
+    return sphere.subscribe(holon, 'temperature', callback);   // callback(item, key)
 }
 ```
 
@@ -231,8 +268,8 @@ async function postLocalContent(lat, lng, title, content, author) {
     
     await sphere.put(holon, 'articles', article);
 
-    // Gather the area's articles into its parent holon
-    await sphere.compute(holon, 'articles', { operation: 'concatenate' });
+    // Gather the area's article titles into its parent holon
+    await sphere.compute(holon, 'articles', { operation: 'concatenate', fields: ['title'] });
 }
 
 // Get content for multiple zoom levels
@@ -291,14 +328,25 @@ await sphere.put(holon, 'measurements', {
 
 ### Constructor
 ```javascript
-new HoloSphere(
-    appName,    // String: Namespace for your application
-    strict      // Boolean: Enable strict schema validation (default: false)
-)
+new HoloSphere({
+    appName,       // String: namespace for your application
+    privateKey,    // hex / nsec / Uint8Array: signs every write (or `signer`: a NIP-46 remote signer)
+    relays,        // String[]: relay URLs; omit for a local-only instance
+    store,         // { adapter: 'memory' | 'indexeddb' | 'file', dir }
+    signing,       // { enforce, authority, vouch, shadow, perActorLenses } — see SIGNING.md
+    nostr,         // relay options (timeouts, NIP-42 auth, projections) — see NOSTR-BACKEND.md
+    strict         // Boolean: require a schema for every lens and refuse data that breaks it (default: false)
+})
+
+new HoloSphere(appName, strict)   // the short, local-only form
 ```
+
+The full option and method list, with types, is in `holosphere.d.ts`.
 
 ### Core Methods
 
+- `async ready()` - Resolves once the store is open and the relays are up
+- `async close()` - Flush the store and close the relay connections
 - `async getHolon(lat, lng, resolution)` - Get H3 index for coordinates
 - `async put(holon, lens, data)` - Store data
 - `async get(holon, lens, key)` - Retrieve specific data
@@ -307,7 +355,8 @@ new HoloSphere(
 - `async deleteAll(holon, lens)` - Delete all data
 - `async setSchema(lens, schema)` - Set JSON schema for validation
 - `async getSchema(lens)` - Get current schema
-- `subscribe(holon, lens, callback)` - Listen for changes
+- `subscribe(holon, lens, callback)` - Replay what is there, then listen for changes; returns `{ unsubscribe }`
+- `async login(privateKey)` / `async logout()` - Change or drop the signing identity
 
 ## Storage Architecture
 
@@ -324,145 +373,60 @@ Data in HoloSphere is organized by:
 
 ## License
 
-AGPL-3.0-or-later — see [LICENSE](./LICENSE) and the monorepo [LICENSING.md](../../LICENSING.md) (commercial license available).
+AGPL-3.0-or-later — see [LICENSE](./LICENSE) and the monorepo [LICENSING.md](https://github.com/liminalvillage/holons/blob/dev/LICENSING.md) (commercial license available).
 
-# HoloSphere Federation
+## Federation
 
-HoloSphere provides a federation system that allows spaces to share data and messages across different holons. This document outlines the federation functionality and how to use it.
-
-## Core Federation Features
-
-### Space Federation
-- Create relationships between spaces with clear source-target connections
-- Use soul references to maintain a single source of truth
-- Control data propagation between federated spaces
-- Manage notification settings for each space
-
-### Message Federation
-- Track messages across federated spaces
-- Maintain message relationships between original and federated copies
-- Update messages consistently across all federated spaces
-
-## API Reference
-
-### Space Federation
-
-#### `federate(spaceId1, spaceId2, password1, password2, bidirectional)`
-Creates a federation relationship between two spaces.
+Two holons can be linked so that chosen lenses flow from one to the other.
+A link names the lenses and the direction; nothing flows that the link does
+not name. The full description is in [FEDERATION.md](./FEDERATION.md).
 
 ```javascript
-await holosphere.federate('space1', 'space2', 'pass1', 'pass2');
+// space1 sends its `items` lens to space2 (and space2's record says it receives it).
+await sphere.federate('space1', 'space2', null, null, true, { inbound: [], outbound: ['items'] });
+
+// Propagation is opt-in per write. By default it plants a POINTER in the
+// partner — a hologram `{ id, soul }` that resolves to the original — so
+// there is one source of truth and later edits show through.
+await sphere.put('space1', 'items', { id: 'item1', value: 42 }, null, { autoPropagate: true });
+
+const item = await sphere.get('space2', 'items', 'item1');
+// → { id: 'item1', value: 42, _hologram: { soul: 'my-app/space1/items/item1', … } }
+
+// Everything a holon holds plus what its partners send it, by id:
+const all = await sphere.getFederated('space2', 'items');
+
+// Live: the same view as a subscription.
+const sub = sphere.subscribeFederated('space2', 'items', (items) => { /* … */ });
+
+await sphere.unfederate('space1', 'space2');
 ```
 
-This sets up:
-- space1.federation includes space2
-- space2.notify includes space1
+- `federate(a, b, passwordA, passwordB, bidirectional = true, lensConfig)` —
+  `lensConfig` is `{ inbound: string[], outbound: string[], hops?: number }`
+  from `a`'s point of view; with `bidirectional` the mirror image is written
+  for `b`.
+- `propagate(holon, lens, data, options)` — send one record to the partners
+  whose link names the lens. `options`: `useHolograms` (default `true`; `false`
+  writes a detached copy), `targetSpaces`, `propagateToParents`,
+  `maxParentLevels`, `federateToPartners`.
+- `getFederation(holon)` — the link record: `{ id, name, federated, inbound,
+  outbound, lensConfig, partnerNames, timestamp }`.
+- On an H3-cell holon a propagated write also climbs to the parent hexagons,
+  and `delete` retracts those copies. A holon can federate its home cell with
+  a reach (`hops`) so ordinary writes place themselves on the map.
+- With `signing.enforce` on, a holon's federation record counts only when one
+  of its admins signed it.
 
-Parameters:
-- `spaceId1`: First space ID (source space)
-- `spaceId2`: Second space ID (target space)
-- `password1`: Optional password for first space
-- `password2`: Optional password for second space
-- `bidirectional`: Whether to set up bidirectional notifications (default: true, but generally not needed)
+### Message federation
 
-### Data Propagation
-
-#### `propagate(holon, lens, data, options)`
-Propagates data to federated spaces.
+For hosts that mirror a chat message into several chats and need to find the
+copies again:
 
 ```javascript
-await holosphere.propagate('space1', 'items', data, {
-  useReferences: true,         // Default: uses soul references 
-  targetSpaces: ['space2']     // Optional: specific targets
+await sphere.federateMessage('chat1', 'msg1', 'chat2', 'msg2', 'quest');
+const messages = await sphere.getFederatedMessages('chat1', 'msg1');
+await sphere.updateFederatedMessages('chat1', 'msg1', async (chatId, messageId) => {
+    // update the copy in this chat
 });
 ```
-
-Parameters:
-- `holon`: The holon identifier
-- `lens`: The lens identifier
-- `data`: The data to propagate
-- `options`: Propagation options
-
-Alternatively, you can use auto-propagation:
-
-```javascript
-await holosphere.put('space1', 'items', data, null, {
-  autoPropagate: true  // Enable auto-propagation
-});
-```
-
-### Message Federation
-
-#### `federateMessage(originalChatId, messageId, federatedChatId, federatedMessageId, type)`
-Tracks a federated message across different chats.
-
-```javascript
-await holosphere.federateMessage('chat1', 'msg1', 'chat2', 'msg2', 'quest');
-```
-
-#### `getFederatedMessages(originalChatId, messageId)`
-Gets all federated messages for a given original message.
-
-```javascript
-const messages = await holosphere.getFederatedMessages('chat1', 'msg1');
-```
-
-#### `updateFederatedMessages(originalChatId, messageId, updateCallback)`
-Updates a message across all federated chats.
-
-```javascript
-await holosphere.updateFederatedMessages('chat1', 'msg1', async (chatId, messageId) => {
-    // Update message in this chat
-});
-```
-
-## Usage Example
-
-```javascript
-// Create federation between spaces
-await holosphere.federate('space1', 'space2');
-
-// Store data in space1
-const data = { id: 'item1', value: 42 };
-await holosphere.put('space1', 'items', data);
-
-// Propagate to federated spaces
-await holosphere.propagate('space1', 'items', data);
-
-// Retrieve data from space2 (will resolve the reference)
-const item = await holosphere.get('space2', 'items', 'item1');
-
-// Track a federated message
-await holosphere.federateMessage('chat1', 'msg1', 'chat2', 'msg2', 'quest');
-
-// Update message across all federated chats
-await holosphere.updateFederatedMessages('chat1', 'msg1', async (chatId, messageId) => {
-    await updateMessageInChat(chatId, messageId);
-});
-```
-
-## Soul References
-
-When using the default `useReferences: true` with propagation:
-
-1. Only a lightweight reference is stored in the federated space
-2. The reference contains the original item's ID and soul path
-3. When accessed, the reference is automatically resolved to the original data
-4. Changes to the original data are immediately visible through references
-
-This maintains a single source of truth while keeping storage efficient.
-
-## Federation Structure
-
-The federation system uses two key arrays to manage relationships:
-
-```javascript
-{
-    id: string,
-    name: string,
-    federation: string[],  // Source spaces this holon federates with
-    notify: string[],      // Target spaces to notify of changes
-    timestamp: number
-}
-```
-

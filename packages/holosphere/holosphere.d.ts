@@ -21,11 +21,14 @@ export interface RelayAccessResult {
  * Federation propagation options interface
  */
 interface PropagationOptions {
+  /** Plant a pointer to the original (default) instead of a detached copy. */
   useHolograms?: boolean;
   targetSpaces?: string[];
   password?: string | null;
   propagateToParents?: boolean;
   maxParentLevels?: number;
+  /** `false` climbs the parent hexagons only, skipping the partner fan-out. Default true. */
+  federateToPartners?: boolean;
 }
 
 /**
@@ -262,14 +265,15 @@ interface FederationLensConfig {
 }
 
 interface FederationInfo {
-  id: string;
-  name: string;
+  /** Absent on the empty record a holon without federation reads as. */
+  id?: string;
+  name?: string;
   federated: string[];
   inbound: string[];
   outbound: string[];
   lensConfig: Record<string, FederationLensConfig>;
   partnerNames: Record<string, string>;
-  timestamp: number;
+  timestamp?: number;
 }
 
 interface GetFederatedOptions {
@@ -285,14 +289,23 @@ interface GetFederatedOptions {
   maxFederatedSpaces?: number;
   timeout?: number;
   includeUnverified?: boolean;
+  /** Fetch only these ids from each space instead of every record of the lens. */
+  queryIds?: string[];
+  /** Keep pointers that did not resolve, as stubs, instead of dropping them. Default false. */
+  includeUnresolvedStubs?: boolean;
 }
 
 interface PropagationResult {
+  /** Targets written. */
   success: number;
   errors: number;
-  errorDetails: Array<{ space: string, error: string }>;
-  propagated: boolean;
-  referencesUsed: boolean;
+  /** Targets left alone (not ours to write, an echo, no link for the lens). */
+  skipped?: number;
+  /** Why, one line per skipped or failed target. */
+  messages?: string[];
+  /** H3-cell partners the write was mirrored onto. */
+  hexPartners?: string[];
+  errorDetails?: Array<{ space: string, error: string }>;
   error?: string;
   message?: string;
   parentPropagation?: {
@@ -573,7 +586,7 @@ declare class HoloSphere {
     constructor(config: HoloSphereConfig);
     constructor(appname: string, strict?: boolean);
 
-    /** Resolves once the store is open and the relay transport (if any) is up. */
+    /** Resolves once the store is open and the relay transport (if any) is up; rejects when the store cannot open. */
     ready(): Promise<HoloSphere>;
 
     // Schema
@@ -683,7 +696,8 @@ declare class HoloSphere {
     unfederateHolon(sourceHolon: string, targetHolon: string): Promise<boolean>;
 
     subscribeFederation(holonId: string, password: string | null, callback: (data: any, federatedSpace?: string, lens?: string) => void, options?: { lenses?: string[], throttle?: number }): Promise<{ unsubscribe: () => void, getSubscriptionCount: () => number }>;
-    getFederation(holonId: string, password?: string | null): Promise<FederationInfo | null>;
+    /** The holon's federation record; an empty one (`federated: []`) when it has none. */
+    getFederation(holonId: string, password?: string | null): Promise<FederationInfo>;
     /** The federation record with its standing: what counts, the raw record, and whether an ambassador signed what counts. */
     getFederationStanding(holonId: string, password?: string | null): Promise<{ record: FederationInfo | null; raw: FederationInfo | null; endorsed: boolean }>;
     getFederatedConfig(holonId: string, targetHolonId: string, password?: string | null): Promise<{ inbound: string[], outbound: string[] } | null>;
@@ -701,7 +715,7 @@ declare class HoloSphere {
     federateMessage(originalChatId: string, messageId: string, federatedChatId: string, federatedMessageId: string, type?: string): Promise<void>;
     getFederatedMessages(originalChatId: string, messageId: string): Promise<object | null>;
     updateFederatedMessages(originalChatId: string, messageId: string, updateCallback: (chatId: string, messageId: string) => Promise<void>): Promise<void>;
-    resetFederation(holonId: string, password?: string | null): Promise<boolean>;
+    resetFederation(holonId: string, password?: string | null): Promise<{ success: boolean; federatedCount: number; notifyCount: number; partnersNotified: number; errors: Array<{ partner?: string; error: string }> }>;
 
     // Authorization
     canWrite(holonId: string, lensName: string, actingAs: string, options?: any): Promise<CanWriteResult>;

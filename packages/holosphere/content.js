@@ -132,6 +132,39 @@ function sanitizeForStorage(value, path = '', seen = new WeakSet(), warnings = [
     return undefined;
 }
 
+// ---- strict mode -----------------------------------------------------------
+
+/** Global tables the library keeps for itself: no lens schema is asked of them. */
+const SCHEMA_EXEMPT_TABLES = new Set(['schemas', 'federation', 'federationMeta', 'federation_messages', 'holons_registry']);
+/** What the store keeps beside the caller's data on a record. */
+const STORE_FIELDS = ['_clock', '_federation', '_hologram', '_meta'];
+
+/**
+ * Is (holon, lens) outside schema enforcement? The library's own global
+ * tables and its internal lenses (`_members`, `_vault`…) are: a schema is a
+ * rule about an application's data, and requiring one of the table schemas
+ * live in recurses put → getSchema → get → getSchema → ….
+ */
+function schemaExempt(holon, lens) {
+    const name = String(lens ?? '');
+    return name.startsWith('_') || (holon == null && SCHEMA_EXEMPT_TABLES.has(name));
+}
+
+/**
+ * Validate the caller's DATA against a schema: a copy without the store's
+ * own bookkeeping (the field clock stamped on every signed write, the
+ * resolved-pointer and federation stamps), which no application schema
+ * describes and a closed one (`additionalProperties: false`) would refuse.
+ */
+function validates(holoInstance, schema, item) {
+    let data = item;
+    if (item && typeof item === 'object' && !Array.isArray(item) && STORE_FIELDS.some((f) => f in item)) {
+        data = { ...item };
+        for (const f of STORE_FIELDS) delete data[f];
+    }
+    return holoInstance.validator.validate(schema, data);
+}
+
 /**
  * Write `item` at (holon, lens, key): sign it when a signer is active, apply
  * it to the store, and hand the signed event to the transport. Returns the
@@ -323,13 +356,13 @@ export async function put(holoInstance, holon, lens, data, password = null, opti
     // The global `schemas` table is exempt: it's the infrastructure the schemas
     // themselves live in, so enforcing "schema required" on it recurses
     // put → getSchema → getGlobal → get → getSchema → … to a stack overflow.
-    if (holoInstance.strict && !isHologram && !(targetHolon == null && targetLens === 'schemas')) {
+    if (holoInstance.strict && !isHologram && !schemaExempt(targetHolon, targetLens)) {
         const schema = await holoInstance.getSchema(targetLens); // Use targetLens for schema
         if (!schema) {
             throw new Error('Schema required in strict mode');
         }
         const dataToValidate = JSON.parse(JSON.stringify(data)); // Validate the actual data
-        const valid = holoInstance.validator.validate(schema, dataToValidate);
+        const valid = validates(holoInstance, schema, dataToValidate);
 
         if (!valid) {
             const errorMsg = `Schema validation failed: ${JSON.stringify(holoInstance.validator.errors)}`;
@@ -639,7 +672,7 @@ export async function get(holoInstance, holon, lens, key, password = null, optio
     // Get schema for validation if in strict mode. Reads of the global
     // `schemas` table itself are exempt — see the matching guard in `put`.
     let schema = null;
-    if (holoInstance.strict && !(holon == null && lens === 'schemas')) {
+    if (holoInstance.strict && !schemaExempt(holon, lens)) {
         schema = await holoInstance.getSchema(lens);
         if (!schema) {
             throw new Error('Schema required in strict mode');
@@ -693,7 +726,7 @@ export async function get(holoInstance, holon, lens, key, password = null, optio
         }
 
         if (schema) {
-            const valid = holoInstance.validator.validate(schema, parsed);
+            const valid = validates(holoInstance, schema, parsed);
             if (!valid) {
                 console.error('get: Invalid data according to schema:', holoInstance.validator.errors);
                 if (holoInstance.strict) return null;
@@ -734,9 +767,12 @@ export async function getAll(holoInstance, holon, lens, password = null, options
 
     // The global `schemas` table is exempt from schema lookup/enforcement —
     // see the matching guards in `put`/`get`; it's where schemas live.
-    const schema =
-        holon == null && lens === 'schemas' ? null : await holoInstance.getSchema(lens);
-    if (!schema && holoInstance.strict && !(holon == null && lens === 'schemas')) {
+    // Only a strict instance enforces schemas, so only it looks one up: the
+    // lookup is a read of the global `schemas` table (a relay pull when that
+    // is stale), and a non-strict read would discard its verdict anyway.
+    const enforced = holoInstance.strict && !schemaExempt(holon, lens);
+    const schema = enforced ? await holoInstance.getSchema(lens) : null;
+    if (!schema && enforced) {
         throw new Error('getAll: Schema required in strict mode');
     }
 
@@ -778,7 +814,7 @@ export async function getAll(holoInstance, holon, lens, password = null, options
                         const resolved = res.data;
                         if (resolved && resolved !== parsed) {
                             if (schema) {
-                                const valid = holoInstance.validator.validate(schema, resolved);
+                                const valid = validates(holoInstance, schema, resolved);
                                 if (valid || !holoInstance.strict) output.set(resolved.id, resolved);
                             } else {
                                 output.set(resolved.id, resolved);
@@ -792,7 +828,7 @@ export async function getAll(holoInstance, holon, lens, password = null, options
                 }
 
                 if (schema) {
-                    const valid = holoInstance.validator.validate(schema, parsed);
+                    const valid = validates(holoInstance, schema, parsed);
                     if (valid || !holoInstance.strict) output.set(parsed.id, parsed);
                 } else {
                     output.set(parsed.id, parsed);

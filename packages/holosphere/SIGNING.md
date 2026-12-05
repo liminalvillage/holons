@@ -263,6 +263,56 @@ await sphere.getMembers(holon);                 // Map(pubkey -> 'admin' | 'memb
 // await sphere.setGenesis(holon, pubkey) to pin the founder of a legacy id you were given (else TOFU; see GENESIS.md)
 ```
 
+### The chained log — what a removed key can still sign
+
+A timestamp is the signer's own word. The fold is as-of-time, so a key that
+was an admin once could sign, long after its removal, a seat for a puppet or
+a payout address **dated the day before the removal** — and it counted.
+
+The log is therefore chained, and what a removed key signed counts only if
+its removal had it behind it:
+
+- **Every op names what its writer had in front of it**: `e` tags marked
+  `prev`, pointing at the head(s) of the log (the genesis while nothing is
+  chained yet). `addMember` / `removeMember` write them.
+- **An op that removes or re-seats a key says what it looked through**: a
+  `seen` list in its body (`_members`, `settings`, the guarded lenses, the
+  `federation` table), and names in `prev` every op and admin-only record of
+  that key the chain does not already reach. A lens goes into `seen` only
+  when this instance holds a relay's answer for it — an op written offline
+  or past a dead relay says nothing, and voids nothing.
+- **Readers void the rest**: once a removal or a demotion of key X stands,
+  every `_members` op X dates before it that the removal does not have behind
+  it is void at every instant — and so is every admin-only record of X
+  (guarded settings fields, guarded lenses, the federation record) in a lens
+  the removal looked through. What the removal saw keeps counting, as before:
+  the people X seated stay seated.
+- **Two keys that sever each other unseen** — honestly, both offline, or a
+  removed key pretending it never saw its removal: nothing in the log tells
+  those apart, so seniority decides. The stronger rank, then the earlier
+  seat, is judged first, as if what it did not see were not there; once it
+  stands the junior's op cannot void it. The founder is senior to everyone.
+- **Nobody changes the founder's seat but the founder** — not an admin, not
+  another owner. The founder leaves by their own op, and still speaks for the
+  holon afterwards (the anchor is not a seat).
+
+Limits, plainly:
+
+- An **unchained** removal (every one written before this, and any written by
+  an older client) voids nothing: such a log folds exactly as it always did.
+  Signing the removal again with a current client closes it.
+- **Ordinary records** are not covered: a removed member can still date a
+  task before their removal. A removal cannot name every record a key ever
+  signed; only the membership log and the admin-only records are.
+- `_members` ops are replaceable events: a key can still overwrite its own
+  op (which then no longer has its removal's reference, and is void).
+- Between two admins of the same rank, the one seated later cannot make the
+  removal of the other final. An owner's or the founder's removal is.
+- A removal names each op and admin-only record of the removed key that the
+  chain does not already reach, about 80 bytes apiece. Relays that cap an
+  event at 64 KB bound that at roughly 800 — only a key that wrote most of a
+  large log (a bot) comes near it.
+
 ## Per-author aggregate — signed, filterable collaborative state
 
 Collaborative state where many actors each assert their own status — **participation,
@@ -305,7 +355,7 @@ signer), not its self-reported fields.
 | `await sphere.getPending(holon, lens)` | Items hidden by enforce-mode (unsigned/untrusted/invalid) |
 | `await sphere.foundHolon(holon)` | *(membership mode)* Self-sign the genesis event (you become ambassador) |
 | `await sphere.addMember(holon, pubkey, role?)` / `removeMember(...)` / `getMembers(holon)` / `setGenesis(holon, pubkey)` | *(membership mode)* Manage the signed `_members` log |
-| `sphere.disableSigning()` | Stop signing, close relay connections |
+| `sphere.disableSigning()` | Stop signing: writes become raw, local-only records, and the relay transport stops signing and publishing them too (connections stay open for reads) |
 | `sphere.signingEnabled` | Boolean |
 | `sphere.getSigningRelays()` / `sphere.setSigningRelays(list)` | Read / replace relay set |
 | `await sphere.exportEvents(filter?)` / `importEvents(events, { publish? })` | Move/mirror signed data across stores and relays |

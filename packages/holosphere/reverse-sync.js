@@ -60,7 +60,8 @@ export function createReverseSync(holo, {
   let closed = false;
 
   async function authorsFor(holon) {
-    const own = new Set([pubkey, ...(holo._allowedAuthors || [])]);
+    const me = typeof pubkey === 'function' ? pubkey() : pubkey;   // the transport's identity can change
+    const own = new Set([...(me ? [me] : []), ...(holo._allowedAuthors || [])]);
     if (trustedAuthors) {
       try { for (const k of (await trustedAuthors(holon)) || []) if (k) own.add(String(k).toLowerCase()); }
       catch (e) { vlog('trustedAuthors failed:', e?.message); }

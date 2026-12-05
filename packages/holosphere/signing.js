@@ -23,7 +23,7 @@ import { isHologram } from './hologram.js';
 import { isLocked } from './store/sealed.js';
 import { GLOBAL_HOLON } from './store/address.js';
 import { hasClock, foldClaims, clockAddress } from './store/clock.js';
-import { GUARDED_SETTINGS_FIELDS, GUARDED_LENSES, maySeat, seatRank } from './capabilities.js';
+import { GUARDED_SETTINGS_FIELDS, GUARDED_LENSES, HOLON_OWNED_GLOBAL_TABLES, ROLES, maySeat, seatRank, strongerRole } from './capabilities.js';
 import { admitMembersLog } from './genesis.js';
 
 const MEMBERSHIP_LENS = '_members'; // signed membership log lens
@@ -48,6 +48,12 @@ function freshReport() {
  * ambassador at that point in the fold. Revocation is as-of-time: a data event signed
  * before a key was removed stays authorized.
  *
+ * A date is the signer's own word, though, so the log is chained (SIGNING.md
+ * "The chained log"): an op names what its writer had in front of it, and
+ * what a removed or demoted key dates before the op that severed it counts
+ * only if that op had it behind it. Nobody changes the founder's seat but
+ * the founder.
+ *
  * The anchor itself is not as-of-time: the genesis key speaks for the holon
  * at EVERY instant, including before it wrote the genesis. A log founded
  * late (a bot that minted its key long before it founded a personal holon's
@@ -59,7 +65,7 @@ export function buildTimeline(events, pinnedGenesis) {
   // internal log that is always the kind-30078 envelope and can never be
   // carried on a standard kind.
   const parsed = events
-    .map((e) => ({ author: e.pubkey, at: e.created_at, id: e.id, ...(eventToItem(e) || {}) }))
+    .map((e) => ({ author: e.pubkey, at: e.created_at, id: e.id, ...(eventToItem(e) || {}), eid: e.id, prev: prevRefs(e) }))
     .filter((x) => x.op);
 
   const byTime = (a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1);
@@ -68,37 +74,143 @@ export function buildTimeline(events, pinnedGenesis) {
     .sort(byTime);
   const genesis = genesisCandidates[0] || null;
   const ops = parsed.filter((x) => x.op === 'add' || x.op === 'remove').sort(byTime);
+  ops.forEach((o, i) => { o.order = i; });
 
-  // Two views of one fold: `roles` is the coarse wire role every reader has
-  // always folded (admin | member); `ranks` the finer RBAC role an op may
-  // carry (see capabilities.js — an owner, a team's manager, a guest…).
-  function foldAt(t) {
+  // ---- the chain ----------------------------------------------------------
+  // An op names what its writer had in front of it (`prev`), and a removal or
+  // a demotion the lenses it looked through (`seen`). A timestamp is the
+  // signer's own word, so "this key was an admin then" proves nothing about
+  // an op that shows up later: what a severed key signed counts only if the
+  // op that severed it had it behind it.
+  const byEid = new Map(parsed.map((o) => [o.eid, o]));
+  /** Everything an op has behind it: its `prev`, and theirs. Ids it names that this log does not hold stay in the set. */
+  const behind = (o) => {
+    if (o.behind) return o.behind;
+    const seen = new Set();
+    const queue = [...o.prev];
+    while (queue.length) {
+      const id = queue.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const parent = byEid.get(id);
+      if (parent) queue.push(...parent.prev);
+    }
+    o.behind = seen;
+    return seen;
+  };
+  const looked = (o, lens) => o.prev.length > 0 && Array.isArray(o.seen) && o.seen.includes(lens);
+
+  /**
+   * One pass over the ops in (time, id) order, without the ones in `skip`.
+   * With `probe`, stops at that op and reports whether it would take effect
+   * as a removal or a demotion (`stands`) and how senior its author is.
+   */
+  function run(t, skip, probe) {
     const roles = new Map();
     const ranks = new Map();
-    if (!genesis || genesis.at > t) return { roles, ranks };
+    const seatedBy = new Map();
+    const seatOrder = new Map();
+    const severed = [];
+    const out = { roles, ranks, seatedBy, severed };
+    if (!genesis || genesis.at > t) return out;
     roles.set(genesis.author, 'admin');
     ranks.set(genesis.author, 'owner');
     for (const op of ops) {
       if (op.at > t) break;
       if (!op.pubkey) continue;
-      const authorRank = ranks.get(op.author);
+      const probed = probe === op;
+      if (!probed && skip && skip.has(op.eid)) continue;
+      // The genesis key is the anchor at every instant — as the author of an
+      // op too, whatever anyone wrote about its seat.
+      const founderAuthor = op.author === genesis.author;
+      const authorRank = founderAuthor ? 'owner' : ranks.get(op.author);
       const coarse = op.op === 'add' ? (op.role === 'admin' ? 'admin' : 'member') : null;
       const rank = op.op === 'add' ? seatRank(op.rank, coarse) : null;
-      // The genesis key is the anchor at every instant; another key's
-      // explicit owner seat is protected like it.
-      const targetRank = op.pubkey === genesis.author ? null : ranks.get(op.pubkey);
-      if (!maySeat(authorRank, targetRank, rank)) continue;
-      if (op.op === 'add') { roles.set(op.pubkey, coarse); ranks.set(op.pubkey, rank); }
-      else if (op.op === 'remove') { roles.delete(op.pubkey); ranks.delete(op.pubkey); }
+      const founderTarget = op.pubkey === genesis.author;
+      const targetRank = founderTarget ? null : ranks.get(op.pubkey);
+      // Nobody but the founder changes the founder's seat: not an admin, not
+      // another owner. The founder leaves by their own op, or not at all.
+      const allowed = founderTarget ? founderAuthor : maySeat(authorRank, targetRank, rank);
+      const severs = allowed && !founderTarget
+        && (op.op === 'remove' || (targetRank !== undefined && targetRank !== rank && strongerRole(targetRank, rank) === targetRank));
+      if (probed) {
+        return { ...out, stands: severs, rank: authorRank, seat: founderAuthor ? -1 : seatOrder.get(op.author) };
+      }
+      if (!allowed) continue;
+      if (severs && op.prev.length) severed.push(op);
+      if (op.op === 'add') {
+        roles.set(op.pubkey, coarse); ranks.set(op.pubkey, rank);
+        if (!founderTarget) { seatedBy.set(op.pubkey, op.author); seatOrder.set(op.pubkey, op.order); }
+      } else {
+        roles.delete(op.pubkey); ranks.delete(op.pubkey); seatedBy.delete(op.pubkey); seatOrder.delete(op.pubkey);
+      }
     }
-    return { roles, ranks };
+    return out;
   }
+
+  /**
+   * The ops that are void: signed by a key some removal (or demotion) that
+   * looked through the log severed, dated before it, and not behind it.
+   *
+   * Two keys can each sever the other without having seen the other's op —
+   * honestly (both offline) or not (a removed key pretending it never saw
+   * its removal). Nothing in the log tells the two apart, so seniority
+   * decides: the stronger rank, then the earlier seat. The senior's op is
+   * judged first, as if what it did not see were not there; once it stands
+   * the junior cannot void it. The founder is senior to everyone.
+   */
+  let voidOps = null;
+  function voided() {
+    if (voidOps) return voidOps;
+    voidOps = new Set();
+    if (!genesis) return voidOps;
+    const byAuthor = new Map();
+    for (const o of ops) { if (!byAuthor.has(o.author)) byAuthor.set(o.author, []); byAuthor.get(o.author).push(o); }
+    // Every op that looked through the log is a candidate, also one with
+    // nothing to void: once it stands, a junior's op cannot void IT.
+    const candidates = [];
+    let any = false;
+    for (const r of ops) {
+      if (!r.pubkey || r.pubkey === genesis.author || !looked(r, MEMBERSHIP_LENS)) continue;
+      const cut = (byAuthor.get(r.pubkey) || []).filter((o) => o !== r && o.order < r.order && !behind(r).has(o.eid));
+      candidates.push({ op: r, cut });
+      if (cut.length) any = true;
+    }
+    if (!any) return voidOps;   // the usual log: every removal had the removed key's ops behind it
+    const assumed = new Set(candidates.flatMap((c) => c.cut.map((o) => o.eid)));
+    const strength = (rank) => { const i = ROLES.indexOf(rank); return i < 0 ? ROLES.length : i; };
+    for (const c of candidates) {
+      const p = run(c.op.at, assumed, c.op);
+      c.rank = strength(p.rank);
+      c.seat = p.seat === undefined ? Number.MAX_SAFE_INTEGER : p.seat;
+    }
+    candidates.sort((x, y) => (x.rank - y.rank) || (x.seat - y.seat) || (x.op.author < y.op.author ? -1 : x.op.author > y.op.author ? 1 : 0) || (x.op.order - y.op.order));
+    const standing = new Set();
+    for (const c of candidates) {
+      if (voidOps.has(c.op.eid)) continue;
+      const cut = c.cut.filter((o) => !standing.has(o.eid));
+      const world = new Set(voidOps);
+      for (const o of cut) world.add(o.eid);
+      if (!run(c.op.at, world, c.op).stands) continue;
+      standing.add(c.op.eid);
+      for (const o of cut) voidOps.add(o.eid);
+    }
+    return voidOps;
+  }
+
+  // Two views of one fold: `roles` is the coarse wire role every reader has
+  // always folded (admin | member); `ranks` the finer RBAC role an op may
+  // carry (see capabilities.js — an owner, a team's manager, a guest…).
+  const foldAt = (t) => run(t, voided());
   const stateAt = (t) => foldAt(t).roles;
 
   const isAnchor = (pub) => !!genesis && pub === genesis.author;
+  let severing = null;
 
   return {
     genesisPub: genesis ? genesis.author : null,
+    /** The event id of the genesis the fold anchors on (what a first chained op names). */
+    genesisId: genesis ? genesis.eid : null,
     isAuthorizedAt: (pub, t) => { if (isAnchor(pub)) return true; const r = stateAt(t).get(pub); return r === 'admin' || r === 'member'; },
     roleAt: (pub, t) => (isAnchor(pub) ? 'admin' : stateAt(t).get(pub) || null),
     /** The fine RBAC role (owner … viewer) held at `t`; null when not seated. The genesis key is the owner. */
@@ -106,7 +218,29 @@ export function buildTimeline(events, pinnedGenesis) {
     currentMembers: () => stateAt(Number.MAX_SAFE_INTEGER),
     /** Map(pubkey → rank) of everyone seated now. */
     currentRanks: () => foldAt(Number.MAX_SAFE_INTEGER).ranks,
+    /** Map(pubkey → the key whose add seats it now). The founder is seated by nobody. */
+    seatedBy: () => foldAt(Number.MAX_SAFE_INTEGER).seatedBy,
+    /**
+     * Is a record `pub` signed in `lens`, dated `at`, void? It is when a
+     * removal or demotion of `pub` that looked through that lens stands, is
+     * dated at or after it, and does not have the record (`id`, its event
+     * id) behind it. Only asked about admin-only records (guarded settings,
+     * guarded lenses, the federation record): those are the ones a removal
+     * names. A plain record is judged by the key's seat at its date alone.
+     */
+    voids: (pub, at, id, lens) => {
+      if (!genesis || isAnchor(pub)) return false;
+      if (!severing) severing = foldAt(Number.MAX_SAFE_INTEGER).severed;
+      return severing.some((r) => r.pubkey === pub && at <= r.at && looked(r, lens) && !behind(r).has(id));
+    },
   };
+}
+
+/** The ids an event names as what its writer had in front of it (`e` tags marked `prev`). */
+function prevRefs(event) {
+  const out = [];
+  for (const t of event?.tags || []) if (t[0] === 'e' && t[3] === 'prev' && typeof t[1] === 'string') out.push(t[1]);
+  return out;
 }
 
 
@@ -180,6 +314,17 @@ export function createSigner({
     return hit ? hit.item : null;
   };
   const lensIds = (holo, holon, lens) => holo.store.listEventIds(normHolon(holon), lens);
+  /**
+   * Is the plain read's value at this id the resolution of THIS pointer
+   * claim? Only when `event` is the store's current record there: whoever
+   * wrote last wins the plain record, so the plain value may come from any
+   * key's newer event — and a `_hologram` stamp on it proves nothing, a
+   * stranger can write one into a plain record.
+   */
+  const plainReadIsOf = (holo, holon, lens, id, event, claim, rawItem) => {
+    if (!rawItem || !event || rawItem._hologram?.soul !== claim?.soul) return false;
+    try { return holo.store.get(normHolon(holon), lens, String(id))?.eventId === event.id; } catch { return false; }
+  };
 
   /**
    * The current value of an address from its counted envelopes (newest
@@ -222,6 +367,7 @@ export function createSigner({
       const p = (pub, at) => tl.isAuthorizedAt(pub, at);
       p.roleAt = (pub, at) => tl.roleAt(pub, at);
       p.rankAt = (pub, at) => tl.rankAt(pub, at);
+      p.voids = (pub, at, id, lens) => tl.voids(pub, at, id, lens);
       return p;
     }
     const readKeys = new Set(holo._allowedAuthors || []);
@@ -242,7 +388,7 @@ export function createSigner({
     if (!pointer && !claim._federation) return null;
     let resolved = claim;
     if (pointer) {
-      if (rawItem && rawItem._hologram?.soul === claim.soul) resolved = rawItem;
+      if (plainReadIsOf(holo, holon, lens, id, event, claim, rawItem)) resolved = rawItem;
       else {
         try {
           const res = await holo.resolveHologramDetailed(claim, { followHolograms: true });
@@ -262,6 +408,17 @@ export function createSigner({
   }
 
   /**
+   * Did an admin sign this envelope, as far as anyone can tell? The key was
+   * an admin at the envelope's own date — and that date is the signer's
+   * word, so a key removed or demoted since must also have had this very
+   * envelope in front of the op that severed it (`voids`, see
+   * buildTimeline): otherwise a removed admin dates a payout address the
+   * day before its removal. Asked of admin-only records only.
+   */
+  const adminSigned = (isAuth, e, lens) => isAuth.roleAt(e.pubkey, e.created_at) === 'admin'
+    && !(typeof isAuth.voids === 'function' && isAuth.voids(e.pubkey, e.created_at, e.id, String(lens)));
+
+  /**
    * Does an envelope count for a record of a GUARDED lens? Only a plain
    * record (or tombstone) signed by a key that was an admin at the
    * envelope's own time. A pointer or a federated copy stands for something
@@ -272,7 +429,7 @@ export function createSigner({
    */
   const guardAdmits = (holo, e, lens, id, isAuth) => {
     if (!isAuth(e.pubkey, e.created_at)) return false;
-    if (typeof isAuth.roleAt === 'function' && isAuth.roleAt(e.pubkey, e.created_at) !== 'admin') return false;
+    if (typeof isAuth.roleAt === 'function' && !adminSigned(isAuth, e, lens)) return false;
     const claim = claimAt(holo, e, lens, id);
     return !!claim && !isHologram(claim) && !claim._federation;
   };
@@ -327,7 +484,7 @@ export function createSigner({
     for (const field of GUARDED_SETTINGS_FIELDS) {
       let found = false;
       for (const e of events) {
-        if (isAuth.roleAt(e.pubkey, e.created_at) !== 'admin') continue;
+        if (!adminSigned(isAuth, e, SETTINGS_LENS)) continue;
         const claim = claimAt(holo, e, lens, id);
         if (!claim || claim._deleted || claim[field] === undefined) continue;
         out[field] = claim[field];
@@ -339,13 +496,60 @@ export function createSigner({
     return out;
   }
 
-  function build(holo, holon, lens, item, at, content) {
+  /**
+   * What a `_members` op names as being in front of its writer (`e` tags
+   * marked `prev`): the heads of the log's chain — the genesis while nothing
+   * is chained yet — and, for an op that says it looked (`seen`: a removal,
+   * a re-seat), every op and admin-only record its target signed that the
+   * chain does not already have behind it. Readers void what the target
+   * dates before the op and the op does not name (buildTimeline).
+   */
+  function chainRefs(holo, holon, op) {
+    const raw = [];
+    for (const id of lensIds(holo, holon, MEMBERSHIP_LENS)) raw.push(...envelopes(holo, holon, MEMBERSHIP_LENS, id));
+    const admitted = admitMembersLog(holo.store, wireHolon(holon), raw);
+    const genesisId = buildTimeline(admitted.events, admitted.founder ?? undefined).genesisId;
+    if (!genesisId) return [];                       // nothing founded: nothing to chain to
+    const prevOf = new Map(admitted.events.map((e) => [e.id, prevRefs(e)]));
+    const named = new Set();
+    for (const prev of prevOf.values()) for (const id of prev) named.add(id);
+    const refs = admitted.events.filter((e) => prevOf.get(e.id).length && !named.has(e.id)).map((e) => e.id);
+    if (!refs.length) refs.push(genesisId);
+    const looked = Array.isArray(op.seen) ? op.seen : [];
+    const target = op.pubkey ? String(op.pubkey).toLowerCase() : null;
+    if (!target || !looked.length) return refs;
+
+    const behind = new Set();
+    const queue = [...refs];
+    while (queue.length) {
+      const id = queue.pop();
+      if (behind.has(id)) continue;
+      behind.add(id);
+      queue.push(...(prevOf.get(id) || []));
+    }
+    const name = (events) => {
+      for (const e of events) {
+        if (String(e.pubkey).toLowerCase() !== target || behind.has(e.id)) continue;
+        behind.add(e.id);
+        refs.push(e.id);
+      }
+    };
+    if (looked.includes(MEMBERSHIP_LENS)) name(raw);
+    for (const lens of looked) {
+      if (lens === MEMBERSHIP_LENS) continue;
+      if (HOLON_OWNED_GLOBAL_TABLES.includes(lens)) { name(envelopes(holo, null, lens, String(holon))); continue; }
+      for (const id of lensIds(holo, holon, lens)) name(envelopes(holo, holon, lens, id));
+    }
+    return refs;
+  }
+
+  function build(holo, holon, lens, item, at, content, refs = []) {
     const h = normHolon(holon);
     const params = {
       holon: wireHolon(holon), lens, item, kind, content,
       created_at: at ?? holo.store.nextCreatedAt(h, lens, String(item.id)),
       // `n` scopes events to one app namespace on a shared relay.
-      extraTags: [['n', holo.appname]],
+      extraTags: [['n', holo.appname], ...refs.map((id) => ['e', id, '', 'prev'])],
     };
     if (remote) return signRemote(remote, eventTemplate(params));
     return buildEvent({ ...params, sk: privateKey });
@@ -381,7 +585,8 @@ export function createSigner({
 
     /** Build, apply to the store and publish a signed event (membership ops). */
     async signAndStore(holo, holon, lens, item, { at, publish = true } = {}) {
-      const event = await build(holo, holon, lens, item, at);
+      const refs = lens === MEMBERSHIP_LENS && (item.op === 'add' || item.op === 'remove') ? chainRefs(holo, holon, item) : [];
+      const event = await build(holo, holon, lens, item, at, undefined, refs);
       holo.store.apply(event, { origin: 'local' });
       let published = 0;
       if (publish && holo._relayTransport) {
@@ -437,9 +642,9 @@ export function createSigner({
             // A vouched pointer: the value it was vouched for.
             item = resolved.get(authorized[0].id);
           } else if (isHologram(claim) && !claim._deleted) {
-            // A pointer claim: take the plain read's resolution of it when it
-            // has one, otherwise resolve it now.
-            item = rawById.get(id);
+            // A pointer claim: take the plain read's value when that IS the
+            // resolution of this claim, otherwise resolve it now.
+            item = plainReadIsOf(holo, holon, lens, id, authorized[0], claim, rawById.get(id)) ? rawById.get(id) : null;
             if (!item) {
               try {
                 const res = await holo.resolveHologramDetailed(claim, { followHolograms: true });
@@ -483,7 +688,7 @@ export function createSigner({
       const isAuth = await authPredicate(holo, owner);
       if (!isAuth) return undefined;
       const admits = role === 'admin' && typeof isAuth.roleAt === 'function'
-        ? (e) => isAuth.roleAt(e.pubkey, e.created_at) === 'admin'
+        ? (e) => adminSigned(isAuth, e, lens)
         : (e) => isAuth(e.pubkey, e.created_at);
       const events = envelopes(holo, null, lens, id).filter(admits).sort(newestFirst);
       if (!events.length) return null;

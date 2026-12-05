@@ -137,6 +137,9 @@ export function authRelayOf(template) {
   return t ? String(t[1] || '') : '';
 }
 
+/** The reason nostr-tools' pool closes a relay's REQ with once that relay sent EOSE (or its wait ran out). */
+const EOSE_CLOSE_REASON = 'closed automatically on eose';
+
 /** What nostr-tools' pool FULFILS a publish with when a relay cannot be reached. */
 const UNREACHABLE = /^connection (failure|skipped)/i;
 
@@ -242,7 +245,9 @@ export function createRelayTransport(holo, {
     reverseSync = false;
   }
 
-  const pubkey = remoteSigner ? remoteSigner.pubkey : getPublicKey(privateKey);
+  // Who this transport signs as. Not a constant: the instance logs in and out
+  // while the transport lives on (see `setIdentity`).
+  let pubkey = remoteSigner ? remoteSigner.pubkey : getPublicKey(privateKey);
   const app = holo.appname;
   const store = holo.store;
   const vlog = (...a) => { if (verbose) console.log('[nostr-transport]', ...a); };
@@ -261,6 +266,7 @@ export function createRelayTransport(holo, {
     const relay = authRelayOf(template);
     if (!authsTo(relay)) throw new Error(`auth not configured for ${relay || 'this relay'}`);
     if (template.kind !== AUTH_KIND) throw new Error(`refusing to sign kind ${template.kind} as AUTH`);
+    if (!authSigner && !remoteSigner && !privateKey) throw new Error('signed out: nothing to authenticate with');
     const signed = authSigner ? await authSigner(template)
       : remoteSigner ? await signRemote(remoteSigner, template)
       : signEvent(template, privateKey);
@@ -338,9 +344,12 @@ export function createRelayTransport(holo, {
     return out;
   }
 
-  const signAccess = async (template) => (authSigner ? authSigner(template)
-    : remoteSigner ? signRemote(remoteSigner, template)
-    : signEvent(template, privateKey));
+  const signAccess = async (template) => {
+    if (!authSigner && !remoteSigner && !privateKey) throw new Error('signed out: nothing to sign a relay-access request with');
+    return authSigner ? authSigner(template)
+      : remoteSigner ? signRemote(remoteSigner, template)
+      : signEvent(template, privateKey);
+  };
 
   /** Publish one relay-access request to one relay: `{ relay, ok, message }`. */
   async function sendAccess(p, url, template) {
@@ -395,18 +404,40 @@ export function createRelayTransport(holo, {
     });
   }
 
-  /** One bounded relay query (a REQ closed on EOSE) through the budget. */
-  function query(filter) {
+  /**
+   * One bounded relay query (a REQ closed on EOSE) through the budget:
+   * `{ events, answered }`. `answered` says a relay really sent its EOSE —
+   * nostr-tools ends a query the same way when every relay failed to connect
+   * or the wait ran out (its `querySync` cannot tell), and "nothing arrived"
+   * then means "nobody answered", not "there is nothing". A query that took
+   * the whole wait counts as unanswered: some relay ran into the timeout.
+   */
+  function queryDetailed(filter) {
     return withSlot(async () => {
-      if (closed) return [];
+      if (closed) return { events: [], answered: false };
       const p = await poolReady;
-      if (closed) return [];
-      return p.querySync(relays, filter, { maxWait: syncTimeoutMs, ...authParams });
+      if (closed) return { events: [], answered: false };
+      const started = Date.now();
+      return new Promise((resolve) => {
+        const events = [];
+        p.subscribeEose(relays, filter, {
+          maxWait: syncTimeoutMs,
+          ...authParams,
+          onevent(event) { events.push(event); },
+          onclose(reasons) {
+            const eose = (reasons || []).some((r) => String(r) === EOSE_CLOSE_REASON);
+            resolve({ events, answered: eose && Date.now() - started < syncTimeoutMs });
+          },
+        });
+      });
     });
   }
 
+  /** One bounded relay query through the budget: the events. */
+  const query = (filter) => queryDetailed(filter).then((r) => r.events);
+
   const reverse = reverseSync && projector.enabled
-    ? createReverseSync(holo, { query, relays, projector, pubkey, trustedAuthors, lookbackSec: reverseLookbackSec, freshnessMs, verbose })
+    ? createReverseSync(holo, { query, relays, projector, pubkey: () => pubkey, trustedAuthors, lookbackSec: reverseLookbackSec, freshnessMs, verbose })
     : null;
 
   // ---- publishing ------------------------------------------------------------
@@ -540,7 +571,7 @@ export function createRelayTransport(holo, {
   function buildFor(holon, lens, item, content) {
     // Only a local key can sign synchronously here; a remote session's
     // writes always arrive signed by the signing layer.
-    if (!privateKey) throw new Error('relay-transport: nothing to sign this write with (remote signer: sign before publishing)');
+    if (!privateKey) throw new Error('relay-transport: nothing to sign this write with (signed out, or a remote signer: sign before publishing)');
     return buildEvent({
       holon: wireHolon(holon),
       lens,
@@ -684,6 +715,12 @@ export function createRelayTransport(holo, {
   async function backfill(filter) {
     let until;
     let newest = 0;
+    let complete = true;   // every page was answered by a relay
+    const fetchPage = async (q) => {
+      const r = await queryDetailed(q);
+      if (!r.answered) complete = false;
+      return r.events;
+    };
     const take = (events) => {
       let oldest = Infinity;
       for (const e of events) {
@@ -695,27 +732,29 @@ export function createRelayTransport(holo, {
     for (let page = 0; page < MAX_BACKFILL_PAGES; page++) {
       const q = { ...filter, limit: pageSize };
       if (until !== undefined) q.until = until;
-      const events = await query(q);
+      const events = await fetchPage(q);
       if (!events.length) break;
       const oldest = take(events);
       if (events.length < pageSize) break; // the end of history
       // No `limit`: the relay answers with as much of that second as it will
       // give (strfry: its `maxFilterLimit`), which `limit` would only cut.
-      take(await query({ ...filter, since: oldest, until: oldest }));
+      take(await fetchPage({ ...filter, since: oldest, until: oldest }));
       if (oldest <= 0) break;
       until = oldest - 1;
+      // Out of pages with history left: the walk did not reach the end.
+      if (page === MAX_BACKFILL_PAGES - 1) complete = false;
     }
-    return newest;
+    return { newest, complete };
   }
 
   /** Fetch what was published since a cursor. Returns the newest created_at seen. */
   async function catchUp(filter, since) {
-    const events = await query({ ...filter, since });
+    const { events, answered } = await queryDetailed({ ...filter, since });
     let newest = 0;
     for (const e of events) {
       if (accounted(ingest(e)) && e.created_at > newest) newest = e.created_at;
     }
-    return newest;
+    return { newest, complete: answered };
   }
 
   /** Is this pair carried by the live REQ right now (so a pull is redundant)? */
@@ -740,12 +779,24 @@ export function createRelayTransport(holo, {
       // envelope still BACKFILLS a wire it has never carried, instead of
       // catching up from a `since` that belongs to a different stream.
       await Promise.all(st.wires.map(async (w) => {
-        const cursor = store.getCursor(st.holon, st.lens, w.wire);
+        // A cursor is written only by a pull a relay ANSWERED in full, so a
+        // wire that has one was walked to the end of its history once.
+        // `since: 0` is what an empty lens leaves — and what a pull nobody
+        // answered used to leave: walk it again, it is a single page.
+        const stored = store.getCursor(st.holon, st.lens, w.wire);
+        const cursor = stored && stored.since > 0 ? stored : null;
         let newest = cursor?.since || 0;
         try {
-          if (!cursor) newest = Math.max(newest, await backfill(w.filter));
-          else newest = Math.max(newest, await catchUp(w.filter, Math.max(0, cursor.since - CATCHUP_OVERLAP_SEC)));
-          if (!closed) {
+          const pulled = !cursor ? await backfill(w.filter)
+            : await catchUp(w.filter, Math.max(0, cursor.since - CATCHUP_OVERLAP_SEC));
+          newest = Math.max(newest, pulled.newest);
+          // A backfill that timed out or reached no relay is not a sync: the
+          // wire stays unsynced and cursor-less, so the next pull walks the
+          // history again instead of catching up from wherever this one
+          // stopped — and nothing reads "the relays hold no more than this"
+          // into it (the founder pin in genesis.js, core's `caughtUp`). Live
+          // events move the cursor only on a synced wire, for the same reason.
+          if (!closed && (cursor || pulled.complete)) {
             w.synced = true;
             store.setCursor(st.holon, st.lens, newest, w.wire);
           }
@@ -989,8 +1040,40 @@ export function createRelayTransport(holo, {
     return null;
   }
 
+  /**
+   * Sign as somebody else from here on — a login (`{ privateKey }` or
+   * `{ remoteSigner }`) or a logout (`{}`: nothing to sign with, so a write
+   * that reaches the transport unsigned stays local, nothing is projected and
+   * no AUTH challenge is answered). A relay keeps the identity a connection
+   * authenticated with, so on a change the authenticated relays are
+   * reconnected: the next REQ or EVENT answers their challenge as the new key.
+   */
+  function setIdentity({ privateKey: sk = null, remoteSigner: rs = null } = {}) {
+    if (closed) return;
+    const next = rs ? rs.pubkey : sk ? getPublicKey(sk) : '';
+    const changed = next !== pubkey;
+    privateKey = rs ? null : sk || null;
+    remoteSigner = rs || null;
+    pubkey = next;
+    projector.setKey(privateKey);
+    const stale = relays.filter((url) => authsTo(url));
+    if (!changed || !stale.length) return;
+    authed.clear();
+    closeLive();
+    for (const st of pairs.values()) if (st.watchers > 0) st.freshAt = 0;
+    poolUp.then((p) => {
+      if (closed) return;
+      try { p.close(stale); } catch { /* already gone */ }
+      // Signed out with nothing but authenticated relays: there is nobody to
+      // listen as. The next login fires the live REQ again.
+      if (!pubkey && !authSigner && stale.length === relays.length) return;
+      scheduleFire(0);
+    }).catch(() => {});
+  }
+
   return {
-    pubkey,
+    get pubkey() { return pubkey; },
+    setIdentity,
     relays: [...relays],
     joinRelays,
     leaveRelays,
@@ -1023,7 +1106,7 @@ export function createRelayTransport(holo, {
     watchCount: () => [...pairs.values()].filter((s) => s.watchers > 0).length,
     /** Live REQs open per relay right now (0 when nothing is watched). */
     liveCount: () => live.subs.length,
-    /** Whether a lens finished its catch-up. */
+    /** Whether every wire of a lens has been caught up from a relay that ANSWERED (a timeout or a refused connection is not a catch-up). */
     isSynced: (holon, lens) => !!pairs.get(pairKey(normHolon(holon), lens))?.wires.every((w) => w.synced),
     close() {
       closed = true;

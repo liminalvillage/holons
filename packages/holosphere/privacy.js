@@ -502,12 +502,16 @@ export function createPrivacy(holo) {
                 }).catch(() => {});
                 return;
             }
-            if (!item || meta.locked) return;
-            // Only our own records open (self-sealed); anything else stays a stub.
-            if (typeof id !== 'string' || !item.keys) return;
-            const scope = scopeOfRecord(holon, id, item);
+            if (!item || meta.locked || typeof id !== 'string') return;
+            // Keys come from OUR OWN record at this address — signed by this
+            // identity and sealed to itself — never from the record that
+            // happens to be current. Whoever wrote last wins the address, and
+            // a plaintext `{ keys }` from any other key arrives here unlocked:
+            // installing it would seal our next writes under a key they chose.
+            const own = readOwnRecord(holon, id);
+            const scope = own && own.keys ? scopeOfRecord(holon, id, own) : null;
             if (!scope) return;
-            if (id.startsWith(COPY_PREFIX)) installCopy(scope, item); else installVault(scope, item);
+            if (id.startsWith(COPY_PREFIX)) installCopy(scope, own); else installVault(scope, own);
             rescanScope(scope);
         }, { replay: false });
         vaultWatchers.set(holon, off);

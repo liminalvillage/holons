@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
 import { createHoloSphere } from '../holosphere/factory.js';
-import { actorsFromMembersLog, bootstrapActors, nextMembersAt, readMembersLog, resolveAcceptedActors, syncMembersLog } from './membership.js';
+import { actorsFromMembersLog, bootstrapActors, nextMembersAt, readMembersLog, resolveAcceptedActors, seatAuthors, syncMembersLog } from './membership.js';
 import { membershipOp, shuffled, testKey } from './testing.js';
 
 const T0 = 1_760_000_000;
@@ -150,5 +150,66 @@ describe('syncMembersLog founding guard', () => {
     expect(r).toEqual({ founded: false, added: [], removed: [], changed: [] });
     expect(await readMembersLog(hs, 'h-unfounded')).toEqual([]);
     await hs.close();
+  });
+});
+
+describe('seatAuthors', () => {
+  const carol = testKey();
+
+  it('follows the fold: the genesis key seats as an owner whatever an ambassador wrote about it', () => {
+    const log = [
+      membershipOp({ sk: holon.sk, op: 'genesis', created_at: T0 }),
+      membershipOp({ sk: holon.sk, op: 'add', pubkey: bob.pk, role: 'admin', created_at: T0 + 10 }),
+      membershipOp({ sk: bob.sk, op: 'remove', pubkey: holon.pk, created_at: T0 + 20 }), // cannot silence the founder
+      membershipOp({ sk: holon.sk, op: 'remove', pubkey: bob.pk, created_at: T0 + 30 }), // so this removal counts
+      membershipOp({ sk: bob.sk, op: 'add', pubkey: carol.pk, role: 'admin', created_at: T0 + 40 }), // and this seat does not
+      membershipOp({ sk: holon.sk, op: 'add', pubkey: alice.pk, role: 'member', created_at: T0 + 50 }),
+    ];
+    const seated = seatAuthors(shuffled(log));
+    expect([...seated.keys()]).toEqual([alice.pk]);
+    expect(seated.get(alice.pk)).toBe(holon.pk);
+    // The timeline reads the same roster.
+    const actors = actorsFromMembersLog(log, holon.pk)!;
+    expect(actors.isAcceptedAt(bob.pk, T0 + 60)).toBe(false);
+    expect(actors.isAcceptedAt(carol.pk, T0 + 60)).toBe(false);
+    expect(actors.isAcceptedAt(alice.pk, T0 + 60)).toBe(true);
+  });
+
+  it('nobody removes the founder but the founder', () => {
+    const log = [
+      membershipOp({ sk: holon.sk, op: 'genesis', created_at: T0 }),
+      membershipOp({ sk: holon.sk, op: 'add', pubkey: bob.pk, role: 'admin', created_at: T0 + 10 }),
+      membershipOp({ sk: bob.sk, op: 'remove', pubkey: holon.pk, created_at: T0 + 20 }),
+    ];
+    const tl = actorsFromMembersLog(log, holon.pk)!;
+    expect(tl.roleAt(holon.pk, T0 + 30)).toBe('admin');
+    expect(seatAuthors(log).get(bob.pk)).toBe(holon.pk);
+  });
+});
+
+describe('the chained log', () => {
+  const carol = testKey();
+  const ALL = ['_members', 'settings', 'genes', 'federation'];
+
+  it('a removal that looked through the log voids what the removed key dates before it and it never saw', () => {
+    const genesis = membershipOp({ sk: holon.sk, op: 'genesis', created_at: T0 });
+    const addBob = membershipOp({ sk: holon.sk, op: 'add', pubkey: bob.pk, role: 'admin', created_at: T0 + 10, prev: [genesis.id] });
+    const addAlice = membershipOp({ sk: bob.sk, op: 'add', pubkey: alice.pk, role: 'member', created_at: T0 + 20, prev: [addBob.id] });
+    const seenRecord = 'a'.repeat(64);
+    const removeBob = membershipOp({ sk: holon.sk, op: 'remove', pubkey: bob.pk, created_at: T0 + 100, prev: [addAlice.id, seenRecord], seen: ALL });
+    // Signed long after the removal, dated before it.
+    const puppet = membershipOp({ sk: bob.sk, op: 'add', pubkey: carol.pk, role: 'admin', created_at: T0 + 50, prev: [addBob.id] });
+    const log = shuffled([genesis, addBob, addAlice, removeBob, puppet]);
+
+    const actors = actorsFromMembersLog(log, holon.pk)!;
+    expect(actors.isAcceptedAt(carol.pk, T0 + 60)).toBe(false);
+    expect(actors.isAcceptedAt(carol.pk, T0 + 200)).toBe(false);
+    expect(actors.isAcceptedAt(alice.pk, T0 + 200)).toBe(true);        // what the removal saw stands
+    expect(actors.isAcceptedAt(bob.pk, T0 + 50)).toBe(true);           // and the removed key's own past
+    expect([...seatAuthors(log).keys()]).toEqual([alice.pk]);
+    // Admin-only records: only the one the removal named counts.
+    expect(actors.voids!(bob.pk, T0 + 50, 'b'.repeat(64), 'settings')).toBe(true);
+    expect(actors.voids!(bob.pk, T0 + 50, seenRecord, 'settings')).toBe(false);
+    expect(actors.voids!(bob.pk, T0 + 150, 'b'.repeat(64), 'settings')).toBe(false);
   });
 });

@@ -120,6 +120,8 @@ export function createProjector({ projections = [], privateKey, signerFor = null
   return {
     eventsForWrite,
     eventsForDelete,
+    /** The holon signing key changed (login) or left (logout: null — nothing is projected). */
+    setKey: (sk) => { privateKey = sk || null; },
     noteExternal,
     wasEmitted: (id) => emitted.has(id),
     hooks,

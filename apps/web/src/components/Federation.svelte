@@ -80,8 +80,9 @@
     }
 
     interface FederationInfo {
-        id: string;
-        name: string;
+        // Absent on the empty record a holon without federation reads as.
+        id?: string;
+        name?: string;
         federated: string[];
         inbound: string[];
         outbound: string[];
@@ -91,7 +92,7 @@
             timestamp: number;
         }>;
         partnerNames?: Record<string, string>;
-        timestamp: number;
+        timestamp?: number;
     }
 
     interface FederatedHolon {

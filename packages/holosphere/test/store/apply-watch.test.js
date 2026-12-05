@@ -27,6 +27,26 @@ describe('store: apply, LWW and events', () => {
         expect(store.apply(evt)).toMatchObject({ applied: false, reason: 'seen' });
     });
 
+    test('an event whose address cannot be built is malformed, never an exception', () => {
+        // The address separator inside an id, a lens or a holon: a stranger can
+        // sign and publish such an event, and a throw here would abort the
+        // whole page of a relay pull it arrives in — every time it is pulled.
+        const sep = String.fromCharCode(0x1f);
+        const poisoned = [
+            signed({ item: { id: `a${sep}b`, title: 'x' }, sk: a.sk }),
+            signed({ lens: `tasks${sep}x`, item: { id: 't9' }, sk: a.sk }),
+            signed({ holon: `h1${sep}x`, item: { id: 't9' }, sk: a.sk }),
+        ];
+        for (const evt of poisoned) {
+            let r;
+            expect(() => { r = store.apply(evt); }).not.toThrow();
+            expect(r).toMatchObject({ applied: false, reason: 'malformed' });
+        }
+        expect(store.listEventIds('h1', 'tasks')).toEqual([]);
+        // The rest of the page still lands.
+        expect(store.apply(signed({ item: { id: 't1', title: 'A' }, sk: a.sk })).applied).toBe(true);
+    });
+
     test('an older event is stale but the author claim is still tracked', () => {
         const now = Math.floor(Date.now() / 1000);
         const newer = signed({ item: { id: 't1', title: 'new' }, sk: a.sk, created_at: now });

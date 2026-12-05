@@ -14,7 +14,6 @@
     "build:bundle": "node build.js",
     "prepublishOnly": "npm run build",
     "publish:cdn": "npm publish && echo 'Package published to npm and will be available on CDNs within minutes'",
-    "publish:force": "npm publish --force && echo 'Package force published to npm and will be available on CDNs within minutes'",
     "prepublish:skip-tests": "npm run build"
   },
   "author": "Roberto Valenti",
@@ -55,7 +54,6 @@
     "hologram.js",
     "compute.js",
     "utils.js",
-    "hexlib.js",
     "nostr-utils-shim.js",
     "subscriptions-shim.js",
     "registry-shim.js",
@@ -81,8 +79,8 @@
   ],
   "exports": {
     ".": {
+      "types": "./holosphere.d.ts",
       "import": "./holosphere.js",
-      "require": "./holosphere.js",
       "default": "./holosphere.js"
     },
     "./bundle": "./holosphere-bundle.js",
@@ -132,9 +130,6 @@
     "url": "https://github.com/rvalenti/holosphere/issues"
   },
   "homepage": "https://github.com/rvalenti/holosphere#readme",
-  "peerDependencies": {
-    "h3-js": "^4.1.0"
-  },
   "optionalDependencies": {
     "ws": "^8.21.3"
   }

@@ -39,6 +39,8 @@ export type AuthorityPredicate = ((pubkey: string, createdAt: number) => boolean
   roleAt?: (pubkey: string, createdAt: number) => Role | null;
   /** The finer RBAC rank (owner … viewer), when the authority knows ranks. */
   rankAt?: (pubkey: string, createdAt: number) => RbacRole | null;
+  /** Is this key's admin-only record void (its removal never saw it)? The signer asks before counting one. */
+  voids?: (pubkey: string, createdAt: number, eventId: string, lens: string) => boolean;
 };
 
 export interface HolonAuthority {
@@ -336,6 +338,7 @@ export function createReadAuthority({ ttlMs = 10_000 }: ReadAuthorityOptions = {
       const p: AuthorityPredicate = (pubkey, createdAt) => actors.isAcceptedAt(String(pubkey).toLowerCase(), createdAt);
       p.roleAt = (pubkey, createdAt) => actors.roleAt(String(pubkey).toLowerCase(), createdAt);
       if (actors.rankAt) p.rankAt = (pubkey, createdAt) => actors.rankAt!(String(pubkey).toLowerCase(), createdAt);
+      if (actors.voids) p.voids = (pubkey, createdAt, eventId, lens) => actors.voids!(String(pubkey).toLowerCase(), createdAt, eventId, lens);
       return p;
     },
     async vouchFor(hs, ctx) {

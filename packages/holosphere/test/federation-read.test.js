@@ -114,3 +114,24 @@ describe('read-list IS the saved federation list', () => {
     expect(fed.federated || []).not.toContain(Bpub);
   });
 });
+
+describe('read keys: removing one is one-sided', () => {
+    test('removeReadKey leaves the other key\'s federation record alone', async () => {
+        const { default: HoloSphereClass } = await import('../holosphere.js');
+        const { generateSecretKey: gen, getPublicKey: pubOf } = await import('../nostr-events.js');
+        const aSk = gen(), bSk = gen();
+        const a = pubOf(aSk), b = pubOf(bSk);
+        const hs = new HoloSphereClass({ appName: 'read-key-one-sided', privateKey: aSk, store: { adapter: 'memory' } });
+        await hs.ready();
+        await hs.enableSigning({ relays: [] });
+        // B's own list (B trusts A), as B's instance would have written it.
+        await hs.putGlobal('federation', { id: b, name: b, federated: [a], inbound: [a], outbound: [], lensConfig: {}, partnerNames: {}, timestamp: Date.now() });
+        await hs.addReadKey(b);
+        expect((await hs.getGlobal('federation', a)).federated).toContain(b);
+
+        await hs.removeReadKey(b);
+        expect((await hs.getGlobal('federation', a)).federated).not.toContain(b);
+        expect((await hs.getGlobal('federation', b)).federated).toEqual([a]);   // untouched
+        await hs.close();
+    });
+});

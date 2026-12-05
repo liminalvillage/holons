@@ -79,8 +79,8 @@ describe('organizations', () => {
     await expect(updateOrganization(h, org.id, { plan: 'pro' })).rejects.toThrow(/role \(admin\)/);
     expect(await setOrgModules(h, org.id, { library: true })).toEqual({ library: true });
     await expect(setOrgModules(h, org.id, { onchain: true })).rejects.toThrow(/onchain/);
-    // An admin cannot touch the owner seat.
-    await expect(setOrgRole(h, org.id, owner.pk, 'member')).rejects.toThrow(/owner/);
+    // Nobody but the founder touches the founder's seat.
+    await expect(setOrgRole(h, org.id, owner.pk, 'member')).rejects.toThrow(/founder/);
 
     await as(h, worker);
     await expect(updateOrganization(h, org.id, { name: 'Mine' })).rejects.toThrow(/role \(member\)/);

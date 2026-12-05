@@ -402,3 +402,22 @@ describe('Subscription Tests', () => {
     }
   });
 }); 
+describe('subscribe: a refused subscription holds no relay watch', () => {
+    test('subscribe, subscribeGlobal and subscribeLog release the watch when they throw', async () => {
+        const { default: HoloSphereClass } = await import('../holosphere.js');
+        const hs = new HoloSphereClass({ appName: 'watch-leak-test', store: { adapter: 'memory' } });
+        await hs.ready();
+        const attempts = [
+            () => hs.subscribe('wl1', 'things', null),
+            () => hs.subscribeGlobal('things', null, null),
+            () => hs.subscribeLog('wl1', 'not-a-log', () => {}),
+        ];
+        for (const attempt of attempts) {
+            let result;
+            try { result = attempt(); } catch { result = null; }
+            if (result && typeof result.then === 'function') await result.catch(() => {});
+        }
+        expect(hs._relayWatches.size).toBe(0);
+        await hs.close();
+    });
+});
