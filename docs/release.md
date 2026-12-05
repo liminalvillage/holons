@@ -27,6 +27,38 @@
 - `HOLONS_APP` overrides the namespace. Staging must use its own relays and
   secrets, never production values.
 
+## npm packages
+
+Two packages are published from this repository so that projects outside it
+can build on Holons. `npm install @holons/core` is the one command an app
+needs: holosphere comes with it as a dependency.
+
+| Package        | Source                | What it is                              |
+| -------------- | --------------------- | --------------------------------------- |
+| `holosphere`   | `packages/holosphere` | Data layer: relays, local store, signing |
+| `@holons/core` | `packages/core`       | Domain logic over it (ships `dist/`)     |
+
+Inside the workspace nothing changes — every app still consumes both through
+`workspace:*`, so an edit is live without a publish.
+
+- **One version for both.** Core reaches into holosphere's signing, authority
+  and store modules, so the pair is released in lockstep and core depends on
+  the exact holosphere version. Bump `version` in both manifests (and
+  `HOLOSPHERE_VERSION` in `holosphere.js`) together.
+- **`pnpm release:check`** packs both exactly as a publish would, installs the
+  tarballs into an empty project with a strict `node_modules`, imports every
+  entry point, round-trips a record offline, type-checks a consumer, and
+  bundles every core domain for the browser except the server-only `ai` and
+  `ops` (the list is `SERVER_ONLY` in `scripts/verify-packages.mjs`). It
+  also runs as each package's `prepublishOnly`. A new runtime import in core
+  must be in core's own `dependencies`, or this fails.
+- **`pnpm release:publish`** publishes the two, holosphere first. It needs
+  `npm login` as a maintainer of both names, a clean tree, and the `dev`
+  branch. Publish with pnpm, never `npm publish`: pnpm is what rewrites
+  `workspace:*` and applies core's `publishConfig` (exports → `dist/`).
+- Never `pnpm -r publish`: it would publish every workspace package that is
+  not marked `private`.
+
 ## Lockfile
 
 `pnpm-lock.yaml` is committed. CI installs with `--frozen-lockfile`; update the

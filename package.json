@@ -22,7 +22,9 @@
 		"test": "pnpm -r --if-present test",
 		"lint": "pnpm -r --if-present lint",
 		"format": "pnpm -r --if-present format",
-		"clean": "pnpm -r --if-present clean && rm -rf node_modules"
+		"clean": "pnpm -r --if-present clean && rm -rf node_modules",
+		"release:check": "node scripts/verify-packages.mjs",
+		"release:publish": "pnpm --filter holosphere --filter @holons/core publish --publish-branch dev"
 	},
 	"devDependencies": {
 		"typescript": "^5.7.3"

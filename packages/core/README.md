@@ -8,18 +8,61 @@ calls into this package so that an action means the same thing everywhere.
 > must not import a UI framework (`svelte`, `telegraf`, …). Type-only imports
 > are fine.
 
-## Install / use (within the monorepo)
+## Install
 
-Depend on it with `"@holons/core": "workspace:*"` and import per domain via
-**subpath imports** — there is intentionally no cross-domain barrel:
+```sh
+npm install @holons/core
+```
+
+That one command brings [`holosphere`](../holosphere) with it — the data
+layer (signed Nostr events on relays, a local event-sourced store) — at the
+exact version this release was tested against. `@holons/core` is what the
+records mean. The two are released together under one version number.
+
+Build the instance with core's factory rather than `new HoloSphere()`: the
+factory is what keeps the REA ledger, the roster mirror, the holon registry and
+authorized reads in step with every write.
+
+```ts
+import { createHoloSphere, type HoloSphere } from '@holons/core/holosphere';
+
+const hs: HoloSphere = createHoloSphere({
+  appName: 'MyApp',
+  privateKey,                         // hex or bytes; every write is signed
+  relays: ['wss://relay.example'],    // omit for a local-only instance
+});
+```
+
+Import per domain via **subpath imports** — there is intentionally no
+cross-domain barrel:
 
 ```ts
 import { calculateUserScore } from '@holons/core/scoring';
 import { createTask }  from '@holons/core/tasks';
 ```
 
+ES modules only, Node 20 or later (or a bundler). Inside this monorepo, depend
+on it with `"@holons/core": "workspace:*"`.
+
 Each domain's public API is its `src/<domain>/index.ts`. The package's wildcard
 subpath export makes new domains importable without editing a central file.
+
+## Browser and server
+
+Core runs in the browser: every domain bundles for it, and the kiosk is a
+static app over it (Holosphere keeps its store in IndexedDB and speaks to
+relays over the browser's WebSocket). Two domains are the exception, by design:
+
+| Server-only | Why |
+| --- | --- |
+| `ai` | The Claude client. It holds the API key, so it is called from a server route, never shipped to a page. |
+| `ops` | Server plumbing: SSRF-safe fetch (`node:net`, `node:dns`), rate limits, health, error reporting. |
+
+No other domain imports either, and `pnpm release:check` fails if one starts
+to, or if any other domain stops bundling for a browser. A few rules still need
+a host to run on even though their code is portable: Telegram login (a secret
+exchange), feed and proxy URLs, and anything that must happen while nobody has
+the app open.
 
 ## Domains
 

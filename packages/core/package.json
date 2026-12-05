@@ -1,10 +1,31 @@
 {
   "name": "@holons/core",
-  "version": "0.1.0",
-  "private": true,
+  "version": "2.0.0",
   "type": "module",
-  "description": "Shared domain logic for Holons UIs (web, telegram, text, ai). UI-agnostic.",
+  "description": "Holons domain logic over HoloSphere — tasks, flows, federation, membership and the rest, the same meaning on every interface. UI-agnostic.",
+  "author": "Roberto Valenti",
   "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liminalvillage/holons.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/liminalvillage/holons/tree/dev/packages/core#readme",
+  "bugs": {
+    "url": "https://github.com/liminalvillage/holons/issues"
+  },
+  "keywords": [
+    "holons",
+    "holosphere",
+    "nostr",
+    "local-first",
+    "federation",
+    "coordination",
+    "valueflows"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./schemas/*": "./schemas/*",
@@ -21,9 +42,38 @@
       ]
     }
   },
+  "files": [
+    "dist",
+    "schemas",
+    "!dist/**/*.map"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./schemas/*": "./schemas/*",
+      "./package.json": "./package.json",
+      "./*": {
+        "types": "./dist/*/index.d.ts",
+        "import": "./dist/*/index.js"
+      }
+    },
+    "typesVersions": {
+      "*": {
+        "*": [
+          "./dist/*/index.d.ts"
+        ]
+      }
+    }
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
+    "prepack": "rm -rf dist.release && tsc --outDir dist.release && rm -rf dist && mv dist.release dist",
+    "prepublishOnly": "node ../../scripts/verify-packages.mjs",
     "test": "vitest run",
     "lint": "eslint src",
     "seed:kml-projects": "node scripts/seed-kml-projects.mjs",
@@ -33,6 +83,7 @@
     "@anthropic-ai/sdk": "^1.1.0",
     "@noble/curves": "^1.8.0",
     "@noble/hashes": "^1.8.0",
+    "h3-js": "^4.4.0",
     "holosphere": "workspace:*",
     "ical.js": "^2.2.1",
     "nostr-tools": "^2.23.5",
@@ -42,7 +93,6 @@
     "@types/node": "^22.15.17",
     "@types/ws": "^8.18.1",
     "eslint": "^9.35.0",
-    "h3-js": "^4.4.0",
     "lune": "^0.4.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0",

@@ -9,10 +9,10 @@
   "scripts": {
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "build": "npm run build:browser",
-    "prepare": "npm run build",
+    "prepare": "node build.js",
     "build:browser": "node build.js",
     "build:bundle": "node build.js",
-    "prepublishOnly": "npm run build",
+    "prepublishOnly": "node ../../scripts/verify-packages.mjs",
     "publish:cdn": "npm publish && echo 'Package published to npm and will be available on CDNs within minutes'",
     "prepublish:skip-tests": "npm run build"
   },
@@ -41,41 +41,14 @@
   "jsdelivr": "holosphere-bundle.js",
   "cdn": "holosphere-bundle.js",
   "files": [
-    "holosphere.js",
-    "holosphere-bundle.js",
-    "holosphere-bundle.min.js",
-    "holosphere-bundle.esm.js",
-    "holosphere.d.ts",
-    "federation.js",
-    "schema.js",
-    "content.js",
-    "node.js",
-    "global.js",
-    "hologram.js",
-    "compute.js",
-    "utils.js",
-    "nostr-utils-shim.js",
-    "subscriptions-shim.js",
-    "registry-shim.js",
-    "nostr-events.js",
-    "signing.js",
-    "relay-transport.js",
-    "event-size.js",
+    "*.js",
+    "*.d.ts",
     "store/",
-    "STORE.md",
-    "private-ops.js",
-    "NOSTR-BACKEND.md",
-    "README.md",
-    "SIGNING.md",
-    "PRIVACY.md",
-    "privacy.js",
+    "*.md",
     "LICENSE",
-    "FEDERATION.md",
-    "nostr-events.d.ts",
-    "signing.d.ts",
-    "log.js",
-    "relay-access.js",
-    "relay-access.d.ts"
+    "!build.js",
+    "!hexlib.js",
+    "!VIBE.md"
   ],
   "exports": {
     ".": {
@@ -109,7 +82,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rvalenti/holosphere.git"
+    "url": "git+https://github.com/liminalvillage/holons.git",
+    "directory": "packages/holosphere"
   },
   "keywords": [
     "holonic",
@@ -127,10 +101,13 @@
     "local-first"
   ],
   "bugs": {
-    "url": "https://github.com/rvalenti/holosphere/issues"
+    "url": "https://github.com/liminalvillage/holons/issues"
   },
-  "homepage": "https://github.com/rvalenti/holosphere#readme",
+  "homepage": "https://github.com/liminalvillage/holons/tree/dev/packages/holosphere#readme",
   "optionalDependencies": {
     "ws": "^8.21.3"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

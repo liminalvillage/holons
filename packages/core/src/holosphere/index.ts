@@ -6,6 +6,9 @@
  * factory + permission logic.
  */
 
+// The instance type, so an app that depends on `@holons/core` alone never has
+// to import the data layer by name.
+export type { HoloSphere } from 'holosphere';
 export {
   APPEND_LENSES,
   createHoloSphere,
