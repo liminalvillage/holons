@@ -41,7 +41,12 @@ import {
   type LinkRefusal,
   type RedeemRefusal,
 } from '@holons/core/sandbox';
-import type { InboundPicture, ReplyInput } from './agent.js';
+import type {
+  InboundAudio,
+  InboundPicture,
+  QuotedContext,
+  ReplyInput,
+} from './agent.js';
 import type { ChatBindingStore } from './bindings.js';
 import type { GroupHistories } from './history.js';
 import type { LinkCodeStore } from './linkCodes.js';
@@ -106,6 +111,13 @@ export interface GroupTurn {
   voice?: () => Promise<string | null>;
   /** Photos sent with (or quoted by) the message, hosted. */
   pictures?: () => Promise<InboundPicture[]>;
+  /**
+   * Voice notes sent with (or quoted by) the message: transcribed and hosted.
+   * Supersedes `voice` for the member's own voice note when present.
+   */
+  audio?: () => Promise<InboundAudio[]>;
+  /** The message this one replies to. */
+  quoted?: QuotedContext;
   /** Re-check (fresh roster) that the sender is still in the group. */
   stillMember?: () => Promise<boolean>;
 }
@@ -216,8 +228,16 @@ export class ChatSandbox {
     }
     this.syncOnce(binding, turn.participants);
 
+    const audio = turn.audio ? await turn.audio() : [];
     let text = turn.text;
-    if (!text && turn.voice) {
+    const own = audio.find(a => !a.quoted);
+    if (!text && own) {
+      if ('failed' in own)
+        return textReply(
+          `I could not understand that voice note (${own.failed}) — please write it as text.`
+        );
+      text = own.transcript;
+    } else if (!text && turn.voice) {
       const heard = await turn.voice();
       if (heard === null)
         return textReply(
@@ -226,6 +246,8 @@ export class ChatSandbox {
       text = heard;
     }
     const pictures = turn.pictures ? await turn.pictures() : [];
+    if (!text && (audio.length || turn.quoted?.text || turn.quoted?.taskId))
+      text = '(replied without words: act on what they replied to)';
     if (!text && !pictures.length) return null;
 
     const actor: SandboxActor = {
@@ -240,6 +262,8 @@ export class ChatSandbox {
       actor,
       text,
       ...(pictures.length ? { pictures } : {}),
+      ...(audio.length ? { audio } : {}),
+      ...(turn.quoted ? { quoted: turn.quoted } : {}),
       ...(turn.stillMember ? { stillMember: turn.stillMember } : {}),
     });
   }

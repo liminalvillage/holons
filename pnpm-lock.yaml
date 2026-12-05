@@ -548,6 +548,10 @@ importers:
       vitest:
         specifier: ^3.2.4
         version: 3.2.4(@types/node@22.19.17)(jiti@2.7.0)(sass@1.99.0)(terser@5.46.2)(tsx@4.21.0)(yaml@2.8.4)
+    optionalDependencies:
+      puppeteer:
+        specifier: ^24.42.0
+        version: 24.43.0(typescript@5.9.3)
 
   packages/core:
     dependencies:
@@ -807,6 +811,9 @@ importers:
 
   packages/telegram-ui:
     dependencies:
+      '@holons/chat-ui':
+        specifier: workspace:*
+        version: link:../chat-ui
       '@holons/core':
         specifier: workspace:*
         version: link:../core

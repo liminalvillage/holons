@@ -19,6 +19,7 @@ import {
   coreMembershipOps,
   createInProcessToolSource,
   createTranscriber,
+  hostInboundAudio,
   hostInboundImage,
   HolosphereLinkCodes,
   type ChatKeys,
@@ -134,6 +135,7 @@ export class WhatsAppBot {
           dashboardUrl: config.dashboardUrl,
           autoAttachPictures: config.chat.autoAttachPictures,
           boards: config.chat.boards,
+          media: { servers: resolveMediaServers(config.mediaServers) },
           log,
         }),
       { dependencies: ['tools', 'histories'] }
@@ -183,6 +185,9 @@ export class WhatsAppBot {
             ),
           hostImage: config.pictures
             ? bytes => hostInboundImage(bytes, { signer, servers })
+            : undefined,
+          hostAudio: config.pictures
+            ? bytes => hostInboundAudio(bytes, { signer, servers })
             : undefined,
           media: { servers },
           phoneForLid: async jid => {

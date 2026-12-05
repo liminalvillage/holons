@@ -7,7 +7,7 @@ import type {
   ToolResult,
   TurnOutput,
 } from '@holons/ai-ui';
-import { SandboxAgent } from './agent.js';
+import { SandboxAgent, contextLines } from './agent.js';
 import { GroupHistories } from './history.js';
 import { FAKE_TOOLS, fakeToolSource } from './testing.js';
 
@@ -158,30 +158,171 @@ describe('SandboxAgent', () => {
   ];
   const PIC = 'https://blossom.holons.io/abc.jpg';
 
-  it('attaches the picture of the single record a reply is about', async () => {
-    const source = fakeToolSource(READ_TOOLS, {
-      task_get: {
-        success: true,
-        task: { id: 't1', title: 'Gate', picture: PIC },
-      },
-    });
-    const { provider } = scripted(
-      [{ name: 'task_get', input: { taskId: 't1' } }],
-      'Here is the gate task.'
-    );
+  const CARD = new Uint8Array([9, 9, 9]);
+  const PNG = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
+  ]);
+  /** A turn that fetched one task, with the card screenshot stubbed. */
+  async function cardTurn(
+    task: Record<string, unknown>,
+    extra: Partial<ConstructorParameters<typeof SandboxAgent>[0]> = {}
+  ) {
+    const pages: string[] = [];
     const agent = new SandboxAgent({
-      source,
+      source: fakeToolSource(READ_TOOLS, { task_get: { success: true, task } }),
       histories: new GroupHistories(),
-      provider,
+      provider: scripted(
+        [{ name: 'task_get', input: { taskId: String(task.id) } }],
+        'Here it is.'
+      ).provider,
       timeZone: 'UTC',
+      renderCard: async page => {
+        pages.push(page);
+        return CARD;
+      },
+      ...extra,
     });
     const reply = await agent.reply({
       chatId: 'g1',
       holonId: 'h1',
       actor,
-      text: 'show me the gate task',
+      text: 'show me the task',
     });
-    expect(reply.images).toEqual([{ kind: 'url', url: PIC }]);
+    return { reply, pages };
+  }
+  const card = { kind: 'bytes', bytes: CARD, type: 'image/png' };
+
+  it('sends the Telegram quest card of the one task a turn is about', async () => {
+    const { reply, pages } = await cardTurn({
+      id: 't1',
+      title: 'Fix the <gate>',
+      status: 'ongoing',
+      participants: [{ id: 'a', first_name: 'Ada' }],
+    });
+    expect(reply.images).toEqual([card]);
+    expect(pages[0]).toContain('quest-card-container');
+    expect(pages[0]).toContain('Fix the &lt;gate&gt;');
+    expect(pages[0]).toContain('Ada');
+  });
+
+  it('embeds the picture in the card (fetched behind the media guard)', async () => {
+    const { reply, pages } = await cardTurn(
+      { id: 't1', title: 'Gate', picture: PIC },
+      {
+        media: {
+          fetch: (async () =>
+            new Response(PNG, { status: 200 })) as unknown as typeof fetch,
+        },
+      }
+    );
+    expect(reply.images).toEqual([card]);
+    expect(pages[0]).toContain('quest-side-image');
+    expect(pages[0]).toContain('data:image/png;base64,');
+  });
+
+  it('a picture the guard refuses stays out of the card and goes after it', async () => {
+    const { reply, pages } = await cardTurn(
+      { id: 't1', title: 'Gate', picture: 'https://evil.example/x.jpg' },
+      {}
+    );
+    expect(pages[0]).not.toContain('evil.example');
+    expect(reply.images).toEqual([
+      card,
+      { kind: 'url', url: 'https://evil.example/x.jpg' },
+    ]);
+  });
+
+  it('no card for offers, with boards off, or when rendering fails', async () => {
+    expect(
+      (await cardTurn({ id: 'o', title: 'Bike', type: 'offer' })).reply.images
+    ).toEqual([]);
+    expect(
+      (await cardTurn({ id: 't', title: 'Gate' }, { boards: false })).reply
+        .images
+    ).toEqual([]);
+    expect(
+      (
+        await cardTurn(
+          { id: 't', title: 'Gate' },
+          {
+            renderCard: async () => {
+              throw new Error('no chromium');
+            },
+          }
+        )
+      ).reply.images
+    ).toEqual([]);
+  });
+
+  it('a task made from a voice note keeps the transcript and the recording link', async () => {
+    const VOICE = 'https://blossom.holons.io/v.ogg';
+    const tools = [
+      ...READ_TOOLS,
+      {
+        name: 'task_update',
+        description: 'Update a task',
+        inputSchema: {
+          type: 'object',
+          properties: { holon: S, taskId: S, description: S },
+        },
+      },
+    ];
+    const source = fakeToolSource(tools, {
+      task_create: {
+        success: true,
+        task: { id: 't7', title: 'Fix the gate', description: 'Hinge loose' },
+      },
+    });
+    const agent = new SandboxAgent({
+      source,
+      histories: new GroupHistories(),
+      provider: scripted(
+        [{ name: 'task_create', input: { title: 'Fix the gate' } }],
+        'Added.'
+      ).provider,
+      timeZone: 'UTC',
+      renderCard: async () => CARD,
+    });
+    await agent.reply({
+      chatId: 'g1',
+      holonId: 'h1',
+      actor,
+      text: 'fix the gate saturday',
+      audio: [
+        { transcript: 'fix the gate saturday', url: VOICE, quoted: false },
+      ],
+    });
+    const update = source.calls.find(c => c.name === 'task_update');
+    expect(update?.input).toMatchObject({
+      holon: 'h1',
+      taskId: 't7',
+      description: `Hinge loose\n\nfix the gate saturday\n🎙 Voice note: ${VOICE}`,
+    });
+  });
+
+  it('no card when the turn only listed tasks', async () => {
+    const source = fakeToolSource(READ_TOOLS, {
+      task_list: {
+        tasks: [
+          { id: 't1', title: 'Gate' },
+          { id: 't2', title: 'Beans' },
+        ],
+      },
+    });
+    const agent = new SandboxAgent({
+      source,
+      histories: new GroupHistories(),
+      provider: scripted([{ name: 'task_list', input: {} }], 'Two.').provider,
+      timeZone: 'UTC',
+      renderCard: async () => CARD,
+    });
+    const reply = await agent.reply({
+      chatId: 'g1',
+      holonId: 'h1',
+      actor,
+      text: 'tasks',
+    });
+    expect(reply.images).toEqual([]);
   });
 
   it('does not pick a picture out of a list', async () => {
@@ -242,5 +383,50 @@ describe('SandboxAgent', () => {
       pictures: [{ url: PIC }],
     });
     expect(seenPrompts[0]).toContain(`uploaded at ${PIC}`);
+  });
+});
+
+describe('contextLines', () => {
+  const base = { chatId: 'g', holonId: 'h', actor, text: 'x' };
+
+  it('a voice note: transcript to fill the task, recording linked in the description', () => {
+    const [line] = contextLines({
+      ...base,
+      audio: [
+        {
+          transcript: 'Fix the gate Saturday at nine',
+          url: 'https://blossom.holons.io/v.ogg',
+          quoted: true,
+        },
+      ],
+    });
+    expect(line).toMatch(/replies to a voice note/);
+    expect(line).toContain('«Fix the gate Saturday at nine»');
+    expect(line).toMatch(/title, when, where, who and the details/);
+    expect(line).toContain('🎙 Voice note: https://blossom.holons.io/v.ogg');
+  });
+
+  it('a voice note that could not be stored or heard says so', () => {
+    expect(
+      contextLines({ ...base, audio: [{ transcript: 'hi', quoted: false }] })[0]
+    ).toMatch(/recording itself could not be stored/);
+    expect(
+      contextLines({
+        ...base,
+        audio: [{ failed: 'too long', quoted: false }],
+      })[0]
+    ).toMatch(/could not be heard \(too long\)/);
+  });
+
+  it('quoted text names its author; a card reply names the task', () => {
+    expect(
+      contextLines({
+        ...base,
+        quoted: { text: 'More firewood', from: 'Ada' },
+      })[0]
+    ).toMatch(/a message from Ada: «More firewood»/);
+    expect(contextLines({ ...base, quoted: { taskId: 't42' } })[0]).toMatch(
+      /your card of task t42/
+    );
   });
 });

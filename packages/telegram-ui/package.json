@@ -22,6 +22,7 @@
   "author": "Roberto Valenti",
   "license": "AGPL-3.0-or-later",
   "dependencies": {
+    "@holons/chat-ui": "workspace:*",
     "@holons/core": "workspace:*",
     "@holons/mcp-ui": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",

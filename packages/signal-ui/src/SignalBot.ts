@@ -105,6 +105,7 @@ export class SignalBot {
         dashboardUrl: config.dashboardUrl,
         autoAttachPictures: config.chat.autoAttachPictures,
         boards: config.chat.boards,
+        media: { servers },
         log,
       }),
       createHolon: async name =>

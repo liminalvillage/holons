@@ -86,6 +86,7 @@ function setup(
     user: { id: `${BOT_PN}:7@s.whatsapp.net`, lid: '900:7@lid' },
     async sendMessage(jid, content) {
       sent.push({ jid, ...content });
+      return { key: { id: `out${sent.length}` } };
     },
     ev: { on: (e, l) => void listeners.set(e, l) },
   };
@@ -552,5 +553,145 @@ describe('WhatsAppUI — safety follow-ups', () => {
     expect(t.sent[0].text).toMatch(/1\. Cucina → not linked/);
     await t.ui.handleMessage(dm(`${OPERATOR_PN}@s.whatsapp.net`, 'create 1'));
     expect(t.sent[1].text).toMatch(/Founded holon \*holon_new1\* for Cucina/);
+  });
+});
+
+describe('WhatsAppUI — replies to voice notes, texts and task cards', () => {
+  const mention = { mentionedJid: [`${BOT_PN}@s.whatsapp.net`] };
+  const OGG = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0]);
+  const VOICE_URL = 'https://blossom.holons.io/voice.ogg';
+  const withVoice = (answer?: (input: ReplyInput) => ChatReply) => {
+    const transcribe = vi.fn(async () => 'Fix the gate on Saturday at nine');
+    const hostAudio = vi.fn(
+      async (): Promise<HostOutcome> => ({
+        ok: true,
+        url: VOICE_URL,
+        type: 'audio/ogg',
+      })
+    );
+    const t = setup({
+      ...(answer ? { answer } : {}),
+      extra: {
+        transcriber: { transcribe } as unknown as WhatsAppUIDeps['transcriber'],
+        hostAudio,
+        download: vi.fn(async () => Buffer.from(OGG)),
+      },
+    });
+    return { ...t, transcribe, hostAudio };
+  };
+
+  it('a voice note replying to the bot is transcribed, hosted and becomes the request', async () => {
+    const t = withVoice();
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'v1' },
+      message: {
+        audioMessage: {
+          ptt: true,
+          mimetype: 'audio/ogg',
+          contextInfo: {
+            participant: `${BOT_PN}@s.whatsapp.net`,
+            stanzaId: 'botmsg',
+            quotedMessage: { conversation: 'Added.' },
+          },
+        },
+      },
+    });
+    expect(t.replies[0].text).toBe('Fix the gate on Saturday at nine');
+    expect(t.replies[0].audio).toEqual([
+      {
+        transcript: 'Fix the gate on Saturday at nine',
+        url: VOICE_URL,
+        quoted: false,
+      },
+    ]);
+    expect(t.replies[0].quoted).toEqual({ text: 'Added.', fromBot: true });
+  });
+
+  it("a mention replying to someone else's voice note hears that note", async () => {
+    const t = withVoice();
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: BO, id: 'r1' },
+      message: {
+        extendedTextMessage: {
+          text: `@${BOT_PN} make a task from this`,
+          contextInfo: {
+            ...mention,
+            stanzaId: 'adavoice',
+            participant: ADA,
+            quotedMessage: { audioMessage: { ptt: true } },
+          },
+        },
+      },
+    });
+    expect(t.transcribe).toHaveBeenCalledTimes(1);
+    expect(t.replies[0].text).toBe('make a task from this');
+    expect(t.replies[0].audio).toEqual([
+      {
+        transcript: 'Fix the gate on Saturday at nine',
+        url: VOICE_URL,
+        quoted: true,
+      },
+    ]);
+  });
+
+  it('hands the agent the text a request replies to, with its author', async () => {
+    const t = setup();
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: BO, id: 'r2' },
+      message: {
+        extendedTextMessage: {
+          text: `@${BOT_PN} add this as a task`,
+          contextInfo: {
+            ...mention,
+            stanzaId: 'adatext',
+            participant: ADA,
+            quotedMessage: { conversation: 'We need more firewood' },
+          },
+        },
+      },
+    });
+    expect(t.replies[0].quoted).toEqual({
+      text: 'We need more firewood',
+      from: ADA,
+    });
+  });
+
+  it("a reply to the bot's task card is about that task, and the card is not kept as a photo", async () => {
+    const hostImage = vi.fn(
+      async (): Promise<HostOutcome> => ({
+        ok: true,
+        url: 'https://blossom.holons.io/x.jpg',
+        type: 'image/jpeg',
+      })
+    );
+    const t = setup({
+      hostImage,
+      answer: input =>
+        input.quoted
+          ? { text: 'ok', images: [] }
+          : {
+              text: 'Added.',
+              images: [{ kind: 'bytes', bytes: PNG_BYTES, type: 'image/png' }],
+              cardOf: 't42',
+            },
+    });
+    await t.ui.handleMessage(groupMsg(G1, ADA, `@${BOT_PN} add fix the gate`));
+    expect(t.sent[0].image).toBeDefined();
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: BO, id: 'r3' },
+      message: {
+        extendedTextMessage: {
+          text: 'done',
+          contextInfo: {
+            participant: `${BOT_PN}@s.whatsapp.net`,
+            stanzaId: 'out1',
+            quotedMessage: { imageMessage: { caption: 'Added.' } },
+          },
+        },
+      },
+    });
+    expect(t.replies[1].quoted).toEqual({ taskId: 't42' });
+    expect(t.replies[1].pictures).toBeUndefined();
+    expect(hostImage).not.toHaveBeenCalled();
   });
 });

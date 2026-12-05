@@ -19,6 +19,11 @@ export type ReplyImage =
 export interface ChatReply {
   text: string;
   images: ReplyImage[];
+  /**
+   * The first image is the card of this task: a transport remembers the
+   * sent message, so a reply to it is about that task.
+   */
+  cardOf?: string;
 }
 
 /** An image ready to send: checked bytes and their sniffed type. */

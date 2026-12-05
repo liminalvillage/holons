@@ -7,7 +7,9 @@ import {
   hasImage,
   imageSize,
   isVoiceNote,
+  quotedAudio,
   quotedImage,
+  quotedInfo,
   stripBotMentions,
 } from './message.js';
 
@@ -76,5 +78,46 @@ describe('photos', () => {
     expect(
       quotedImage({ remoteJid: 'g@g.us' }, { conversation: 'x' })
     ).toBeNull();
+  });
+
+  it('reads the replied-to voice note and the quoted text', () => {
+    const voiceReply = {
+      extendedTextMessage: {
+        text: '@bot make a task from this',
+        contextInfo: {
+          stanzaId: 'V1',
+          participant: '123@lid',
+          quotedMessage: { audioMessage: { ptt: true, mimetype: 'audio/ogg' } },
+        },
+      },
+    };
+    expect(quotedAudio({ remoteJid: 'g@g.us' }, voiceReply)).toEqual({
+      key: {
+        remoteJid: 'g@g.us',
+        id: 'V1',
+        participant: '123@lid',
+        fromMe: false,
+      },
+      message: { audioMessage: { ptt: true, mimetype: 'audio/ogg' } },
+    });
+    expect(quotedImage({ remoteJid: 'g@g.us' }, voiceReply)).toBeNull();
+
+    const textReply = {
+      extendedTextMessage: {
+        text: '@bot add this',
+        contextInfo: {
+          stanzaId: 'T1',
+          participant: '456@lid',
+          quotedMessage: { conversation: 'We need more firewood' },
+        },
+      },
+    };
+    expect(quotedInfo(textReply)).toEqual({
+      id: 'T1',
+      participant: '456@lid',
+      text: 'We need more firewood',
+    });
+    expect(quotedAudio({ remoteJid: 'g@g.us' }, textReply)).toBeNull();
+    expect(quotedInfo({ conversation: 'no reply' })).toBeNull();
   });
 });

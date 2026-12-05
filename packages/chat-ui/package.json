@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./src/testing.ts",
-    "./runtime": "./src/runtime/index.ts"
+    "./runtime": "./src/runtime/index.ts",
+    "./questCard": "./src/render/questCard.ts"
   },
   "scripts": {
     "typecheck": "tsc -p . --noEmit",
@@ -44,5 +45,8 @@
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0",
     "vitest": "^3.2.4"
+  },
+  "optionalDependencies": {
+    "puppeteer": "^24.42.0"
   }
 }

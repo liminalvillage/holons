@@ -9,6 +9,7 @@
  * @fileoverview Settings management for HolonsBot holons.
  * @module src/Settings
  */
+import { themeCss } from '@holons/chat-ui/questCard';
 import i18next from 'i18next';
 import fs from 'fs';
 import * as utils from './utilities.js';
@@ -3075,11 +3076,8 @@ export default class Settings {
   async getTheme(holonId) {
     let settings = await this.getSettings(holonId);
 
-    if (settings.theme === 'light') {
-      return fs.readFileSync('themes/theme-light.css', 'utf8');
-    } else {
-      return fs.readFileSync('themes/theme-dark.css', 'utf8');
-    }
+    // Shared with the WhatsApp/Signal bots' cards (@holons/chat-ui).
+    return themeCss(settings.theme === 'light' ? 'light' : 'dark');
   }
 
   /**

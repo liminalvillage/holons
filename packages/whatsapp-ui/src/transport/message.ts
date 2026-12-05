@@ -106,14 +106,11 @@ export function imageSize(message: MessageLike | null | undefined): number {
   return Number(len) || 0;
 }
 
-/**
- * The photo a message replies to, as a downloadable message: "@bot add
- * this picture to the task" sent as a reply to someone's photo. Null when
- * the quoted message is not a photo.
- */
-export function quotedImage<K extends { remoteJid?: string | null }>(
+/** The quoted message as a downloadable message (its key rebuilt from the context). */
+function quotedAs<K extends { remoteJid?: string | null }>(
   key: K,
-  message: MessageLike | null | undefined
+  message: MessageLike | null | undefined,
+  has: (m: MessageLike) => boolean
 ): {
   key: {
     remoteJid?: string | null;
@@ -125,7 +122,7 @@ export function quotedImage<K extends { remoteJid?: string | null }>(
 } | null {
   const ctx = contextInfoOf(message);
   const quoted = unwrap(ctx?.quotedMessage);
-  if (!ctx || !quoted?.imageMessage) return null;
+  if (!ctx || !quoted || !has(quoted)) return null;
   return {
     key: {
       remoteJid: key.remoteJid,
@@ -134,6 +131,44 @@ export function quotedImage<K extends { remoteJid?: string | null }>(
       fromMe: false,
     },
     message: quoted,
+  };
+}
+
+/**
+ * The photo a message replies to, as a downloadable message: "@bot add
+ * this picture to the task" sent as a reply to someone's photo. Null when
+ * the quoted message is not a photo.
+ */
+export function quotedImage<K extends { remoteJid?: string | null }>(
+  key: K,
+  message: MessageLike | null | undefined
+) {
+  return quotedAs(key, message, m => Boolean(m.imageMessage));
+}
+
+/**
+ * The voice note a message replies to, as a downloadable message: "@bot make
+ * a task from this" sent as a reply to someone's voice note.
+ */
+export function quotedAudio<K extends { remoteJid?: string | null }>(
+  key: K,
+  message: MessageLike | null | undefined
+) {
+  return quotedAs(key, message, m => Boolean(m.audioMessage));
+}
+
+/** The message being replied to: its id, author and text (or caption). */
+export function quotedInfo(message: MessageLike | null | undefined): {
+  id: string | null;
+  participant: string | null;
+  text: string;
+} | null {
+  const ctx = contextInfoOf(message);
+  if (!ctx?.quotedMessage) return null;
+  return {
+    id: ctx.stanzaId ?? null,
+    participant: ctx.participant ?? null,
+    text: extractText(ctx.quotedMessage),
   };
 }
 

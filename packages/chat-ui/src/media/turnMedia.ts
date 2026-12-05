@@ -45,6 +45,20 @@ function countRecords(value: unknown, depth = 0): number {
   return n;
 }
 
+/** The record under a result's `task` / `event` key, when there is one. */
+function singleRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  for (const key of ['task', 'event']) {
+    const r = v[key];
+    if (r && typeof r === 'object' && !Array.isArray(r)) {
+      const rec = r as Record<string, unknown>;
+      if (rec.id != null && rec.title != null) return rec;
+    }
+  }
+  return null;
+}
+
 function parseJson(content: string): unknown {
   const s = content.trim();
   if (!s.startsWith('{') && !s.startsWith('[')) return null;
@@ -83,6 +97,9 @@ export class TurnMedia {
   private readonly known = new Map<string, Known>();
   private readonly chosen: ReplyImage[] = [];
   private readonly autoAttach: boolean;
+  private focus: Record<string, unknown> | null = null;
+  private card: ReplyImage | null = null;
+  private cardCoversPicture = false;
 
   constructor(options: TurnMediaOptions = {}) {
     this.autoAttach = options.autoAttach ?? true;
@@ -92,6 +109,10 @@ export class TurnMedia {
   observeToolResult(content: string): void {
     const parsed = parseJson(content);
     if (!parsed) return;
+    // The one task/event a tool wrote or fetched (`{ task: {...} }`); the
+    // last one wins, so a create-then-update turn shows the final state.
+    const one = singleRecord(parsed);
+    if (one) this.focus = one;
     const pics = recordPictures(parsed);
     if (!pics.length) return;
     const inList = countRecords(parsed) > 1;
@@ -169,6 +190,30 @@ export class TurnMedia {
     return true;
   }
 
+  /** Whether the model chose pictures itself (attach_picture, boards, QR). */
+  hasChosen(): boolean {
+    return this.chosen.length > 0;
+  }
+
+  /** The single task/event record this turn wrote or looked up, if any. */
+  focusRecord(): Record<string, unknown> | null {
+    return this.focus;
+  }
+
+  /**
+   * The rendered card of the focus record, sent when the model attached
+   * nothing itself. A card with the record's picture inside it replaces the
+   * picture; one without it goes first, followed by the picture.
+   */
+  setCard(
+    bytes: Uint8Array,
+    type: string,
+    opts: { coversPicture?: boolean } = {}
+  ): void {
+    this.card = { kind: 'bytes', bytes, type };
+    this.cardCoversPicture = Boolean(opts.coversPicture);
+  }
+
   private isChosen(picture: string): boolean {
     return this.chosen.some(
       c =>
@@ -191,7 +236,8 @@ export class TurnMedia {
   /** The images to send with the reply. */
   images(): ReplyImage[] {
     if (this.chosen.length) return [...this.chosen];
+    if (this.card && this.cardCoversPicture) return [this.card];
     const auto = this.automatic();
-    return auto ? [auto] : [];
+    return [this.card, auto].filter((i): i is ReplyImage => i != null);
   }
 }

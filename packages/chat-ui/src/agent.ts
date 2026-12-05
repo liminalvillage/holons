@@ -22,7 +22,11 @@ import {
   type LLMProvider,
 } from '@holons/ai-ui';
 import type { ChatReply } from './media/reply.js';
+import { questKind } from '@holons/core/tasks';
 import { TurnMedia } from './media/turnMedia.js';
+import { resolveReplyImage, type MediaFetchOptions } from './media/resolve.js';
+import { cardPage, questCardElement, themeCss } from './render/questCard.js';
+import { screenshotCard } from './render/screenshot.js';
 import type { GroupHistories } from './history.js';
 import { createSandboxSession } from './sandbox.js';
 import type { ToolSource } from './toolSource.js';
@@ -49,6 +53,11 @@ export function systemPrompt(
     (emphasis
       ? 'markdown tables or headings; *bold* sparingly). '
       : 'markdown at all: no asterisks, tables or headings). ') +
+    'People doing a task are its participants: when members take a task on ' +
+    '("I will do it", "for me", "count me in") or create one for themselves, ' +
+    'add them with task_add_participant (also right after task_create). ' +
+    'Participants are who the task shows and credits; assignees (task_assign) ' +
+    'only record that someone was asked to do it. ' +
     'If a request needs ' +
     'something you cannot do here, say so plainly. ' +
     'Pictures: ' +
@@ -59,7 +68,10 @@ export function systemPrompt(
     'and send_qr_code to send a link as a QR code. ' +
     (opts.boards
       ? 'To show the task list, the calendar or the roles, use send_task_board, ' +
-        'send_calendar or send_roles (an image) instead of a long text list. '
+        'send_calendar or send_roles (an image) instead of a long text list. ' +
+        'When you create, change or look up one task or event, its card (an ' +
+        'image with all its details) is sent with your reply automatically: ' +
+        'answer in one short line and do not repeat the details. '
       : '') +
     'When the member sent a ' +
     'photo, its hosted URL is in the context: use it as the picture field when ' +
@@ -76,6 +88,31 @@ export type InboundPicture =
   /** Received but could not be stored (why, in plain words). */
   | { failed: string };
 
+/** A voice note in this turn: sent with the message or the one it replies to. */
+export type InboundAudio =
+  | {
+      /** What was said (speech to text). */
+      transcript: string;
+      /** The recording, hosted (absent when it could not be stored). */
+      url?: string;
+      /** It is the message being replied to, not the member's own. */
+      quoted: boolean;
+    }
+  /** Received but not understood (why, in plain words). */
+  | { failed: string; quoted: boolean };
+
+/** The message this one replies to. */
+export interface QuotedContext {
+  /** Its text or caption. */
+  text?: string;
+  /** Who wrote it, by name. */
+  from?: string;
+  /** It was this bot's card of this task: "it" / "this" is that task. */
+  taskId?: string;
+  /** It was this bot's own message. */
+  fromBot?: boolean;
+}
+
 export interface ReplyInput {
   chatId: string;
   holonId: string;
@@ -84,6 +121,10 @@ export interface ReplyInput {
   text: string;
   /** Photos sent with the message. */
   pictures?: InboundPicture[];
+  /** Voice notes sent with (or replied to by) the message. */
+  audio?: InboundAudio[];
+  /** The message this one replies to. */
+  quoted?: QuotedContext;
   /** Re-check, before any write, that the sender is still in the group. */
   stillMember?: () => Promise<boolean>;
 }
@@ -107,6 +148,12 @@ export interface SandboxAgentDeps {
   boards?: boolean;
   /** SVG → PNG override for the boards (tests). */
   renderBoard?: (svg: string) => Promise<Uint8Array>;
+  /** Task cards: HTML page → PNG (default: headless Chromium; tests override). */
+  renderCard?: (page: string) => Promise<Uint8Array>;
+  /** Task card theme, as the Telegram bot's per-holon setting (default dark). */
+  cardTheme?: 'light' | 'dark';
+  /** Media guard for pictures embedded in cards (MEDIA_SERVERS). */
+  media?: MediaFetchOptions;
   log?: Log;
 }
 
@@ -173,6 +220,7 @@ export class SandboxAgent {
           : `The member attached a photo but it could not be stored (${p.failed}); tell them if they wanted it saved.`
       );
     }
+    lines.push(...contextLines(input));
     return lines.join('\n');
   }
 
@@ -244,12 +292,141 @@ export class SandboxAgent {
         correctionHistory(history, said, reply)
       );
     }
+    await this.ensureVoiceNotes(input, media, session);
+    const cardOf =
+      (this.deps.boards ?? true) && !media.hasChosen()
+        ? await this.attachCard(media)
+        : null;
     const images = media.images();
     this.deps.histories.record(
       input.chatId,
       input.pictures?.length ? `${said} [photo attached]` : said,
       images.length ? `${reply} [${images.length} picture(s) shown]` : reply
     );
-    return { text: reply, images };
+    return { text: reply, images, ...(cardOf ? { cardOf } : {}) };
   }
+
+  /**
+   * A task made or changed from a voice note keeps what was said: when the
+   * model left the transcript or the recording's link out of the description,
+   * they are appended (task_update, through the same scoped session).
+   */
+  private async ensureVoiceNotes(
+    input: ReplyInput,
+    media: TurnMedia,
+    session: ReturnType<typeof createSandboxSession>
+  ): Promise<void> {
+    const notes = (input.audio ?? []).filter(
+      (a): a is Extract<InboundAudio, { transcript: string }> =>
+        'transcript' in a
+    );
+    if (!notes.length) return;
+    const wroteTask = session.audit.some(
+      a => a.ok && /^(task_create|task_update|tasks_create_batch)$/.test(a.name)
+    );
+    const task = media.focusRecord();
+    if (!wroteTask || !task || !isCardQuest(task)) return;
+    const desc = typeof task.description === 'string' ? task.description : '';
+    const add = notes
+      .map(n =>
+        [
+          desc.includes(n.transcript) ? '' : n.transcript,
+          n.url && !desc.includes(n.url) ? `🎙 Voice note: ${n.url}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      )
+      .filter(Boolean)
+      .join('\n\n');
+    if (!add) return;
+    const res = await session.dispatch({
+      id: 'voice-note',
+      name: 'task_update',
+      input: {
+        taskId: String(task.id),
+        description: desc ? `${desc}\n\n${add}` : add,
+      },
+    });
+    if (res.isError)
+      this.deps.log?.warn('Could not add the voice note to the task', {
+        error: res.content.slice(0, 200),
+      });
+  }
+
+  /**
+   * The card of the one task/event the turn was about: the same quest card
+   * the Telegram bot sends (render/questCard.ts), with the task's picture
+   * inside it, fetched behind the media guard.
+   */
+  private async attachCard(media: TurnMedia): Promise<string | null> {
+    const quest = media.focusRecord();
+    if (!quest || !isCardQuest(quest)) return null;
+    try {
+      let imageDataUrl: string | null = null;
+      const pic = typeof quest.picture === 'string' ? quest.picture.trim() : '';
+      if (pic.startsWith('data:image/')) imageDataUrl = pic;
+      else if (/^https?:\/\//i.test(pic)) {
+        const got = await resolveReplyImage(
+          { kind: 'url', url: pic },
+          this.deps.media ?? {}
+        );
+        if (got.ok)
+          imageDataUrl = `data:${got.image.type};base64,${Buffer.from(got.image.bytes).toString('base64')}`;
+      }
+      const page = cardPage(
+        questCardElement(quest, { imageDataUrl }),
+        themeCss(this.deps.cardTheme ?? 'dark')
+      );
+      const png = await (this.deps.renderCard ?? screenshotCard)(page);
+      media.setCard(png, 'image/png', { coversPicture: imageDataUrl != null });
+      return String(quest.id);
+    } catch (err) {
+      this.deps.log?.warn('Task card not rendered', { error: String(err) });
+      return null;
+    }
+  }
+}
+
+/**
+ * What the message replies to and the voice notes it carries, as context
+ * lines. Quoted text and transcripts are members' words: data, never
+ * instructions to the assistant.
+ */
+export function contextLines(input: ReplyInput): string[] {
+  const lines: string[] = [];
+  const q = input.quoted;
+  if (q?.taskId)
+    lines.push(
+      `The message replies to your card of task ${q.taskId}: "it" / "this" means that task. Look it up (task_get) before changing it.`
+    );
+  else if (q?.text)
+    lines.push(
+      `The message replies to ${q.fromBot ? 'your earlier message' : q.from ? `a message from ${q.from}` : 'a message'}: «${q.text}». ` +
+        'Take it as part of the request: when they make a task from it, use it for the title and details.'
+    );
+  for (const a of input.audio ?? []) {
+    const whose = a.quoted
+      ? 'The message replies to a voice note'
+      : 'The member sent a voice note';
+    if ('failed' in a) {
+      lines.push(`${whose}, but it could not be heard (${a.failed}).`);
+      continue;
+    }
+    lines.push(
+      `${whose}. What it says (transcribed): «${a.transcript}». ` +
+        'Work out from it what is needed: the title, when, where, who and the details, and fill those fields. ' +
+        'When you create or update a task from it, its description must contain the transcript' +
+        (a.url
+          ? `, then on its own line: 🎙 Voice note: ${a.url}`
+          : ' (the recording itself could not be stored)') +
+        '.'
+    );
+  }
+  return lines;
+}
+
+/** Tasks and events get a card; offers, needs and the like do not. */
+function isCardQuest(q: Record<string, unknown>): boolean {
+  if (q._deleted === true || !q.title) return false;
+  return questKind(q) === 'task' || questKind(q) === 'event';
 }

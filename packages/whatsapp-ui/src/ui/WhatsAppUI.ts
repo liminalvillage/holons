@@ -33,11 +33,13 @@ import {
   type ChatReply,
   type GroupHistories,
   type HostOutcome,
+  type InboundAudio,
   type InboundPicture,
   type KnownChat,
   type LinkCodeStore,
   type MediaFetchOptions,
   type MembershipSync,
+  type QuotedContext,
   type ReplyInput,
   type Transcriber,
 } from '@holons/chat-ui';
@@ -55,7 +57,9 @@ import {
   hasImage,
   imageSize,
   isVoiceNote,
+  quotedAudio,
   quotedImage,
+  quotedInfo,
   stripBotMentions,
   unwrap,
   type MessageLike,
@@ -97,6 +101,9 @@ export type OutgoingContent =
   | { text: string }
   | { image: Buffer; caption?: string; mimetype?: string };
 
+/** How many sent task cards are remembered for replies to them. */
+export const CARD_MEMORY = 500;
+
 /** A WhatsApp caption longer than this goes out as a separate text. */
 export const MAX_CAPTION_CHARS = 1000;
 
@@ -127,6 +134,8 @@ export interface WhatsAppUIDeps {
   download?: (msg: IncomingMessage) => Promise<Buffer>;
   /** Host a received photo (Blossom via `@holons/chat-ui`); off when absent. */
   hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+  /** Host a received voice note, so a task can link the recording. */
+  hostAudio?: (bytes: Uint8Array) => Promise<HostOutcome>;
   /** Where reply pictures may be fetched from (MEDIA_SERVERS) and how. */
   media?: MediaFetchOptions;
   /** Phone number behind a LID, when the socket knows it. */
@@ -136,6 +145,8 @@ export interface WhatsAppUIDeps {
 
 export class WhatsAppUI {
   private readonly queues = new Map<string, Promise<void>>();
+  /** Sent card message id → the task it shows (most recent CARD_MEMORY). */
+  private readonly cards = new Map<string, string>();
   private readonly sandbox: ChatSandbox;
   private sock: SocketLike | null = null;
 
@@ -249,6 +260,9 @@ export class WhatsAppUI {
 
     const botUsers = this.botIds().map(id => id.replace(/@lid$/, ''));
     const text = stripBotMentions(extractText(msg.message), botUsers);
+    const quoted = this.quotedContext(msg, group.participants);
+    const hasAudio =
+      isVoiceNote(msg.message) || Boolean(quotedAudio(msg.key, msg.message));
     const reply = await this.sandbox.handleGroupMessage({
       chatId: jid,
       chatName: group.subject,
@@ -258,9 +272,8 @@ export class WhatsAppUI {
       isOperator: isDirectMessageAllowed(senderIds, this.deps.admins),
       text,
       stillMember: () => this.stillMember(jid, senderIds),
-      ...(isVoiceNote(msg.message)
-        ? { voice: () => this.transcribe(msg) }
-        : {}),
+      ...(quoted ? { quoted } : {}),
+      ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
     });
     if (reply) await this.send(jid, msg, reply);
@@ -326,7 +339,12 @@ export class WhatsAppUI {
     msg: IncomingMessage
   ): Promise<InboundPicture[]> {
     const own = hasImage(msg.message) ? msg : null;
-    const quoted = own ? null : quotedImage(msg.key, msg.message);
+    // The bot's own images (its task cards, boards) are not photos to keep.
+    const q = quotedInfo(msg.message);
+    const fromBot = Boolean(
+      q && (this.isBot(q.participant) || (q.id && this.cards.has(q.id)))
+    );
+    const quoted = own || fromBot ? null : quotedImage(msg.key, msg.message);
     const source = (own ?? quoted) as IncomingMessage | null;
     if (!source || !source.message) return [];
     if (!this.deps.download || !this.deps.hostImage)
@@ -423,19 +441,81 @@ export class WhatsAppUI {
 
   // ── Helpers ──────────────────────────────────────────────────────────
 
-  private async transcribe(msg: IncomingMessage): Promise<string | null> {
-    if (!this.deps.transcriber || !this.deps.download) return null;
+  /** Whether a WhatsApp id is this bot (any of its jids). */
+  private isBot(id: string | null | undefined): boolean {
+    if (!id) return false;
+    const mine = new Set(this.botIds());
+    return idsOf(id).some(i => mine.has(i));
+  }
+
+  /** What the message replies to: a task card, or someone's text. */
+  private quotedContext(
+    msg: IncomingMessage,
+    participants: ChatParticipant[]
+  ): QuotedContext | null {
+    const q = quotedInfo(msg.message);
+    if (!q) return null;
+    const taskId = q.id ? this.cards.get(q.id) : undefined;
+    if (taskId) return { taskId };
+    if (!q.text) return null;
+    if (this.isBot(q.participant)) return { text: q.text, fromBot: true };
+    const author = q.participant
+      ? findParticipant(participants, idsOf(q.participant))
+      : null;
+    return { text: q.text, ...(author?.name ? { from: author.name } : {}) };
+  }
+
+  /** The voice note sent, and the one replied to: transcribed and hosted. */
+  private async inboundAudio(msg: IncomingMessage): Promise<InboundAudio[]> {
+    const out: InboundAudio[] = [];
+    if (isVoiceNote(msg.message)) out.push(await this.hear(msg, false));
+    const quoted = quotedAudio(msg.key, msg.message) as IncomingMessage | null;
+    if (quoted) out.push(await this.hear(quoted, true));
+    return out;
+  }
+
+  private async hear(
+    msg: IncomingMessage,
+    quoted: boolean
+  ): Promise<InboundAudio> {
+    if (!this.deps.transcriber || !this.deps.download)
+      return { failed: 'voice notes are not enabled on this bot', quoted };
+    let bytes: Buffer;
     try {
-      const audio = await this.deps.download(msg);
-      const mime = unwrap(msg.message)?.audioMessage?.mimetype ?? 'audio/ogg';
-      const text = (await this.deps.transcriber.transcribe(audio, mime)).trim();
-      return text || null;
+      bytes = await this.deps.download(msg);
     } catch (err) {
-      this.deps.log?.warn('Voice note transcription failed', {
+      this.deps.log?.warn('Could not download a voice note', {
         error: String(err),
       });
-      return null;
+      return { failed: 'it could not be downloaded', quoted };
     }
+    const mime = unwrap(msg.message)?.audioMessage?.mimetype ?? 'audio/ogg';
+    const [heard, hosted] = await Promise.all([
+      this.deps.transcriber
+        .transcribe(bytes, mime)
+        .then(t => t.trim())
+        .catch(err => {
+          this.deps.log?.warn('Voice note transcription failed', {
+            error: String(err),
+          });
+          return '';
+        }),
+      this.deps.hostAudio
+        ? this.deps
+            .hostAudio(new Uint8Array(bytes))
+            .catch(err => ({ ok: false, reason: String(err) }) as HostOutcome)
+        : Promise.resolve(null),
+    ]);
+    if (hosted && !hosted.ok)
+      this.deps.log?.warn('Could not host a voice note', {
+        reason: hosted.reason,
+      });
+    if (!heard) return { failed: 'nothing could be made out of it', quoted };
+    return {
+      transcript: heard,
+      ...(hosted?.ok ? { url: hosted.url } : {}),
+      quoted,
+    };
   }
 
   private async reply(
@@ -467,8 +547,8 @@ export class WhatsAppUI {
         })
       : { text: reply.text, images: [] };
     const text = rawText.trim();
-    const image = (i: (typeof images)[number], caption?: string) =>
-      sock.sendMessage(
+    const image = async (i: (typeof images)[number], caption?: string) => {
+      const sent = await sock.sendMessage(
         jid,
         {
           image: Buffer.from(i.bytes),
@@ -477,6 +557,11 @@ export class WhatsAppUI {
         },
         { quoted }
       );
+      // The card is the reply's first image: remember which task it shows.
+      if (reply.cardOf && i === images[0])
+        this.rememberCard(sent, reply.cardOf);
+      return sent;
+    };
     if (images.length === 1 && text.length <= MAX_CAPTION_CHARS) {
       try {
         await image(images[0], text || images[0].caption);
@@ -495,5 +580,13 @@ export class WhatsAppUI {
         this.deps.log?.warn('Sending a picture failed', { error: String(err) });
       }
     }
+  }
+
+  private rememberCard(sent: unknown, taskId: string): void {
+    const id = (sent as { key?: { id?: string | null } } | null)?.key?.id;
+    if (!id) return;
+    this.cards.set(id, taskId);
+    while (this.cards.size > CARD_MEMORY)
+      this.cards.delete(this.cards.keys().next().value as string);
   }
 }

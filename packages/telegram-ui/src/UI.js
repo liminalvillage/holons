@@ -19,6 +19,11 @@ import { colorFromCategory } from '@holons/core/categories';
 import { hostsOf } from '@holons/core/tasks';
 import { normalizeOffer, remainingSupply } from '@holons/core/offers';
 import { miniAppButton } from './MiniApps.js';
+import {
+  cardPage,
+  questCardElement,
+  QUEST_CARD_SELECTOR,
+} from '@holons/chat-ui/questCard';
 
 const DASHBOARD_ADDRESS =
   process.env.DASHBOARD_ADDRESS || 'https://dashboard.holons.io';
@@ -1061,54 +1066,6 @@ class UI {
       isHologram = true;
     }
 
-    // OPTIMIZED: Simple date formatting without timezone complexity
-    const formatDate = timestamp => {
-      if (!timestamp) return '';
-      const date = new Date(timestamp);
-      return date.toLocaleDateString(cachedLanguage, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    };
-
-    // Status icon mapping
-    const statusIcons = {
-      ongoing: '🔄',
-      completed: '✅',
-      scheduled: '📅',
-      stopped: '🛑',
-    };
-
-    // Type icon mapping
-    const typeIcons = {
-      task: '📋',
-      quest: '⚔️',
-      event: '📅',
-      offer: '🎁',
-      request: '🙏',
-      todo: '✔️',
-      mission: '🎯',
-      hologram: '👻',
-      recurring: '🔄',
-    };
-
-    const statusIcon = statusIcons[quest.status] || '❓';
-    const typeIcon = typeIcons[quest.type] || '📝';
-
-    // OPTIMIZED: Build minimal HTML structure for speed
-    let infoRows = '';
-
-    // Header with type, status badges, and initiator
-    infoRows += `
-      <div class="quest-header">
-        <span class="quest-type">${typeIcon} ${quest.type.charAt(0).toUpperCase() + quest.type.slice(1)}</span>
-        <span class="quest-initiator-name">by ${getDisplayName(quest.initiator)}</span>
-        <span class="quest-status">${statusIcon} ${quest.status}</span>
-      </div>
-    `;
-
     // Check if we have an image to determine layout
     let imageDataUrl = null;
     if (quest.picture) {
@@ -1143,91 +1100,8 @@ class UI {
       }
     }
 
-    // If we have an image, use side-by-side layout
-    if (imageDataUrl) {
-      infoRows += `
-        <div class="quest-content-with-image">
-          <div class="quest-info-side">
-            <div class="quest-title">${quest.title}</div>
-      `;
-    } else {
-      // No image, use full-width layout
-      infoRows += `
-        <div class="quest-title">${quest.title}</div>
-      `;
-    }
-
-    // PERFORMANCE: Only add essential sections to reduce HTML complexity
-
-    // Description if available (truncate for performance)
-    if (quest.description) {
-      const truncatedDesc =
-        quest.description.length > 100
-          ? quest.description.substring(0, 100) + '...'
-          : quest.description;
-      infoRows += `
-        <div class="quest-section">
-          <div class="section-label">📝</div>
-          <div class="section-content">${truncatedDesc}</div>
-        </div>
-      `;
-    }
-
-    // Participants (show names with time tracking, limit for performance)
-    if (quest.participants && quest.participants.length > 0) {
-      const maxParticipantsToShow = 5; // Limit for performance
-      const participantsToShow = quest.participants.slice(
-        0,
-        maxParticipantsToShow
-      );
-      const participantBadges = participantsToShow
-        .map(u => {
-          const hours = quest.timeTracking && quest.timeTracking[u.id];
-          if (hours && hours > 0) {
-            return `<span class="participant-name">${getDisplayName(u)} (${hours.toFixed(2)}h)</span>`;
-          }
-          return `<span class="participant-name">${getDisplayName(u)}</span>`;
-        })
-        .join(' ');
-
-      const extraCount =
-        quest.participants.length > maxParticipantsToShow
-          ? ` +${quest.participants.length - maxParticipantsToShow} more`
-          : '';
-
-      infoRows += `
-        <div class="quest-section">
-          <div class="section-label">🙋‍♂</div>
-          <div class="section-content participants">${participantBadges}${extraCount}</div>
-        </div>
-      `;
-    }
-
-    // Appreciation (show names, limit for performance)
-    if (quest.appreciation && quest.appreciation.length > 0) {
-      const maxAppreciationsToShow = 5; // Limit for performance
-      const appreciationsToShow = quest.appreciation.slice(
-        0,
-        maxAppreciationsToShow
-      );
-      const appreciationBadges = appreciationsToShow
-        .map(u => `<span class="participant-name">${getDisplayName(u)}</span>`)
-        .join(' ');
-
-      const extraCount =
-        quest.appreciation.length > maxAppreciationsToShow
-          ? ` +${quest.appreciation.length - maxAppreciationsToShow} more`
-          : '';
-
-      infoRows += `
-        <div class="quest-section">
-          <div class="section-label">👍</div>
-          <div class="section-content">${appreciationBadges}${extraCount}</div>
-        </div>
-      `;
-    }
-
-    // Dependencies (if any)
+    // Dependencies (titles, looked up in the quest's own holon)
+    let dependencyTitles = [];
     if (quest.dependencies && quest.dependencies.length > 0) {
       try {
         const depHolonId = getQuestHolon(quest);
@@ -1237,64 +1111,15 @@ class UI {
             return dep?.title || '';
           })
         );
-        const dependencyTitles = deps.filter(d => d).join(', ');
-        if (dependencyTitles) {
-          infoRows += `
-            <div class="quest-section">
-              <div class="section-label">🔗</div>
-              <div class="section-content">${dependencyTitles}</div>
-            </div>
-          `;
-        }
+        dependencyTitles = deps.filter(d => d);
       } catch (error) {
         // Silently skip dependencies if there's an error
       }
     }
 
-    // Timing information (simplified)
-    if (quest.when) {
-      infoRows += `
-        <div class="quest-section">
-          <div class="section-label">📅</div>
-          <div class="section-content">${formatDate(quest.when)}</div>
-        </div>
-      `;
-    }
-
-    // Close the layout sections
-    if (imageDataUrl) {
-      infoRows += `
-          </div>
-          <div class="quest-image-side">
-            <img src="${imageDataUrl}" alt="Quest image" class="quest-side-image" />
-          </div>
-        </div>
-      `;
-    }
-
-    // SKIP HEAVY OPERATIONS FOR PERFORMANCE:
-    // - Skip timezone calculations
-    // - Skip dependency lookups
-    // - Skip checklist queries
-    // - Skip complex time tracking calculations
-
-    // Determine CSS classes based on quest status
-    let containerClasses = 'quest-card-container';
-    containerClasses += ` ${quest.status}`;
-
-    if (quest.participants && quest.participants.length > 0) {
-      containerClasses += ' has-participants';
-    }
-
-    if (quest.type === 'hologram' || isHologram) {
-      containerClasses += ' hologram';
-    }
-
     // Get hologram source name with timeout
-    let hologramBadge = '';
+    let hologramSource = '';
     if (isHologram) {
-      let hologramSource = '';
-
       // First try meta information
       if (quest._meta && quest._meta.origin_chat_name) {
         hologramSource = quest._meta.origin_chat_name;
@@ -1339,32 +1164,17 @@ class UI {
           }
         }
       }
-
-      // Show badge for meaningful holon names (not generic fallbacks or chat IDs)
-      if (
-        hologramSource &&
-        hologramSource.trim() !== '' &&
-        !hologramSource.startsWith('Holon ') &&
-        hologramSource !== 'Unknown Holon' &&
-        hologramSource !== 'External Holon'
-      ) {
-        hologramBadge = `<div class="hologram-badge">📡 ${hologramSource}</div>`;
-      }
     }
 
-    // OPTIMIZED: Minimal HTML structure
-    const element = `
-      <div class="${containerClasses}">
-        <div class="quest-card">
-          ${infoRows}
-          <div class="quest-footer">
-            <div class="quest-id">ID: #${quest.id}</div>
-            <div class="quest-date">Created: ${formatDate(quest.created || quest.date)}</div>
-          </div>
-          ${hologramBadge}
-        </div>
-      </div>
-    `;
+    // The card itself is shared with the WhatsApp/Signal bots
+    // (@holons/chat-ui/questCard), so a task looks the same everywhere.
+    const element = questCardElement(quest, {
+      language: cachedLanguage,
+      isHologram,
+      imageDataUrl,
+      dependencyTitles,
+      hologramSource,
+    });
 
     // Include source chat/holon ID and hologram status in filename for unique identification
     const sourceIdentifier = holonId ? holonId.toString() : 'unknown';
@@ -1377,11 +1187,11 @@ class UI {
     if (!this.themeCache) this.themeCache = new Map();
     this.themeCache.set(holonId, cachedTheme);
 
-    const html = await this.generateHtml(element, cachedTheme);
+    const html = cardPage(element, cachedTheme);
     const _ssResult = await this.screenshotHtml(
       html,
       path,
-      '.quest-card-container'
+      QUEST_CARD_SELECTOR
     );
     return _ssResult !== null ? path : null;
   }
@@ -2099,29 +1909,8 @@ class UI {
   }
 
   async generateHtml(element, theme) {
-    // Kill all motion at render time — themes are shared with the web UI, so
-    // override here instead of editing them. Static screenshots don't need
-    // transitions or keyframes, and zeroing them avoids paint churn.
-    const killMotion = `
-      *, *::before, *::after {
-        animation: none !important;
-        transition: none !important;
-      }
-    `;
-    return (
-      `<!DOCTYPE html>
-      <html>
-      <head>
-      <style>` +
-      theme +
-      killMotion +
-      `</style>
-      </head>
-      <body>` +
-      element.toString() +
-      `</body>
-      </html>`
-    );
+    // One page wrapper for every image (shared with the chat bots' cards).
+    return cardPage(element.toString(), theme);
   }
 
   async screenshotHtml(html, pathToSave, onElement) {

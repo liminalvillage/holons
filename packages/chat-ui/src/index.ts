@@ -13,7 +13,10 @@ export {
   SYSTEM_PROMPT,
   localIso,
   systemPrompt,
+  contextLines,
+  type InboundAudio,
   type InboundPicture,
+  type QuotedContext,
   type ReplyInput,
   type SandboxAgentDeps,
 } from './agent.js';
@@ -107,6 +110,7 @@ export {
   type ResolveOutcome,
 } from './media/resolve.js';
 export {
+  hostInboundAudio,
   hostInboundImage,
   type HostImageOptions,
   type HostOutcome,
