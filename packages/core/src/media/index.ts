@@ -8,6 +8,7 @@
 // Subpath import:
 //   import { uploadBlob, pictureUrl, isMediaServerUrl } from '@holons/core/media'
 
+export * from './audio.js';
 export * from './blossom.js';
 export * from './image.js';
 export * from './picture.js';
