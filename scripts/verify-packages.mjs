@@ -30,7 +30,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HOLOSPHERE = join(root, 'packages/holosphere');
 const CORE = join(root, 'packages/core');
 const manifest = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
+// As `prepublishOnly` this runs inside `pnpm publish`, which hands its own
+// flags down as npm_config_* variables (dry_run, recursive, tag, …). The packs
+// and installs below must not inherit them: under `--dry-run` the nested pack
+// would write no tarball at all.
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(npm|pnpm)_config_/i.test(key)));
+const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
 const fail = (message) => { throw new Error(message); };
 
 // Core runs in the browser — the kiosk is a static bundle over it — except
