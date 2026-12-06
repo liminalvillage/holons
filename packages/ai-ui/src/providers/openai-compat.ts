@@ -7,6 +7,7 @@
 import type {
   AgentTool,
   HistoryMessage,
+  PromptImage,
   LLMProvider,
   LLMTurnRunner,
   ToolResult,
@@ -28,9 +29,13 @@ interface OpenAIToolCall {
   id: string;
   function: { name: string; arguments: string };
 }
+type OpenAIContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 interface OpenAIMessage {
   role: string;
-  content?: string | null;
+  content?: string | OpenAIContentPart[] | null;
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
 }
@@ -53,6 +58,7 @@ export class OpenAICompatProvider implements LLMProvider {
     tools: AgentTool[];
     userPrompt: string;
     history?: HistoryMessage[];
+    userImages?: PromptImage[];
   }): LLMTurnRunner {
     const doFetch = this.opts.fetchImpl ?? fetch;
     const url = `${this.opts.baseUrl.replace(/\/$/, '')}/chat/completions`;
@@ -74,7 +80,20 @@ export class OpenAICompatProvider implements LLMProvider {
       ...(params.history ?? []).map(
         (m): OpenAIMessage => ({ role: m.role, content: m.content }),
       ),
-      { role: 'user', content: params.userPrompt },
+      {
+        role: 'user',
+        content: params.userImages?.length
+          ? [
+              ...params.userImages.map(
+                (img): OpenAIContentPart => ({
+                  type: 'image_url',
+                  image_url: { url: `data:${img.mediaType};base64,${img.data}` },
+                }),
+              ),
+              { type: 'text', text: params.userPrompt },
+            ]
+          : params.userPrompt,
+      },
     ];
     let pending: ToolResult[] | null = null;
 

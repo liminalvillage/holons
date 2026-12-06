@@ -20,7 +20,7 @@ import type { AllocationMember, AllocationResult } from './allocation.js';
 import { loadPotRecord } from './pot-record.js';
 import { childResolver, loadAllocationInputs, loadCascadeChildren } from './cascade-load.js';
 import { DEFAULT_CASCADE_DEPTH, cascadeRights, resolveCascade } from './cascade.js';
-import { claimCeilings, partyShares, type ClaimCeilings } from './ceiling.js';
+import { claimCeilings, partyShares, withGranted, type ClaimCeilings } from './ceiling.js';
 import type { FoldedClaims } from './claims.js';
 import { nativeUnit } from './holdings.js';
 import { loadInboundRights } from './inbound.js';
@@ -86,7 +86,11 @@ export async function loadClaimCeilings(
   const quiet = <T>(p: Promise<T>, fallback: T): Promise<T> => p.then((v) => v ?? fallback).catch(() => fallback);
 
   const inputs = await loadAllocationInputs(holosphere, holon, { scoreOf: opts.scoreOf });
-  if (!inputs.configured) return EMPTY;
+  if (!inputs.configured) {
+    // No split, but directed mints (vouchers) still open access for their holders.
+    const mints = await quiet(loadMints(holosphere, holon).then((c) => c.folded), null);
+    return { ...EMPTY, ceilings: withGranted({}, mints?.granted) };
+  }
   const root = { config: inputs.config, members: inputs.members, zoned: inputs.zoned };
   const rootPartyIds = [...new Set([...inputs.members.map((m) => m.id), ...inputs.zoned.filter((p) => p.zone >= 1).map((p) => p.id)])];
 
@@ -121,7 +125,7 @@ export async function loadClaimCeilings(
     chain: opts.chain ?? null,
   };
   const units = potUnits(sources);
-  if (units.length === 0) return { ...EMPTY, shares, truncated: loaded.truncated || inbound.truncated, held, sources };
+  if (units.length === 0) return { ...EMPTY, ceilings: withGranted({}, mints?.granted), shares, truncated: loaded.truncated || inbound.truncated, held, sources };
 
   const parties: FundUsageParty[] = [...partyShares(shares).keys()].map((id) => ({ id, name: id }));
   const usage = buildFundUsage({
@@ -141,7 +145,7 @@ export async function loadClaimCeilings(
   }
 
   return {
-    ceilings: claimCeilings({ shares, pots, usage, claims: opts.claims ?? null, held }),
+    ceilings: claimCeilings({ shares, pots, usage, claims: opts.claims ?? null, held, granted: mints?.granted }),
     shares,
     pots,
     usage,

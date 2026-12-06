@@ -123,7 +123,7 @@ Every non-private `put` becomes one signed addressable event:
 ```
 kind 30078
 content = JSON(item)
-tags    = [["h", holon | "_g"], ["l", lens], ["d", "holon/lens/id"], ["n", appName]]
+tags    = [["d", "holon/lens/id"], ["h", holon | "_g"], ["l", lens], ["n", appName]]
 ```
 
 - Sync REQs use exactly three tag filters `#h`, `#l`, `#n`; a relay must allow

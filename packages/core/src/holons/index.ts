@@ -605,6 +605,15 @@ export {
   type RecordJoinRequestInput,
 } from './requests.js';
 
+// ── Telling a group chat about a request ───────────────────────────────────
+export {
+  JOIN_ANNOUNCE_LOOKBACK_S,
+  JOIN_REASK_PAUSE_S,
+  joinAnnouncement,
+  type JoinAnnouncement,
+  type JoinAnnouncementInput,
+} from './announce.js';
+
 // ── A request as a card on an admin's board ────────────────────────────────
 export {
   JOIN_LINK_PARAM,

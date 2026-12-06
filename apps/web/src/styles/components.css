@@ -760,12 +760,8 @@
   justify-content: center;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  background: linear-gradient(
-    135deg,
-    var(--color-bg-tertiary) 0%,
-    var(--color-bg-secondary) 100%
-  );
-  border-radius: 1rem;
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-xl, 0.75rem);
   border: 1px solid var(--color-border);
 }
 
@@ -790,20 +786,14 @@
   letter-spacing: 0.025em;
 }
 
-.stats-bar__item--success .stats-bar__value {
-  color: var(--color-success);
-}
-
-.stats-bar__item--warning .stats-bar__value {
-  color: var(--color-warning);
-}
-
-.stats-bar__item--danger .stats-bar__value {
-  color: var(--color-error);
-}
-
+/* Tone modifiers used to paint each number its own colour (blue users,
+   orange "max tasks", green done…) with no meaning behind the hue. Counts
+   now read in one colour everywhere; colour is kept for real status. */
+.stats-bar__item--success .stats-bar__value,
+.stats-bar__item--warning .stats-bar__value,
+.stats-bar__item--danger .stats-bar__value,
 .stats-bar__item--info .stats-bar__value {
-  color: var(--color-info);
+  color: var(--color-text-primary);
 }
 
 /* Clickable stats bar items */

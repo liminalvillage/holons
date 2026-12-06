@@ -18,7 +18,13 @@ export {
 
 export { addUserValues, addUserNeeds } from './values-needs.js';
 
-export { joinHolon, leaveHolon, type JoinResult } from './membership.js';
+export {
+  joinHolon,
+  leaveHolon,
+  removeUserProfile,
+  type JoinResult,
+  type RemoveUserProfileResult,
+} from './membership.js';
 
 export {
   normalizePubkey,

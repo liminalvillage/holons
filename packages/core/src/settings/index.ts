@@ -17,7 +17,7 @@ export {
 
 // The safe replacement for the `getAll(holonId, 'settings')[0]` idiom — see the
 // doc comment for why position is never a valid way to find the settings doc.
-export { readHolonSettings } from './persistence.js';
+export { patchSettings, readHolonSettings } from './persistence.js';
 
 // The holon's currency list: read, normalized, counted in use, written.
 export {

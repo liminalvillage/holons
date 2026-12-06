@@ -42,6 +42,16 @@ export interface HistoryMessage {
   content: string;
 }
 
+/**
+ * A picture that goes with the fresh prompt, for the model to look at. Only
+ * the current turn carries pictures: history stays text (see HistoryMessage).
+ */
+export interface PromptImage {
+  mediaType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+  /** The image bytes, base64. */
+  data: string;
+}
+
 /** One assistant turn, normalized across providers. */
 export interface TurnOutput {
   /** Assistant text produced this turn (may be empty on a pure tool turn). */
@@ -77,5 +87,7 @@ export interface LLMProvider {
     userPrompt: string;
     /** Prior exchanges to replay before the prompt (oldest first). */
     history?: HistoryMessage[];
+    /** Pictures sent with the prompt (shown to the model before its text). */
+    userImages?: PromptImage[];
   }): LLMTurnRunner;
 }

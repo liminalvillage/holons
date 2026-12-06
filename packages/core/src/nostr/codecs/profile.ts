@@ -48,6 +48,27 @@ export function profileContent(user: UserRecord): Record<string, string> {
   return out;
 }
 
+/** The kind-0 fields a `users` record speaks for; every other one is somebody else's. */
+export const PROFILE_FIELDS = ['name', 'display_name', 'about', 'picture'] as const;
+
+/**
+ * The profile to publish over the one the key has now. A kind 0 is ONE event
+ * per key for every app the person uses: the address their community gave
+ * them (`nip05`), where they are paid (`lud16`), a banner, a website. We
+ * speak for PROFILE_FIELDS — those follow the record, also when it dropped
+ * one — and hand the rest back as we found it.
+ */
+export function profileOver(current: NostrEventLike | null, content: Record<string, string>): Record<string, unknown> {
+  let theirs: unknown = null;
+  try { theirs = current ? JSON.parse(current.content || '{}') : null; } catch { theirs = null; }
+  if (!theirs || typeof theirs !== 'object' || Array.isArray(theirs)) return { ...content };
+  const kept: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(theirs as Record<string, unknown>)) {
+    if (!(PROFILE_FIELDS as readonly string[]).includes(k)) kept[k] = v;
+  }
+  return { ...kept, ...content };
+}
+
 /** Telegram ids are numeric; only those may carry a `telegram:` identity. */
 const isTelegramId = (id: string | number) => /^\d+$/.test(String(id));
 
@@ -112,13 +133,10 @@ export const profileCodec: LensCodec<UserRecord> = {
     // NIP-39 external-identity claim. No proof element: Elinor verifies the
     // link interactively (one-tap confirm with that Telegram member).
     if (isTelegramId(item.id)) tags.push(['i', telegramIdentifier(item.id)]);
+    const primary = { kind: PROFILE_KIND, created_at: nowOf(ctx), tags, content: JSON.stringify(content) };
     return {
-      primary: {
-        kind: PROFILE_KIND,
-        created_at: nowOf(ctx),
-        tags,
-        content: JSON.stringify(content),
-      },
+      primary,
+      over: (current) => ({ ...primary, content: JSON.stringify(profileOver(current, content)) }),
       companions: [
         ...membershipCompanions(ctx, holon, item.id),
         ...attestationCompanion(ctx, item.id, item, content),

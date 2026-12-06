@@ -30,6 +30,19 @@ describe('boards', () => {
     expect(rows[0]).toMatchObject({ title: 'Meeting', people: 2 });
   });
 
+  it('calendar board: a recurring task shows each repeat still to do', () => {
+    const weekly = { id: 'w', title: 'Bins out', type: 'task', status: 'ongoing', when: '2026-11-01', frequency: 'weekly', completedOccurrences: ['2026-12-06'] };
+    const { rows } = calendarBoard([weekly, ...items], '2026-11-29T12:00', 14);
+    // Started weeks ago: the repeats inside the window show, the ticked one does not.
+    expect(rows.filter((r) => r.id === 'w').map((r) => r.when)).toEqual(['2026-11-29', '2026-12-13']);
+    expect(calendarBoard([weekly], '2026-12-07T00:00', 14).rows.map((r) => r.when)).toEqual(['2026-12-13', '2026-12-20']);
+    // One-offs are unchanged; an all-day one of today is still ahead at noon.
+    expect(rows.filter((r) => r.id !== 'w').map((r) => r.id)).toEqual(['5', '8']);
+    const today = { id: 't', title: 'Market', type: 'event', status: 'ongoing', when: '2026-11-29' };
+    expect(calendarBoard([today], '2026-11-29T12:00', 14).rows.map((r) => r.id)).toEqual(['t']);
+    expect(calendarBoard([today], '2026-11-30T00:10', 14).rows).toEqual([]);
+  });
+
   it('roles board: holders by name', () => {
     const { rows } = rolesBoard([{ id: 'r', title: 'Cook', participants: [{ id: 'x', username: 'zed' }, 'bea'] }, { id: 's', title: 'Bins', participants: [] }]);
     expect(rows).toEqual([

@@ -62,6 +62,13 @@ export interface NameResolver {
   /** The kind 0 learned for a key, for avatars and the like. */
   profileOf(id: string | number | null | undefined): ProfileMeta | undefined;
   /**
+   * A picture learned for an id: its kind 0's, else the one on its `users`
+   * record in the holon on screen (a chat bot hosts members' photos there).
+   */
+  pictureOf(id: string | number | null | undefined): string | undefined;
+  /** The Telegram person a key belongs to, by the 31926 directory, once it has been read. */
+  personOf(id: string | number | null | undefined): string | undefined;
+  /**
    * Names the surface already holds (partner names, remembered holons…):
    * shown until a source answers, never over one — `resolve` still asks.
    */
@@ -123,6 +130,9 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
   const names = new Map<string, Entry>();
   const misses = new Map<string, number>();
   const profiles = new Map<string, ProfileMeta>();
+  /** Pictures on `users` records, id → URL; `picturesDirty` makes the next lookup emit. */
+  const pictures = new Map<string, string>();
+  let picturesDirty = false;
   const listeners = new Set<(names: ReadonlyMap<string, string>) => void>();
   const pending = new Set<string>();
   let scheduled = false;
@@ -170,7 +180,14 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
       const raw = typeof hs.getAll === 'function' ? await hs.getAll(h, 'users') : null;
       for (const r of recordsOf(raw)) {
         const id = (r as { id?: unknown })?.id;
-        if (id !== undefined && id !== null) byId.set(normalizeId(String(id)), r);
+        if (id === undefined || id === null) continue;
+        const n = normalizeId(String(id));
+        byId.set(n, r);
+        const pic = (r as { picture?: unknown }).picture;
+        if (typeof pic === 'string' && /^https?:\/\/\S+$/i.test(pic.trim()) && pictures.get(n) !== pic.trim()) {
+          pictures.set(n, pic.trim());
+          picturesDirty = true;
+        }
       }
     } catch {
       /* no users lens readable here */
@@ -279,8 +296,9 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
     }
 
     // 3. Keys: the 31926 directory — a Telegram person behind the key, else the attested name.
+    // Read for every key (cached), so `personOf` knows the person behind it.
     const unnamedKeys = keys.filter((k) => left.has(k));
-    if (unnamedKeys.length) {
+    if (keys.length) {
       const dir = await attestations();
       for (const k of unnamedKeys) {
         const party = dir.parties.get(k);
@@ -348,7 +366,10 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
       names.set(id, { name, at: now() });
       misses.delete(id);
     }
-    if (changed) emit();
+    if (changed || picturesDirty) {
+      picturesDirty = false;
+      emit();
+    }
   }
 
   const schedule = () => {
@@ -393,6 +414,13 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
     profileOf(id) {
       return profiles.get(normalizeId(id));
     },
+    pictureOf(id) {
+      const n = normalizeId(id);
+      return profiles.get(n)?.picture ?? pictures.get(n);
+    },
+    personOf(id) {
+      return directory?.parties.get(normalizeId(id));
+    },
     primed(id) {
       const n = normalizeId(id);
       if (!n || selfName(n)) return false;
@@ -421,6 +449,7 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
         names.clear();
         misses.clear();
         profiles.clear();
+        pictures.clear();
         users.clear();
         joins.clear();
         directory = null;
@@ -430,6 +459,7 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
       names.delete(n);
       misses.delete(n);
       profiles.delete(n);
+      pictures.delete(n);
       users.clear();
     },
     setHolon(h) {

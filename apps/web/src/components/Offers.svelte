@@ -1030,7 +1030,7 @@
 
 <style>
   .board {
-    --flow-accent: #0f766e;
+    --flow-accent: var(--color-accent);
     padding: 0.9rem 1rem calc(5rem + env(safe-area-inset-bottom));
     max-width: 52rem;
     margin: 0 auto;

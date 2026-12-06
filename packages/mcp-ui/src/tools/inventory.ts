@@ -33,6 +33,7 @@ import {
   type StockPosition,
 } from '@holons/core/inventory';
 import { getFederationSnapshot } from '@holons/core/federation';
+import { syncSurplusFromShelf } from '@holons/core/offers';
 import { REAEventStore } from '@holons/core/rea';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolDeps } from './index.js';
@@ -99,6 +100,27 @@ function findSpec(specs: StockItemSpecRecord[], item: string): StockItemSpecReco
   return specs.find((s) => s.id === id || s.id === item) ?? null;
 }
 
+/**
+ * After a shelf write, keep the holon's automatic surplus offers in step, as
+ * the Telegram board does (honours settings.stock.autoOffer). New offers are
+ * kept on the holon (no partner copies, no map hologram); an auto offer that
+ * an earlier surface already shared is refreshed/retracted where it went.
+ * Never throws.
+ */
+async function syncSurplus(h: any, holon: string, who: { id: string | number; username?: string; first_name?: string }) {
+  const out = await syncSurplusFromShelf(h, holon, {
+    initiator: { id: who.id, username: who.username ?? String(who.id), firstName: who.first_name },
+    toPartners: false,
+    toHex: false,
+  });
+  return {
+    created: out.created.map((o) => ({ id: o.id, supply: o.supply })),
+    updated: out.updated.map((o) => ({ id: o.id, supply: o.supply })),
+    withdrawn: out.withdrawn.map((o) => o.id),
+    errors: out.errors,
+  };
+}
+
 export function registerInventoryTools(server: McpServer, deps: ToolDeps): void {
   server.tool(
     'stock_shelf',
@@ -123,7 +145,7 @@ export function registerInventoryTools(server: McpServer, deps: ToolDeps): void 
 
   server.tool(
     'stock_item_upsert',
-    'Create or update a stock item spec on the `stock` lens: name, category, unit (one|kg|l|m|pack|…), restock target and keep-back minimum. Null target/min clears them.',
+    'Create or update a stock item spec on the `stock` lens: name, category, unit (one|kg|l|m|pack|…), restock target and keep-back minimum. Null target/min clears them. Then brings the holon\'s automatic surplus offers in step with the shelf (unless settings.stock.autoOffer is false): stock above the keep-back becomes a standing offer on this holon (offer-stock-<item>), withdrawn when the surplus is gone; new offers stay on the holon. Result `surplus` lists what changed.',
     {
       holon: z.string().describe('Holon id.'),
       name: z.string().describe('Item name; the id is its slug (e.g. "Olive Oil" → olive-oil).'),
@@ -150,7 +172,8 @@ export function registerInventoryTools(server: McpServer, deps: ToolDeps): void 
               createdBy: who.id,
             });
         await h.put(holon, STOCK_LENS, record);
-        return ok({ holon, item: record, created: !existing });
+        const surplus = await syncSurplus(h, holon, who);
+        return ok({ holon, item: record, created: !existing, surplus });
       } catch (err) {
         return fail(err);
       }
@@ -176,7 +199,7 @@ export function registerInventoryTools(server: McpServer, deps: ToolDeps): void 
 
   server.tool(
     'stock_record',
-    'Record a stock movement as a REA event: kind "add" (produced), "use" (consumed) or "count" (a correction to the given on-hand level → raised/lowered by the difference). Re-publishes the holon\'s totals to its home hex cell when it has one.',
+    'Record a stock movement as a REA event: kind "add" (produced), "use" (consumed) or "count" (a correction to the given on-hand level → raised/lowered by the difference). Re-publishes the holon\'s totals to its home hex cell when it has one. Then brings the holon\'s automatic surplus offers in step with the shelf (unless settings.stock.autoOffer is false): stock above the keep-back becomes a standing offer on this holon, withdrawn when the surplus is gone; new offers stay on the holon. Result `surplus` lists what changed.',
     {
       holon: z.string().describe('Holon id.'),
       item: z.string().describe('Item name or id (must exist on the shelf).'),
@@ -218,7 +241,8 @@ export function registerInventoryTools(server: McpServer, deps: ToolDeps): void 
         const published = await publishStockAggregate(h, { holonId: holon, levels: levelsAfter, specs }).catch(
           () => ({ ok: false as const, reason: 'no_hex' as const })
         );
-        return ok({ holon, event, onhand: after?.onhand ?? null, cellPublished: published.ok });
+        const surplus = await syncSurplus(h, holon, who);
+        return ok({ holon, event, onhand: after?.onhand ?? null, cellPublished: published.ok, surplus });
       } catch (err) {
         return fail(err);
       }

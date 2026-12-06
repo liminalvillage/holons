@@ -8,11 +8,12 @@
 // neither: any surface, any bot and any Nostr client fetches it by URL, and
 // the URL names the bytes (sha256), so every server holding them serves the
 // same picture. The uploader proves who it is with a signed kind-24242 event;
-// the key stays behind a `NostrSigner`.
+// the key stays behind a `NostrSigner`, or further away behind a
+// `RemoteSigner` (NIP-46: a belfry member, the org edition's tenant signer).
 
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
-import type { NostrSigner } from '../holosphere/signers.js';
+import type { NostrSigner, RemoteSigner, SignableTemplate } from '../holosphere/signers.js';
 
 /** BUD-11 authorization event kind. */
 export const BLOSSOM_AUTH_KIND = 24242;
@@ -87,11 +88,20 @@ export function blossomAuthHeader(event: object): string {
   return `Nostr ${base64url(new TextEncoder().encode(JSON.stringify(event)))}`;
 }
 
+/** The upload authorization, signed by whichever kind of signer holds the key. */
+async function signUploadAuth(signer: NostrSigner | RemoteSigner, template: SignableTemplate) {
+  const event = 'signEvent' in signer ? await signer.signEvent(template) : signer.sign(template);
+  // The server lets in the key that signed; ours must be the one we say we are.
+  if (!event || event.pubkey !== signer.pubkey) throw new Error('uploadBlob: the signer signed as a different key');
+  return event;
+}
+
 export interface UploadOptions {
   bytes: Uint8Array;
   /** MIME type, e.g. `image/jpeg`. */
   type: string;
-  signer: NostrSigner;
+  /** Who uploads: a local key, or one held by a remote signer. */
+  signer: NostrSigner | RemoteSigner;
   servers?: string[];
   fetch?: typeof fetch;
   now?: number;
@@ -108,7 +118,7 @@ export async function uploadBlob(opts: UploadOptions): Promise<BlobDescriptor> {
   let lastError: unknown = new Error('uploadBlob: no media server configured');
   for (const server of resolveMediaServers(opts.servers)) {
     try {
-      const auth = opts.signer.sign(uploadAuthTemplate({ sha256: hash, server, now: opts.now }));
+      const auth = await signUploadAuth(opts.signer, uploadAuthTemplate({ sha256: hash, server, now: opts.now }));
       const resp = await doFetch(`${server}/upload`, {
         method: 'PUT',
         headers: {

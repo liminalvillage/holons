@@ -30,6 +30,21 @@ const TASK_TYPES: readonly string[] = ['', 'task', 'quest', 'todo', 'recurring']
 /** Spellings that mean "a calendar event". */
 const EVENT_TYPES: readonly string[] = ['event', 'meeting', 'appointment'];
 
+/**
+ * Free-form card types — the Telegram bot's `/idea`, `/note`, `/question` …
+ * commands, which store the command word as the record's `type`. None is a
+ * task or an event: {@link questKind} files them under `other`, so they never
+ * land on the backlog or the calendar.
+ */
+export const NOTE_TYPES = [
+  'idea', 'lesson', 'quote', 'tip', 'fact', 'joke', 'story', 'thought', 'question',
+  'challenge', 'trigger', 'projection', 'assumption', 'observation', 'rule',
+  'suggestion', 'guideline', 'feature', 'perspective', 'opinion', 'insight',
+  'inspiration', 'motivation', 'reminder', 'warning', 'note', 'comment',
+  'feedback', 'review', 'critique', 'compliment', 'complaint',
+] as const;
+export type NoteType = (typeof NOTE_TYPES)[number];
+
 /** The two kinds a person can switch a card between (see {@link setQuestKind}). */
 export const SWITCHABLE_KINDS = ['task', 'event'] as const;
 export type SwitchableKind = (typeof SWITCHABLE_KINDS)[number];

@@ -5,6 +5,7 @@ import {
   isQuestSettled,
   unmetDependencies,
   moveDependency,
+  editDependency,
   stepsOf,
 } from './dependencies.js';
 import type { Quest } from './types.js';
@@ -212,5 +213,36 @@ describe('stepsOf', () => {
 
   it('is empty for a task with no dependencies', () => {
     expect(stepsOf(q('a'), [q('a'), q('b')])).toEqual([]);
+  });
+});
+
+describe('editDependency', () => {
+  const graph = () => [q('a'), q('b', ['a']), q('c', ['a'])];
+
+  it('adds a predecessor at the end, leaving the dependency\'s other successors alone', () => {
+    const r = editDependency(graph(), 'c', 'b', 'add');
+    expect(r).toEqual({ ok: true, changed: true, task: q('c', ['a', 'b']) });
+  });
+
+  it('removes a predecessor', () => {
+    const r = editDependency(graph(), 'b', 'a', 'remove');
+    expect(r).toEqual({ ok: true, changed: true, task: q('b', []) });
+  });
+
+  it('reports no change for an existing edge or an absent one', () => {
+    expect(editDependency(graph(), 'b', 'a', 'add')).toMatchObject({ ok: true, changed: false });
+    expect(editDependency(graph(), 'b', 'c', 'remove')).toMatchObject({ ok: true, changed: false });
+  });
+
+  it('refuses self, unknown ids and cycles', () => {
+    expect(editDependency(graph(), 'b', 'b', 'add')).toEqual({ ok: false, reason: 'self' });
+    expect(editDependency(graph(), 'b', 'zz', 'add')).toEqual({ ok: false, reason: 'unknown' });
+    expect(editDependency(graph(), 'zz', 'a', 'add')).toEqual({ ok: false, reason: 'unknown' });
+    expect(editDependency(graph(), 'a', 'b', 'add')).toEqual({ ok: false, reason: 'cycle' });
+  });
+
+  it('matches numeric ids', () => {
+    const quests = [{ ...q('1'), id: 1 }, q('2')];
+    expect(editDependency(quests, '2', '1', 'add')).toMatchObject({ ok: true, task: { dependencies: ['1'] } });
   });
 });

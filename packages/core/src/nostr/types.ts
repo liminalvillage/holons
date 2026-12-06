@@ -76,6 +76,14 @@ export interface Companion {
 
 export interface Projected {
   primary: EventTemplate;
+  /**
+   * For a primary that is replaceable per PUBKEY and that other apps write
+   * too (kind 0): the template to sign in place of the event the relays hold
+   * for that key now (`null` = none). A host that can ask the relays calls
+   * this instead of signing `primary`, so what another app put there and
+   * this codec does not model survives our write. Pure.
+   */
+  over?: (current: NostrEventLike | null) => EventTemplate;
   companions?: Companion[];
 }
 

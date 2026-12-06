@@ -23,6 +23,12 @@
  * Units never mix: totals are kept per unit, and a holon minting oil and
  * holding euros has two pots, each divided by the same split.
  *
+ * A DIRECTED mint (`to`) opens access for one named party instead of the pot:
+ * it is how a holon issues vouchers (`@holons/core/vouchers`) — the holder
+ * gives them on with a `transfer` and redeems them with a `claim`, in the
+ * claims log, like any other access. It never enters the pot, so the split
+ * does not divide it; `granted` carries it, and the ceilings add it on top.
+ *
  * Pure: entries in, statement out. Reading the log is `mints-load.ts`.
  */
 
@@ -55,6 +61,8 @@ export interface MintBody {
   memo?: string;
   /** Where the value came from, when it matters: a holon id (the trees), a lot name. */
   source?: string;
+  /** A directed mint: the party it opens access for, bypassing the pot. */
+  to?: string;
 }
 
 export type MintStatus = 'issued' | 'pending' | 'disputed' | 'conflict' | 'rejected';
@@ -66,6 +74,8 @@ export interface Mint {
   epoch: number;
   memo?: string;
   source?: string;
+  /** Set on a directed mint: the party it opened access for. */
+  to?: string;
   /** Unix seconds. */
   createdAt: number;
   pubkey: string;
@@ -81,8 +91,10 @@ export interface FoldedMints {
   mints: Mint[];
   /** The entries that count, in log order — what a checkpoint covers. */
   accepted: LogEvent<unknown>[];
-  /** Unit → total issued. Only units with something in them. */
+  /** Unit → total issued into the pot. Only units with something in them. */
   byUnit: Record<string, number>;
+  /** Party → unit → access opened for them by directed mints (never in the pot). */
+  granted: Record<string, Record<string, number>>;
   /** Unit → total raised but not (yet) counting: awaiting quorum, disputed. */
   pendingByUnit: Record<string, number>;
   source: AcceptedActors['source'];
@@ -95,6 +107,8 @@ export interface BuildMintInput {
   unit: string;
   memo?: string;
   source?: string;
+  /** A directed mint: the party it opens access for. */
+  to?: string;
   /** When the mint is raised (ms). Default now. Sets the epoch. */
   at?: number;
   /** The minter's previous entry, to chain. */
@@ -113,6 +127,7 @@ export function buildMint(input: BuildMintInput): Appendable<MintBody> {
     epoch: lunationAt(at).index,
     ...(input.memo ? { memo: String(input.memo) } : {}),
     ...(input.source ? { source: String(input.source) } : {}),
+    ...(input.to && String(input.to).trim() ? { to: String(input.to).trim() } : {}),
   };
   return action('mint', body as Record<string, unknown>, input.prev ? { prev: input.prev } : undefined) as unknown as Appendable<MintBody>;
 }
@@ -130,11 +145,12 @@ export function foldMints(input: FoldMintsInput): FoldedMints {
   const attesterRoles = new Set(normalizePolicy(input.policy).attesters);
   const actors = input.actors;
 
-  const result: CollapseResult<unknown, Record<string, number>> = collapse<unknown, Record<string, number>>({
+  type State = { pot: Record<string, number>; granted: Record<string, Record<string, number>> };
+  const result: CollapseResult<unknown, State> = collapse<unknown, State>({
     entries: input.entries,
     actors,
     policy: input.policy,
-    initial: {},
+    initial: { pot: {}, granted: {} },
     validate: (e) => {
       if (!isMint(e.item)) return 'unknown-kind';
       const m = e.item;
@@ -149,7 +165,11 @@ export function foldMints(input: FoldMintsInput): FoldedMints {
     fold: (state, e) => {
       if (!isMint(e.item)) return state;
       const unit = unitOf(e.item.unit);
-      state[unit] = round((state[unit] ?? 0) + Number(e.item.amount));
+      const to = String(e.item.to ?? '').trim();
+      if (to) {
+        const row = (state.granted[to] ??= {});
+        row[unit] = round((row[unit] ?? 0) + Number(e.item.amount));
+      } else state.pot[unit] = round((state.pot[unit] ?? 0) + Number(e.item.amount));
       return state;
     },
   });
@@ -182,6 +202,7 @@ export function foldMints(input: FoldMintsInput): FoldedMints {
       epoch: Number(m.epoch),
       ...(m.memo ? { memo: String(m.memo) } : {}),
       ...(m.source ? { source: String(m.source) } : {}),
+      ...(m.to && String(m.to).trim() ? { to: String(m.to).trim() } : {}),
       createdAt: j.entry.created_at,
       pubkey: j.entry.pubkey,
       status,
@@ -189,7 +210,7 @@ export function foldMints(input: FoldMintsInput): FoldedMints {
       attests: j.attests,
       disputes: j.disputes,
     });
-    if (status === 'pending' || status === 'disputed' || status === 'conflict') {
+    if (!(m.to && String(m.to).trim()) && (status === 'pending' || status === 'disputed' || status === 'conflict')) {
       pendingByUnit[unit] = round((pendingByUnit[unit] ?? 0) + amount);
     }
   }
@@ -198,7 +219,8 @@ export function foldMints(input: FoldMintsInput): FoldedMints {
   return {
     mints,
     accepted: result.accepted,
-    byUnit: { ...result.state },
+    byUnit: { ...result.state.pot },
+    granted: Object.fromEntries(Object.entries(result.state.granted).map(([p, row]) => [p, { ...row }])),
     pendingByUnit,
     source: result.source,
     policy: result.policy,
@@ -209,6 +231,11 @@ export function foldMints(input: FoldMintsInput): FoldedMints {
 /** What was issued in one unit; zero when nothing was. */
 export function mintedTotal(folded: FoldedMints | null | undefined, unit: string): number {
   return folded?.byUnit[unitOf(unit)] ?? 0;
+}
+
+/** Access a party holds by directed mints, in one unit; zero when none. */
+export function grantedTo(folded: FoldedMints | null | undefined, party: string, unit: string): number {
+  return folded?.granted?.[String(party)]?.[unitOf(unit)] ?? 0;
 }
 
 /** The units anything was issued in, largest total first. */

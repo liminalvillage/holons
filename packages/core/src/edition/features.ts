@@ -28,6 +28,8 @@ export type FeatureId =
   | 'hexScales'
   | 'dna'
   | 'federation'
+  | 'purchasing'
+  | 'vouchers'
   | 'admin';
 
 export interface FeatureDef {
@@ -76,6 +78,11 @@ export const FEATURES: readonly FeatureDef[] = [
   f('hexScales', true, false, false, false),
   f('dna', true, false, false, false),
   f('federation', true, true, true, true),
+  // Shared purchases (core/purchases): pool orders to reach a supplier's
+  // cheaper price tiers. A company tool; the kiosk has no surface yet.
+  f('purchasing', false, true, false, true),
+  // Vouchers an organisation issues, gives, redeems and swaps (core/vouchers).
+  f('vouchers', false, true, false, true),
   // The organization admin area (core/org): members, teams, invites, modules.
   f('admin', false, true, false, false),
 ];
@@ -175,6 +182,8 @@ export const SURFACE_FEATURES: Readonly<Record<string, FeatureId>> = {
   flow: 'onchain',
   contracts: 'onchain',
   federation: 'federation',
+  purchases: 'purchasing',
+  vouchers: 'vouchers',
   admin: 'admin',
 };
 

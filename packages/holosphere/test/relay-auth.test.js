@@ -107,7 +107,7 @@ describe('relay transport: NIP-42 AUTH', () => {
     expect(relay.count()).toBe(0);
   }, 30000);
 
-  test('a stranger authenticates but is restricted: its writes are refused for good', async () => {
+  test('a stranger authenticates but is restricted: its writes stay off the relay, held for the day it is let in', async () => {
     const member = generateSecretKey();
     const stranger = generateSecretKey();
     const relay = await startRelay({ auth: { read: true, write: true, allow: [getPublicKey(member)] } });
@@ -119,8 +119,10 @@ describe('relay transport: NIP-42 AUTH', () => {
     const s = make(relay.url, stranger, true);
     expect(await s.get('org', 'quests', 'q4')).toBeNull();
     await s.put('org', 'quests', { id: 'q5', title: 'intrusion' });
-    // `blocked:` is terminal — the event leaves the outbox instead of retrying forever.
-    expect(await waitFor(async () => (await s.getOutbox()).length === 0)).toBe(true);
+    // `restricted:` is about the key, and a key can be let in later: the
+    // write waits in the outbox (see relay-belfry.test.js for the day it is).
+    await wait(1500);
+    expect((await s.getOutbox()).length).toBe(1);
     expect(relay.events().every((e) => e.pubkey === getPublicKey(member))).toBe(true);
     expect(relay.auths().some((x) => !x.ok && x.pubkey === getPublicKey(stranger) && /^restricted:/.test(x.reason))).toBe(true);
   }, 30000);

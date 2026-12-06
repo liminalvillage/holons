@@ -1,6 +1,7 @@
 <script lang="ts">
   import { apiFetch } from '$lib/native/api';
 	import { words } from '$lib/vocabulary';
+	import TitleBar from '../shared/TitleBar.svelte';
   // SPDX-License-Identifier: AGPL-3.0-or-later
   //
   // Value Flows — the dashboard twin of the kiosk's Flows board, built the way
@@ -1610,12 +1611,7 @@
 </script>
 
 <div class="board" id="flows-top">
-  <header class="top">
-    <div class="titles">
-      <h1>Value Flows</h1>
-      <p class="sub">Where this {words.holon}'s value comes from, where it goes, and how it is shared out.</p>
-    </div>
-  </header>
+  <TitleBar title="Value Flows" />
 
   <!-- The board's one navigation: which reading of the ledger to show. -->
   <nav class="tabs">
@@ -2195,7 +2191,7 @@
 
 <style>
   .board {
-    --flow-accent: #0f766e;
+    --flow-accent: var(--color-accent);
     padding: 0.9rem 1rem calc(1.6rem + env(safe-area-inset-bottom));
     max-width: 52rem;
     margin: 0 auto;
@@ -2212,11 +2208,6 @@
     margin-bottom: 0.8rem;
   }
 
-  h1 {
-    margin: 0;
-    font-size: 1.45rem;
-    font-weight: 600;
-  }
 
   h2 {
     margin: 0;
@@ -2240,7 +2231,11 @@
     background: var(--color-bg-primary);
   }
 
+  /* The global .panel draws the card; give its content the same inset as
+     every other card on the dashboard. */
   .panel {
+    padding: 0.9rem 1rem 1rem;
+    border-radius: var(--radius-xl, 0.75rem);
     animation: flows-rise 0.42s ease both;
   }
 

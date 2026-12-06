@@ -185,6 +185,43 @@ export function moveDependency(
 }
 
 /**
+ * Outcome of `editDependency`. `changed: false` means the task already looks
+ * like that (the dependency was already there / already absent).
+ */
+export type EditDependencyResult =
+  | { ok: true; task: Quest; changed: boolean }
+  | { ok: false; reason: 'self' | 'unknown' | 'cycle' };
+
+/**
+ * Add one predecessor to a task, or remove one — the Telegram card's
+ * "dependencies" menu, without the re-parenting {@link moveDependency} does
+ * (the dependency's other successors keep waiting on it). Adding refuses an
+ * id that is not a quest in `quests`, the task itself, and an edge that would
+ * close a loop; removing only needs the task. Pure: returns a copy.
+ */
+export function editDependency(
+  quests: Quest[],
+  taskId: string,
+  depId: string,
+  mode: 'add' | 'remove',
+): EditDependencyResult {
+  const target = String(taskId);
+  const dep = String(depId);
+  const task = quests.find((q) => String(q.id) === target);
+  if (!task) return { ok: false, reason: 'unknown' };
+  const deps = ((task.dependencies as string[] | undefined) ?? []).map(String);
+  if (mode === 'remove') {
+    if (!deps.includes(dep)) return { ok: true, task, changed: false };
+    return { ok: true, task: { ...task, dependencies: deps.filter((d) => d !== dep) }, changed: true };
+  }
+  if (dep === target) return { ok: false, reason: 'self' };
+  if (!quests.some((q) => String(q.id) === dep)) return { ok: false, reason: 'unknown' };
+  if (deps.includes(dep)) return { ok: true, task, changed: false };
+  if (wouldCreateDependencyCycle(quests, target, dep)) return { ok: false, reason: 'cycle' };
+  return { ok: true, task: { ...task, dependencies: [...deps, dep] }, changed: true };
+}
+
+/**
  * The steps of a task: the quests it waits on, in its own `dependencies`
  * order, each resolved to the record in `quests`. Ids that lead nowhere (a
  * deleted or foreign quest) and self-references are skipped, so the list is

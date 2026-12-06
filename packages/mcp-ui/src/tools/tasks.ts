@@ -22,6 +22,19 @@ import {
   assignmentEvents,
   resolveTaskStatuses,
   TASK_PRIORITIES,
+  NOTE_TYPES,
+  QUEST_FREQUENCIES,
+  setQuestFrequency,
+  isRecurring,
+  applyOccurrenceCompletion,
+  nextOpenOccurrence,
+  planOccurrenceCompletion,
+  editDependency,
+  canDeleteTask,
+  deleteTaskWithCascade,
+  toggleStopper,
+  logTime,
+  type QuestFrequency,
   type Quest,
   type QuestParticipant,
   type MarketItemKind,
@@ -49,7 +62,19 @@ import { buildScheduleFields } from '@holons/core/tasks';
 import type { ToolDeps } from './index.js';
 import { legacyScheduleToFields, runAction, toZod } from './catalogue.js';
 
-const TASK_TYPE = z.enum(['task', 'quest', 'bounty']);
+// 'task'/'quest' land on the task board; 'bounty' and the note types
+// (Telegram's /idea, /note, /question …) are kept as cards but core's
+// questKind files them under 'other' — never an open task, never on the calendar.
+const CREATABLE_TYPES = ['task', 'quest', 'bounty', ...NOTE_TYPES] as const;
+const TASK_TYPE = z.enum(CREATABLE_TYPES);
+const TYPE_DESCRIPTION =
+  "Card type. 'task' (default) and 'quest' are work on the task board. 'bounty' and the note types (idea, note, question, insight, feedback, …) are stored as cards in the same lens but never show as open tasks or on the calendar.";
+
+const FREQUENCY = z
+  .enum(QUEST_FREQUENCIES)
+  .describe(
+    'Repeat the task at this cadence, counted from its scheduled start (date/when). A recurring task is ONE record; each occurrence is expanded on read and ticked off separately by task_complete.',
+  );
 
 // Work-management fields shared by task_create / task_update (see
 // @holons/core/tasks work.ts for the meaning of each).
@@ -209,6 +234,40 @@ async function mutateAndSave(
   return ok({ success: true, task: updated });
 }
 
+const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : v ? Object.values(v) : []);
+
+type Found<T> = T | { error: string; extra?: Record<string, unknown> };
+
+/** A task among `quests` by exact id, else by title (core's fuzzy title match). */
+function resolveTaskRef(ref: string, quests: Quest[]): Found<{ id: string }> {
+  const exact = quests.find((q) => String(q.id) === String(ref));
+  if (exact) return { id: String(exact.id) };
+  const found = fuzzyFindByTitle(ref, quests as Array<Record<string, unknown>>);
+  if (!found) return { error: `No task matches "${ref}".` };
+  if ('candidates' in found) return { error: `Several tasks match "${ref}" — pass its id.`, extra: { candidates: found.candidates } };
+  return { id: found.id };
+}
+
+/** The live record a tool acts on: by taskId, or by taskRef (its title as spoken). */
+async function findTask(
+  hs: any,
+  holon: string,
+  taskId?: string,
+  taskRef?: string,
+): Promise<Found<{ task: Quest }>> {
+  let id = taskId;
+  if (!id && taskRef) {
+    const all = asList(await hs.getAll(holon, 'quests')).filter((q) => q && !(q as Quest)._deleted) as Quest[];
+    const ref = resolveTaskRef(taskRef, all);
+    if ('error' in ref) return { error: ref.error, extra: { holon, ...ref.extra } };
+    id = ref.id;
+  }
+  if (!id) return { error: 'taskId or taskRef is required.' };
+  const task = (await hs.get(holon, 'quests', id)) as Quest | null;
+  if (!task || task._deleted) return { error: 'Task not found.', extra: { holon, taskId: id } };
+  return { task: { ...task, id: task.id ?? id } };
+}
+
 // --- registration --------------------------------------------------------
 
 export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
@@ -224,7 +283,8 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
       inputSchema: toZod(TASK_CREATE, {
         orderIndex: z.number().int().optional(),
         id: z.string().optional().describe('Override the auto-generated short id.'),
-        type: TASK_TYPE.optional(),
+        type: TASK_TYPE.optional().describe(TYPE_DESCRIPTION),
+        frequency: FREQUENCY.optional(),
         when: z.string().optional().describe('Scheduled start, ISO 8601 (alternative to date/time).'),
         until: z.string().optional().describe('Scheduled end, ISO 8601 (alternative to endDate/endTime).'),
         dependencies: z
@@ -268,6 +328,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         if (Object.values(work).some((v) => v !== undefined)) {
           task = applyTaskWorkPatch(task, work, await holonStatuses(deps, args.holon));
         }
+        if (args.frequency) task = { ...task, ...setQuestFrequency(task, args.frequency) };
 
         const hs = await deps.getHoloSphere();
 
@@ -294,7 +355,14 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         if (args.persist) {
           persisted = await saveTaskToHolon(hs, args.holon, task);
         }
-        return ok({ success: true, persisted, task });
+        return ok({
+          success: true,
+          persisted,
+          task,
+          ...(args.frequency && !isRecurring(task)
+            ? { warning: 'frequency is set but the task has no scheduled start: it will not repeat until it gets a date.' }
+            : {}),
+        });
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -312,7 +380,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         tasks: z
           .string()
           .describe(
-            'JSON-encoded array of task inputs: [{ title, id?, description?, type?("task"|"quest"|"bounty"), category?, when?, until?, orderIndex?, dependencies?: string[] }].',
+            'JSON-encoded array of task inputs: [{ title, id?, description?, type?, category?, when?, until?, orderIndex?, dependencies?: string[] }]. type: "task" (default) | "quest" | "bounty" | a note type (' + NOTE_TYPES.join(', ') + '); only task/quest show as open tasks. An unknown type falls back to "task".',
           ),
         persist: z
           .boolean()
@@ -334,7 +402,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         if (parsed.length === 0) return fail("'tasks' is empty.");
 
         const initiator = actorAsInitiator(deps.resolveActor());
-        const allowedTypes = ['task', 'quest', 'bounty'];
+        const allowedTypes: readonly string[] = CREATABLE_TYPES;
         const built: Quest[] = parsed.map((raw) => {
           const t = (raw ?? {}) as Record<string, unknown>;
           const title = String(t.title ?? '').trim();
@@ -471,43 +539,122 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
   // task_update — through the shared catalogue: resolve (id, or title as
   // spoken), stage the change, apply it to the fresh record. Legacy ISO
   // when/until are accepted and translated to the local date/time fields.
+  // The MCP extras (orderIndex, work fields, frequency, one dependency
+  // added/removed) are applied after, through core, and saved once; a call
+  // carrying only extras skips the catalogue step.
+  const catalogueFields = new Set(
+    TASK_UPDATE.fields.map((f) => f.name).filter((n) => !['holon', 'taskId', 'taskRef'].includes(n)),
+  );
+  catalogueFields.add('when');
+  catalogueFields.add('until');
   server.registerTool(
     'task_update',
     {
       description:
-        'Update fields of an existing task/quest and persist it: title, description, category, schedule (date/time local fields, or ISO when/until). A bare time keeps the task on its day; the end moves with the start. Name the task by exact taskId, or by taskRef (its title as spoken). Only the fields passed are changed.',
+        'Update fields of an existing task/quest and persist it: title, description, category, schedule (date/time local fields, or ISO when/until). A bare time keeps the task on its day; the end moves with the start. Name the task by exact taskId, or by taskRef (its title as spoken). Only the fields passed are changed. ' +
+        'Also: frequency makes the task repeat (daily … yearly, counted from its scheduled start; "none" or null stops it repeating — past ticked-off occurrences are kept); addDependency / removeDependency make this task wait (or stop waiting) on another task, given by id or exact-enough title — adding refuses unknown tasks, the task itself, and anything that would form a dependency cycle.',
       inputSchema: toZod(TASK_UPDATE, {
         when: z.string().optional().describe('New scheduled start, ISO 8601 (alternative to date/time).'),
         until: z.string().optional().describe('New scheduled end, ISO 8601 (alternative to endDate/endTime).'),
         orderIndex: z.number().int().optional(),
+        frequency: z
+          .enum([...QUEST_FREQUENCIES, 'none'])
+          .nullable()
+          .optional()
+          .describe('Repeat cadence, counted from the scheduled start. "none" or null stops repeating.'),
+        addDependency: z
+          .string()
+          .optional()
+          .describe('Id (or title) of a task this one must wait on. Added after its existing dependencies.'),
+        removeDependency: z
+          .string()
+          .optional()
+          .describe('Id (or title) of a dependency to drop from this task.'),
         ...WORK_FIELDS,
       }),
     },
     async (args) => {
       try {
-        const { orderIndex, assignees, priority, dueDate, projectId, workflowStatus, ...rest } = args;
-        const run = await runAction(deps, 'task_update', rest as Record<string, unknown>);
-        if (!run.ok) return fail(run.error, run.extra);
-        let task = run.task;
+        const {
+          orderIndex,
+          assignees,
+          priority,
+          dueDate,
+          projectId,
+          workflowStatus,
+          frequency,
+          addDependency,
+          removeDependency,
+          ...rest
+        } = args;
+        const hs = await deps.getHoloSphere();
+        const viaCatalogue = Object.entries(rest).some(([k, v]) => catalogueFields.has(k) && v !== undefined);
+
+        let task: Quest;
+        let change: string | undefined;
+        if (viaCatalogue) {
+          const run = await runAction(deps, 'task_update', rest as Record<string, unknown>);
+          if (!run.ok) return fail(run.error, run.extra);
+          task = run.task;
+          change = describeChange(run.change);
+        } else {
+          const found = await findTask(hs, args.holon, args.taskId, args.taskRef);
+          if ('error' in found) return fail(found.error, found.extra);
+          task = found.task;
+        }
+
         const work = workPatch({ assignees, priority, dueDate, projectId, workflowStatus });
         const hasWork = Object.values(work).some((v) => v !== undefined);
-        if (orderIndex !== undefined || hasWork) {
-          const hs = await deps.getHoloSphere();
-          const before = task;
-          if (orderIndex !== undefined) task = { ...task, orderIndex };
-          if (hasWork) task = applyTaskWorkPatch(task, work, await holonStatuses(deps, args.holon));
-          if (!(await saveTaskToHolon(hs, args.holon, task))) return fail('Save failed.');
-          if (hasWork) {
-            const actor = deps.resolveActor();
-            return ok({
-              success: true,
-              change: describeChange(run.change),
-              task,
-              events: assignmentEvents(args.holon, before, task, { by: actor.id }),
-            });
+        const hasDeps = addDependency !== undefined || removeDependency !== undefined;
+        if (!viaCatalogue && orderIndex === undefined && !hasWork && frequency === undefined && !hasDeps) {
+          return fail('Nothing to change: pass at least one field to update.');
+        }
+        if (orderIndex === undefined && !hasWork && frequency === undefined && !hasDeps) {
+          return ok({ success: true, change, task });
+        }
+
+        const before = task;
+        if (orderIndex !== undefined) task = { ...task, orderIndex };
+        if (hasWork) task = applyTaskWorkPatch(task, work, await holonStatuses(deps, args.holon));
+        if (frequency !== undefined) {
+          const next: QuestFrequency | null = frequency === null || frequency === 'none' ? null : frequency;
+          task = { ...task, ...setQuestFrequency(task, next) };
+        }
+        if (hasDeps) {
+          const all = asList(await hs.getAll(args.holon, 'quests')).filter(
+            (q) => q && !(q as Quest)._deleted && String((q as Quest).id) !== String(task.id),
+          ) as Quest[];
+          for (const [ref, mode] of [
+            [removeDependency, 'remove'],
+            [addDependency, 'add'],
+          ] as const) {
+            if (ref === undefined) continue;
+            const depId = resolveTaskRef(ref, [...all, task]);
+            if ('error' in depId) return fail(depId.error, depId.extra);
+            const edited = editDependency([...all, task], String(task.id), depId.id, mode);
+            if (!edited.ok) {
+              const why =
+                edited.reason === 'cycle'
+                  ? 'it would form a dependency cycle'
+                  : edited.reason === 'self'
+                    ? 'a task cannot depend on itself'
+                    : 'no such task in this holon';
+              return fail(`Cannot ${mode} dependency "${ref}": ${why}.`, { holon: args.holon, taskId: task.id });
+            }
+            task = edited.task;
           }
         }
-        return ok({ success: true, change: describeChange(run.change), task });
+        if (!(await saveTaskToHolon(hs, args.holon, task))) return fail('Save failed.');
+        const actor = deps.resolveActor();
+        return ok({
+          success: true,
+          ...(change ? { change } : {}),
+          task,
+          ...(hasWork ? { events: assignmentEvents(args.holon, before, task, { by: actor.id }) } : {}),
+          ...(frequency && frequency !== 'none' && !isRecurring(task)
+            ? { warning: 'frequency is set but the task has no scheduled start: it will not repeat until it gets a date.' }
+            : {}),
+        });
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -774,12 +921,16 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
     'task_complete',
     {
       description:
-        'Mark a task/quest as completed. Permission rule: completer must be initiator OR participant (or pass isAmbassador:true if the caller has verified it is an ambassador of the holon). Refuses if the task is already completed or stopped. Also records REA events (quest:initiated/completed, appreciation pairs, quest:time_logged) and time-tracking expenses derived from the holon\'s value equation.',
+        'Mark a task/quest as completed. A RECURRING task is not closed: one occurrence is ticked off (the next open one unless `occurrence` names it) and the series stays open. Permission rule: completer must be initiator OR participant (or pass isAmbassador:true if the caller has verified it is an ambassador of the holon). Refuses if the task is already completed or stopped. Also records REA events (quest:initiated/completed, appreciation pairs, quest:time_logged) and time-tracking expenses derived from the holon\'s value equation.',
       inputSchema: toZod(TASK_COMPLETE, {
         isAmbassador: z
           .boolean()
           .optional()
           .describe('Set true to bypass initiator/participant check (caller has resolved ambassador rights elsewhere).'),
+        occurrence: z
+          .string()
+          .optional()
+          .describe('Recurring tasks only: the occurrence to tick off, by its start as task_get shows it (YYYY-MM-DD for an all-day series, an ISO instant for a timed one). Left out, the next occurrence still open is ticked off.'),
       }),
     },
     async (args) => {
@@ -800,6 +951,36 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         const existing = await hs.get(args.holon, 'quests', taskId);
         if (!existing) {
           return fail('Task not found.', { holon: args.holon, taskId });
+        }
+        // A recurring task is never closed by doing it once: one occurrence
+        // is ticked off and credited, the series stays open (the same rule
+        // the kiosk and the dashboard follow).
+        if (isRecurring(existing as Quest)) {
+          const occurrence = args.occurrence?.trim() || nextOpenOccurrence(existing as Quest, new Date())?.when;
+          if (!occurrence) return fail('This recurring task has no occurrence left to complete.', { holon: args.holon, taskId });
+          const ticked = applyOccurrenceCompletion(existing as Quest, occurrence, completerId, { isAmbassador: args.isAmbassador });
+          if (!ticked.ok) {
+            return fail(`Cannot complete this occurrence: ${ticked.reason}.`, { holon: args.holon, taskId, occurrence, reason: ticked.reason });
+          }
+          let eq = DEFAULT_EQUATION;
+          try {
+            eq = await loadEquation(hs, args.holon);
+          } catch {
+            // Falls back to DEFAULT_EQUATION when settings are unreadable.
+          }
+          const occPlan = planOccurrenceCompletion(ticked.task, occurrence, eq, { holonId: args.holon, now: Date.now() });
+          const occOutcome = await executeCompletionPlan(hs, new REAEventStore(hs), args.holon, occPlan);
+          if (!occOutcome.taskSaved) return fail('Save failed.', { holon: args.holon, taskId, errors: occOutcome.errors });
+          return ok({
+            success: true,
+            recurring: true,
+            occurrence,
+            next: nextOpenOccurrence(ticked.task, new Date())?.when ?? null,
+            task: ticked.task,
+            savedActions: occOutcome.savedActions,
+            savedExpenses: occOutcome.savedExpenses,
+            errors: occOutcome.errors,
+          });
         }
         const result = applyTaskCompletion(existing as Quest, completerId, {
           isAmbassador: args.isAmbassador,
@@ -842,6 +1023,109 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
           savedExpenses: outcome.savedExpenses,
           errors: outcome.errors,
         });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  // task_delete — the Telegram card's cancel button / `/delete`. Core owns
+  // who may (canDeleteTask) and how (deleteTaskWithCascade, which also
+  // retracts the holograms published from it).
+  server.registerTool(
+    'task_delete',
+    {
+      description:
+        "Permanently delete a task/event/card from the holon (its quests record) and retract the hologram copies published from it in other holons. Only the task's initiator, or a holon admin, may delete; anyone else is refused. Name the task by taskId, or by taskRef (its title as spoken). Acts as the calling member.",
+      inputSchema: {
+        holon: z.string().describe('Holon id.'),
+        taskId: z.string().optional().describe('Exact task id.'),
+        taskRef: z.string().optional().describe('The task as the user named it (its title, roughly).'),
+        isAdmin: z
+          .boolean()
+          .optional()
+          .describe('Whether the caller is an admin of the holon (set by the server in chat groups).'),
+      },
+    },
+    async (args) => {
+      try {
+        const hs = await deps.getHoloSphere();
+        const found = await findTask(hs, args.holon, args.taskId, args.taskRef);
+        if ('error' in found) return fail(found.error, found.extra);
+        const actor = deps.resolveActor();
+        if (!canDeleteTask(found.task, actor.id, { isAdmin: args.isAdmin === true })) {
+          return fail('Only the task\'s initiator or a holon admin can delete it.', {
+            holon: args.holon,
+            taskId: found.task.id,
+          });
+        }
+        const result = await deleteTaskWithCascade(hs, args.holon, String(found.task.id));
+        if (!result.sourceDeleted) return fail('Delete failed.', { holon: args.holon, taskId: found.task.id });
+        return ok({ success: true, deleted: { id: found.task.id, title: found.task.title }, ...result });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  // task_toggle_stop — the Telegram card's stop (veto) button.
+  server.registerTool(
+    'task_toggle_stop',
+    {
+      description:
+        "Veto (stop) a task as the calling member, or withdraw their veto if they already stopped it. While any member's veto stands the task's status is 'stopped' and it cannot be completed; when the last veto is withdrawn it returns to 'ongoing'. A completed task keeps its status. Returns stopped:true if the veto was added, false if withdrawn.",
+      inputSchema: {
+        holon: z.string().describe('Holon id.'),
+        taskId: z.string().optional().describe('Exact task id.'),
+        taskRef: z.string().optional().describe('The task as the user named it (its title, roughly).'),
+      },
+    },
+    async (args) => {
+      try {
+        const hs = await deps.getHoloSphere();
+        const found = await findTask(hs, args.holon, args.taskId, args.taskRef);
+        if ('error' in found) return fail(found.error, found.extra);
+        const { task, stopped } = toggleStopper(found.task, actorAsParticipant(deps.resolveActor()));
+        if (!(await saveTaskToHolon(hs, args.holon, task))) return fail('Save failed.', { holon: args.holon, taskId: task.id });
+        return ok({ success: true, stopped, status: task.status, task });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  // task_log_time — the Telegram card's ±15 min / ±1 h buttons.
+  server.registerTool(
+    'task_log_time',
+    {
+      description:
+        "Log hours the calling member worked on a task (negative hours removes logged time). Adds to the task's timeTracking for that member and makes them a participant; removing more than they logged is refused; removing down to zero takes them off the participants unless they started or appreciated the task. Refused on a completed task. When the task is completed, logged hours become hour expenses credited to the member.",
+      inputSchema: {
+        holon: z.string().describe('Holon id.'),
+        taskId: z.string().optional().describe('Exact task id.'),
+        taskRef: z.string().optional().describe('The task as the user named it (its title, roughly).'),
+        hours: z.number().describe('Hours to add (e.g. 0.25, 1.5), or negative to remove.'),
+      },
+    },
+    async (args) => {
+      try {
+        const hs = await deps.getHoloSphere();
+        const found = await findTask(hs, args.holon, args.taskId, args.taskRef);
+        if ('error' in found) return fail(found.error, found.extra);
+        const result = logTime(found.task, actorAsParticipant(deps.resolveActor()), args.hours);
+        if (!result.ok) {
+          const why =
+            result.reason === 'completed'
+              ? 'the task is already completed'
+              : result.reason === 'insufficient'
+                ? `only ${result.logged} h logged, cannot remove ${-args.hours} h`
+                : 'hours must be a non-zero number';
+          return fail(`Cannot log time: ${why}.`, { holon: args.holon, taskId: found.task.id, reason: result.reason });
+        }
+        if (!(await saveTaskToHolon(hs, args.holon, result.task))) {
+          return fail('Save failed.', { holon: args.holon, taskId: found.task.id });
+        }
+        return ok({ success: true, loggedHours: result.logged, task: result.task });
       } catch (err) {
         return fail((err as Error).message);
       }

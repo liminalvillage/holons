@@ -39,7 +39,7 @@ Five rules say all of it:
 4. **Who may read is a list the domain layer keeps on the vault**
    (`audience`, opaque here — `@holons/core/privacy` stores holons in NIP-51
    vocabulary) and **who holds which key** is `sent: { [pubkey]: kid }`.
-5. **A key reaches a reader as a NIP-17 DM** (`holons/grant`), accepted only
+5. **A key reaches a reader in a gift wrap** (`holons/grant`), accepted only
    from a sender that speaks for the holon, and kept in the reader's own
    personal-holon `_vault` so every device of theirs recovers it.
 
@@ -49,7 +49,7 @@ Five rules say all of it:
      │                                                            │
      │ vault _vault/<lens>[/<item>] (self-sealed)       keyring   │
      │   keys (history), audience, sent                 copies    │
-     └────────── NIP-17 DM `holons/grant` ───────────► reader ───┘
+     └────────── gift wrap `holons/grant` ───────────► reader ───┘
                                            reader's _vault/grant:<holon>:<lens>[:<item>]
 ```
 
@@ -89,6 +89,12 @@ Tombstones stay plain: `{ id, _deleted: true }` says nothing but "gone".
 ```
 { t: 'holons/grant', v: 2, holon, lens, item?, kid, key: '<hex K_scope>', at }
 ```
+
+On the wire a grant is a NIP-59 gift wrap (kind 1059) to the reader. The
+event inside is NIP-78 application data — kind 30078, `["d", "holons/grant"]`
+— and not a NIP-17 chat message: a chat app shows every kind 14 it unwraps,
+and this one's content is a key. Grants sent before that (kind 14, subject
+`holons/grant`) are still accepted.
 
 The instance subscribes to its own gift wraps as soon as the transport is
 up (`nostr.grants !== false`) and accepts them automatically: the key must

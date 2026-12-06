@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 
 import { describe, it, expect, vi } from 'vitest';
-import { deriveTelegramNostrKey } from '@holons/core/auth';
+import {
+  chatLinkSecret,
+  custodyFromEnv,
+  deriveTelegramNostrKey,
+} from '@holons/core/auth';
 import { toNpub, toNsec } from '@holons/core/nostr';
 import Keys, { keyLinkRelaysFromEnv } from '../src/Keys.js';
 import {
@@ -10,6 +14,12 @@ import {
   keyLinkDeepLinkPayload,
   keyLinkProofTemplate,
 } from '@holons/core/users';
+import {
+  findLinkCode,
+  issueLinkCode,
+  redeemHolonLink,
+  storeLinkCode,
+} from '@holons/core/sandbox';
 
 const SECRET = 'test-derivation-secret';
 const OWN_PK = 'a'.repeat(64);
@@ -288,6 +298,149 @@ describe('/start keylink_… (proof published from the screen)', () => {
     const group = ctxFor({ chatType: 'group', text: `/start ${payload}` });
     await keys.acceptDeepLink(group, payload);
     expect(group.reply.mock.calls[0][0]).toMatch(/private chat/);
+  });
+});
+
+describe('/linkcode (one link code for groups and people)', () => {
+  const WA_PK = 'c'.repeat(64);
+  const linkSecret = () =>
+    chatLinkSecret(custodyFromEnv({ NOSTR_DERIVATION_SECRET: SECRET }));
+  // What the WhatsApp bot does on /linkcode in a private chat: same custody → same secret.
+  async function whatsappIssues(db, now = 1_800_000_000) {
+    const { code, record } = issueLinkCode({
+      scope: 'person',
+      provider: 'whatsapp',
+      key: WA_PK,
+      secret: await linkSecret(),
+      now: now * 1000,
+    });
+    await storeLinkCode(db, record);
+    return code;
+  }
+  const codeIn = text =>
+    /([A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4})/.exec(text)?.[1];
+
+  it('redeems a WhatsApp code in a private chat: the account joins this person, once', async () => {
+    const { keys, db, changed } = build();
+    const code = await whatsappIssues(db);
+
+    const ctx = ctxFor({ text: `/linkcode ${code.toLowerCase()}` });
+    await keys.linkCodeCommand(ctx);
+    expect(ctx.reply.mock.calls[0][0]).toContain(
+      `Linked your WhatsApp account (<code>${toNpub(WA_PK)}</code>)`
+    );
+    expect(changed).toHaveBeenCalledWith(42);
+    expect((await db.get('42', 'users', '42')).linkedKeys).toEqual([WA_PK]);
+
+    const again = ctxFor({ text: `/linkcode ${code}` });
+    await keys.linkCodeCommand(again);
+    expect(again.reply.mock.calls[0][0]).toMatch(/already used/);
+
+    // /key lists it, and /key unlink frees it
+    const unlink = ctxFor({ text: `/key unlink ${WA_PK}` });
+    await keys.command(unlink);
+    expect(unlink.reply.mock.calls[0][0]).toMatch(/^Unlinked/);
+    expect('linkedKeys' in (await db.get('42', 'users', '42'))).toBe(false);
+  });
+
+  it('refuses a key linked to another person, unknown and expired codes', async () => {
+    const { keys, db, tick } = build();
+    await keys.linkCodeCommand(
+      ctxFor({ text: `/linkcode ${await whatsappIssues(db)}` })
+    );
+    const other = ctxFor({
+      userId: 43,
+      text: `/linkcode ${await whatsappIssues(db, 1_800_000_010)}`,
+    });
+    await keys.linkCodeCommand(other);
+    expect(other.reply.mock.calls[0][0]).toMatch(
+      /already linked to another Telegram account/
+    );
+    expect(await db.get('43', 'users', '43')).toBeNull();
+
+    const unknown = ctxFor({ text: '/linkcode ABCD-EFGH' });
+    await keys.linkCodeCommand(unknown);
+    expect(unknown.reply.mock.calls[0][0]).toMatch(/do not know that code/);
+
+    const late = await whatsappIssues(db, 1_800_000_020);
+    tick(16 * 60);
+    const expired = ctxFor({ text: `/linkcode ${late}` });
+    await keys.linkCodeCommand(expired);
+    expect(expired.reply.mock.calls[0][0]).toMatch(/expired/);
+  });
+
+  it('a bare /linkcode in a private chat gives a personal code the WhatsApp side redeems', async () => {
+    const { keys, db } = build();
+    const ctx = ctxFor({ text: '/linkcode' });
+    await keys.linkCodeCommand(ctx);
+    const [text, extra] = ctx.reply.mock.calls[0];
+    const code = codeIn(text);
+    expect(text).toContain(`/linkcode ${code}`);
+    expect(extra.parse_mode).toBe('HTML');
+    const record = await findLinkCode(db, code, await linkSecret());
+    expect(record).toMatchObject({
+      scope: 'person',
+      sourceProvider: 'telegram',
+      holonId: '42',
+      issuedBy: deriveTelegramNostrKey(42, SECRET).publicKey,
+    });
+
+    // The WhatsApp bot (same secret, same store) redeems it for its member.
+    const res = await redeemHolonLink(db, {
+      code,
+      secret: await linkSecret(),
+      presence: {
+        scope: 'person',
+        account: { provider: 'whatsapp', key: WA_PK },
+      },
+      seat: async (_b, ks) => ks,
+      now: 1_800_000_060_000,
+    });
+    expect(res).toMatchObject({ ok: true, holonId: '42', seated: [WA_PK] });
+    expect((await db.get('42', 'users', '42')).linkedKeys).toEqual([WA_PK]);
+  });
+
+  it('in a group: admins get a group code for the group holon, sent privately; codes are refused', async () => {
+    const isAdmin = vi.fn(async () => true);
+    const { keys, db } = build({ isAdmin });
+    const group = ctxFor({ chatType: 'supergroup', text: '/linkcode' });
+    group.chat.id = -1001234;
+    group.telegram = { sendMessage: vi.fn(async () => ({})) };
+    await keys.linkCodeCommand(group);
+    expect(group.reply.mock.calls[0][0]).toMatch(/private message/);
+    const [to, dmText] = group.telegram.sendMessage.mock.calls[0];
+    expect(to).toBe(42);
+    const code = codeIn(dmText);
+    expect(await findLinkCode(db, code, await linkSecret())).toMatchObject({
+      scope: 'group',
+      holonId: '-1001234',
+      sourceBindingId: 'telegram:-1001234',
+    });
+
+    isAdmin.mockResolvedValueOnce(false);
+    const member = ctxFor({ chatType: 'group', text: '/linkcode' });
+    await keys.linkCodeCommand(member);
+    expect(member.reply.mock.calls[0][0]).toMatch(/Only a group admin/);
+
+    const redeem = ctxFor({ chatType: 'group', text: `/linkcode ${code}` });
+    await keys.linkCodeCommand(redeem);
+    expect(redeem.reply.mock.calls[0][0]).toMatch(/holon is fixed/);
+
+    const me = ctxFor({ chatType: 'group', text: '/linkcode me' });
+    await keys.linkCodeCommand(me);
+    expect(me.reply.mock.calls[0][0]).toMatch(/private chat/);
+  });
+
+  it('a group code is refused in a private chat', async () => {
+    const { keys, db } = build({ isAdmin: async () => true });
+    const group = ctxFor({ chatType: 'group', text: '/linkcode' });
+    group.chat.id = -100;
+    await keys.linkCodeCommand(group);
+    const code = codeIn(group.reply.mock.calls[0][0]);
+    expect(await findLinkCode(db, code, await linkSecret())).toBeTruthy();
+    const ctx = ctxFor({ text: `/linkcode ${code}` });
+    await keys.linkCodeCommand(ctx);
+    expect(ctx.reply.mock.calls[0][0]).toMatch(/group link code/);
   });
 });
 

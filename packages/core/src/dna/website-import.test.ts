@@ -130,11 +130,14 @@ describe('buildGenes', () => {
 
 const REAL = join(process.env.WEBSITE || join(homedir(), 'Projects/website'));
 describe.skipIf(!existsSync(join(REAL, 'dna.html')))('the real website page', () => {
-  it('gives 7 valid genes under the byte cap, with no framework ref left dangling', async () => {
+  // The page is edited on its own schedule (it gained `thresholds` a week
+  // after this was written): what holds is one gene per section it has.
+  it('gives one valid gene per section, under the byte cap, with no framework ref left dangling', async () => {
     const content: any = await import(pathToFileURL(join(REAL, 'src/dna/content.js')).href);
     const parsed = lib.parseDnaHtml(readFileSync(join(REAL, 'dna.html'), 'utf8'));
     const { genes } = lib.buildGenes({ parsed, content, isIcon });
-    expect(genes).toHaveLength(7);
+    expect(parsed.genes.length).toBeGreaterThan(0);
+    expect(genes).toHaveLength(parsed.genes.length);
     expect(validateGenes(genes)).toEqual([]);
     for (const g of genes) expect(geneBytes(g)).toBeLessThanOrEqual(GENE_LIMITS.bytes);
     expect(dnaHash(genes)).toMatch(/^[0-9a-f]{64}$/);

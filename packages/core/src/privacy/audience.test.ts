@@ -4,7 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import { createHoloSphere } from '../holosphere/factory.js';
 import { testKey } from '../protocol/testing.js';
-import { audience, isLocked, lock, privacyOfHolon, share, sync, unlock, unshare } from './audience.js';
+import { audience, ensureHolonSealed, isLocked, lock, privacyOfHolon, share, sync, unlock, unshare } from './audience.js';
+import { resolveTenant } from '../tenant/profile.js';
+import { HOLON_SCOPE } from './types.js';
 
 const APP = 'audience-test';
 const H = '-100777';
@@ -125,5 +127,38 @@ describe('privacy verbs', () => {
     const view = await audience(hs, { holon: H, lens: 'quests', item: 'q1' });
     expect(view).toEqual({ scope: { holon: H, lens: 'quests', item: 'q1' }, locked: true, owned: false, canManage: false, holons: [] });
     expect(await sync(hs, H)).toEqual({});
+  });
+
+  it('an org tenant re-keys an open holon sealed under a key it cannot open, so its writes go through', async () => {
+    // The web (org edition) found the user's personal holon sealed by a key
+    // it held no copy of — every write failed "no key … ask the owner".
+    const ORG = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'wss://relay.acme.example' } });
+    const org = (sk = testKey().sk) => createHoloSphere({ appName: APP, privateKey: sk, store: { adapter: 'memory' }, relays: [], tenant: ORG });
+    const P = '235000222';
+    const other = org();
+    await other.ready();
+    await lock(other, { holon: P, lens: HOLON_SCOPE });
+    const me = org();
+    await me.ready();
+    me.store.importEvents(other.store.exportEvents({ holon: P }));
+    expect(await isLocked(me, { holon: P, lens: HOLON_SCOPE })).toBe(true);
+
+    await me.put(P, 'vouchers', { id: 'v1', unit: 'MEAL' });
+    expect(me.store.getEvents(P, 'vouchers', 'v1')[0].content).not.toContain('MEAL');
+    expect((await me.get(P, 'vouchers', 'v1'))?.unit).toBe('MEAL');
+    expect(await ensureHolonSealed(me, P)).toBe(true);
+  });
+
+  it('an org tenant never re-keys a founded holon another member sealed', async () => {
+    const ORG = resolveTenant({ env: { HOLONS_EDITION: 'org', HOLONS_TENANT: 'acme', HOLOSPHERE_RELAYS: 'wss://relay.acme.example' } });
+    const owner = createHoloSphere({ appName: APP, privateKey: testKey().sk, store: { adapter: 'memory' }, relays: [], tenant: ORG });
+    await owner.ready();
+    await owner.foundHolon(H);
+    await lock(owner, { holon: H, lens: HOLON_SCOPE });
+    const me = createHoloSphere({ appName: APP, privateKey: testKey().sk, store: { adapter: 'memory' }, relays: [], tenant: ORG });
+    await me.ready();
+    me.store.importEvents(owner.store.exportEvents({ holon: H }));
+    expect(await ensureHolonSealed(me, H)).toBe(false);
+    await expect(me.put(H, 'vouchers', { id: 'v1', unit: 'MEAL' })).rejects.toThrow(/no key|not sealed/);
   });
 });

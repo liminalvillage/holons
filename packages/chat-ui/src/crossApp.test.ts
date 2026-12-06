@@ -6,7 +6,6 @@ import type { ReplyInput } from './agent.js';
 import { HolosphereChatBindings } from './bindings.js';
 import { ChatSandbox, type GroupTurn, type KnownChat } from './chatSandbox.js';
 import { GroupHistories } from './history.js';
-import { HolosphereLinkCodes } from './linkCodes.js';
 import { MembershipSync, type MembershipOps } from './membership.js';
 import { memoryStore } from './testing.js';
 
@@ -60,7 +59,7 @@ function bot(
       }),
     },
     createHolon: vi.fn(async () => `${provider}_holon_${++n}`),
-    linkCodes: new HolosphereLinkCodes(shared),
+    linkCodes: shared,
     linkSecret: 'secret',
     ...(over.sendPrivate ? { sendPrivate: over.sendPrivate } : {}),
     ...(over.listChats ? { listChats: over.listChats } : {}),

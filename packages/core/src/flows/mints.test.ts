@@ -6,7 +6,7 @@ import { bootstrapActors } from '../protocol/membership.js';
 import { attestation } from '../protocol/events.js';
 import { shuffled, signedEntry, testKey } from '../protocol/testing.js';
 import { lunationAt } from './lunation.js';
-import { buildMint, foldMints, foldMintsFromLenses, isMint, mintedTotal, mintedUnits } from './mints.js';
+import { buildMint, foldMints, foldMintsFromLenses, grantedTo, isMint, mintedTotal, mintedUnits } from './mints.js';
 
 const T0 = 1_760_000_000;
 const holon = testKey();
@@ -49,6 +49,27 @@ describe('foldMints', () => {
     expect(mintedUnits(f)).toEqual(['EUR', 'L']);
     expect(f.mints[1].memo).toBe('casa selva lot');
     expect(f.source).toBe('bootstrap');
+  });
+
+  it('a directed mint opens access for its holder and never enters the pot', () => {
+    const pot = entry(treasurer.sk, buildMint({ amount: 50, unit: 'meal', at: T0 * 1000 }) as never, T0);
+    const toAda = entry(treasurer.sk, buildMint({ amount: 10, unit: 'meal', to: ' 42 ', at: T0 * 1000 }) as never, T0 + 1);
+    const toAgain = entry(steward.sk, buildMint({ amount: 5, unit: 'MEAL', to: '42', at: T0 * 1000 }) as never, T0 + 2);
+    const byMember = entry(ada.sk, buildMint({ amount: 99, unit: 'meal', to: '42', at: T0 * 1000 }) as never, T0 + 3);
+    const f = foldMints({ entries: shuffled([pot, toAda, toAgain, byMember]), actors: actors() });
+    expect(f.byUnit).toEqual({ MEAL: 50 });
+    expect(f.granted).toEqual({ '42': { MEAL: 15 } });
+    expect(grantedTo(f, '42', 'meal')).toBe(15);
+    expect(grantedTo(f, 'nobody', 'meal')).toBe(0);
+    expect(f.mints.filter((m) => m.to === '42').map((m) => m.status)).toEqual(['issued', 'issued', 'rejected']);
+  });
+
+  it('a disputed directed mint grants nothing and is not pending pot money', () => {
+    const lot = entry(treasurer.sk, buildMint({ amount: 10, unit: 'meal', to: '42', at: T0 * 1000 }) as never, T0);
+    const no = entry(steward.sk, attestation(lot.id, 'dispute') as never, T0 + 1);
+    const f = foldMints({ entries: [lot, no], actors: actors() });
+    expect(f.granted).toEqual({});
+    expect(f.pendingByUnit).toEqual({});
   });
 
   it('refuses a bad amount or a missing unit', () => {

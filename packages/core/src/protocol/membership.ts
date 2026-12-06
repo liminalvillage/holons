@@ -190,6 +190,34 @@ export async function syncMembersLog(hs: HoloSphere, holon: string, desired: Map
 }
 
 /**
+ * Seat `keys` as members of a holon someone already founded — add-only (a
+ * key already seated keeps its role; nobody is unseated) and NEVER founding:
+ * an unfounded holon gets no genesis from here, so nothing written before
+ * is hidden behind one. Returns the keys that hold a seat afterwards. The
+ * ops count only where this instance's key is an ambassador
+ * (`isAmbassadorOf`).
+ */
+export async function seatMembers(hs: HoloSphere, holon: string, keys: Iterable<string>): Promise<string[]> {
+  const want = [...new Set([...keys].map((k) => String(k).toLowerCase()))];
+  const current = await hs.getMembers(String(holon));
+  if (!current.size) return [];
+  const desired = new Map<string, Role>();
+  for (const k of want) if (!current.has(k)) desired.set(k, 'member');
+  if (desired.size) await syncMembersLog(hs, String(holon), desired, { prune: false, founding: false });
+  const after = await hs.getMembers(String(holon));
+  return want.filter((k) => after.has(k));
+}
+
+/** Whether this instance's key is an ambassador (admin) in the holon's members log. */
+export async function isAmbassadorOf(hs: HoloSphere, holon: string): Promise<boolean> {
+  try {
+    return (await hs.getMembers(String(holon))).get(String(hs.currentPubkey ?? '').toLowerCase()) === 'admin';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Who seated each currently seated key: the author of the add that holds, as
  * the timeline folds it (holosphere `buildTimeline` — the one fold: genesis
  * first, gated by `maySeat`, the founder's seat the founder's own, a severed

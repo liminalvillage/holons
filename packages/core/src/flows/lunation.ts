@@ -153,3 +153,114 @@ export function lunationAt(ts: number = Date.now()): Lunation {
   const from = trueNewMoon(k);
   return { index: numberOf(from), from, to: trueNewMoon(k + 1) - 1 };
 }
+
+/** The full moon of synodic index `k`: the same correction, half a cycle on. */
+const trueFullMoon = (k: number): number => trueNewMoon(k + 0.5);
+
+/** The eight names of the moon's phase, waxing from new to new. */
+export const LUNAR_PHASE_NAMES = [
+  'New Moon',
+  'Waxing Crescent',
+  'First Quarter',
+  'Waxing Gibbous',
+  'Full Moon',
+  'Waning Gibbous',
+  'Last Quarter',
+  'Waning Crescent',
+] as const;
+
+export type LunarPhaseName = (typeof LUNAR_PHASE_NAMES)[number];
+
+/** Where a moment sits in its lunar cycle. */
+export interface LunarPosition {
+  /** The cycle containing the moment (its number, new moon, end). */
+  lunation: Lunation;
+  /** Days since the cycle's new moon (decimal; the bot's `/age`). */
+  age: number;
+  /** Day of the cycle, 1-based (the new moon's day is day 1). */
+  day: number;
+  /**
+   * Position through the cycle, 0 → 1: 0 at the new moon, exactly 0.5 at
+   * this cycle's true full moon, approaching 1 at the next new moon.
+   */
+  fraction: number;
+  /** Phase name, by eighths of the cycle centred on new, quarters and full. */
+  phase: LunarPhaseName;
+  /** This cycle's full moon, in ms. */
+  fullMoon: number;
+  /** The next new moon after the moment (opens the next cycle), in ms. */
+  nextNewMoon: number;
+  /** The next full moon after the moment, in ms (this cycle's, or the next's). */
+  nextFullMoon: number;
+}
+
+/**
+ * The moon at `ts`: cycle number, age and day, phase name and the next new
+ * and full moons — what the Telegram bot's `/lunation`, `/age`, `/phase`,
+ * `/newmoon` and `/fullmoon` answer, from this module's maths alone.
+ */
+export function lunarPositionAt(ts: number = Date.now()): LunarPosition {
+  const k = indexContaining(ts);
+  const from = trueNewMoon(k);
+  const next = trueNewMoon(k + 1);
+  const fullMoon = trueFullMoon(k);
+  const lunation: Lunation = { index: numberOf(from), from, to: next - 1 };
+  const age = (ts - from) / MS_PER_DAY;
+  const fraction =
+    ts < fullMoon
+      ? (0.5 * (ts - from)) / (fullMoon - from)
+      : 0.5 + (0.5 * (ts - fullMoon)) / (next - fullMoon);
+  const phase = LUNAR_PHASE_NAMES[Math.floor(fraction * 8 + 0.5) % 8];
+  return {
+    lunation,
+    age,
+    day: Math.floor(age) + 1,
+    fraction,
+    phase,
+    fullMoon,
+    nextNewMoon: next,
+    nextFullMoon: ts < fullMoon ? fullMoon : trueFullMoon(k + 1),
+  };
+}
+
+/**
+ * A suggested team activity for each day of the cycle, the table the Telegram
+ * bot's `/prompt` reads (packages/telegram-ui/src/Lunation.js, by Maija
+ * Grudule's moon_bot). 28 entries; days 29–30 of a long cycle repeat the last.
+ */
+export const LUNAR_DAY_PROMPTS: readonly string[] = [
+  'Day 1: Group Dreaming Session: Share your dreams and aspirations in a circle, encouraging openness and understanding.',
+  'Day 2: Emotional Mapping: Individually draw out a map of emotions associated with your dreams, then discuss as a team.',
+  'Day 3: Dream Visioning Workshop: Create a collaborative vision board for your shared dream.',
+  'Day 4: Impact Theater: Enact short plays on how achieving your dream will positively impact your lives and the community.',
+  'Day 5: Fear Combat Workshop: Discuss common fears and obstacles, then brainstorm solutions together.',
+  'Day 6: Resource Circle: Identify team skills, knowledge, and external resources you can call upon to support your dream.',
+  'Day 7: New Moon Meditation: Conduct a group meditation session to visualize your dream coming to life.',
+  'Day 8: Action Planning Workshop: As a team, break down your dream into actionable steps and tasks.',
+  'Day 9: Flowchart Challenge: In groups, create flowcharts of task sequences and discuss their effectiveness.',
+  'Day 10: Resource Rally: Organize a game where teams compete to gather resources for the tasks.',
+  'Day 11: Risk Management Forum: Discuss potential risks and collaboratively plan for contingencies.',
+  'Day 12: Task Trading: Negotiate and delegate tasks, allowing team members to take on roles that best utilize their skills.',
+  'Day 13: Plan Exhibition: Present your final plan to the rest of the team for a comprehensive review.',
+  'Day 14: Moonlight Celebration: Host a team gathering under the First Quarter Moon to celebrate your planning achievements.',
+  'Day 15: Step-By-Step Relay: In a relay race style, start executing the first steps of your plan.',
+  "Day 16: Progress Puzzle: Compile each day's progress into a team 'puzzle' that visually represents your journey.",
+  'Day 17: Checkpoint Chats: Set aside time for team discussions about daily progress.',
+  'Day 18: Wellness Workshop: Hold a yoga or mindfulness session to ensure the team is feeling good about the work.',
+  'Day 19: Revision Roundtable: Review the plan and make necessary adjustments together.',
+  'Day 20: Energy Exchange: Mix up the tasks among the team members to maintain energy levels.',
+  'Day 21: Full Moon Reflection: Share progress updates in a circle under the Full Moon.',
+  'Day 22: Success Showcase: Exhibit your accomplishments as a team to appreciate the efforts of everyone.',
+  'Day 23: Victory Party: Host a party to celebrate your achievements, big and small.',
+  'Day 24: Story Circles: Share personal experiences and learnings in a storytelling circle.',
+  'Day 25: Inspiration Interviews: Pair up and interview each other about your experiences and inspirations.',
+  'Day 26: Idea Improvement Workshop: Host a workshop where you collectively brainstorm on how to enhance your strategy for the next cycle.',
+  'Day 27: Relaxation Retreat: Have a team day out or a rest day to rejuvenate before the next cycle begins.',
+  "Day 28: Gratitude Gathering: Assemble and express your gratitude for each other and for the journey you've completed under the Last Quarter Moon.",
+];
+
+/** The suggested activity for a 1-based day of the cycle (clamped to the table). */
+export function lunarDayPrompt(day: number): string {
+  const i = Math.min(Math.max(Math.floor(day), 1), LUNAR_DAY_PROMPTS.length) - 1;
+  return LUNAR_DAY_PROMPTS[i];
+}

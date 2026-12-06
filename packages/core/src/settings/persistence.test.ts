@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseHolonSettings, readHolonSettings } from './index.js';
+import { parseHolonSettings, patchSettings, readHolonSettings } from './index.js';
 
 /**
  * A settings lens holding several records, the way a real one does once a
@@ -125,5 +125,46 @@ describe('parseHolonSettings', () => {
     expect(parseHolonSettings({ id: '-1004438000774', name: 'unknown' }).name).toBe('');
     expect(parseHolonSettings({ id: 'h1', name: 'Holon h1' }).name).toBe('');
     expect(parseHolonSettings({ id: 'h1' }).name).toBe('');
+  });
+});
+
+describe('patchSettings', () => {
+  function store(records: Record<string, any>) {
+    const puts: any[] = [];
+    return {
+      puts,
+      records,
+      async get(_h: string, _l: string, key: string) {
+        return records[key] ?? null;
+      },
+      async getAll() {
+        return Object.values(records);
+      },
+      async put(_h: string, _l: string, value: any) {
+        puts.push(value);
+        records[value.id] = value;
+      },
+    };
+  }
+
+  it('changes only the given top-level keys, shallowly, and removes null keys', async () => {
+    const hs = store({ h1: { ...settingsDoc, stock: { autoOffer: false, other: 1 }, _clock: { name: 1 } } });
+    const out = await patchSettings(hs as any, 'h1', { name: 'Casa Nuova', stock: { autoOffer: true }, language: null });
+    expect(out).toEqual({
+      id: 'h1',
+      name: 'Casa Nuova',
+      valueEquation: { completed: 2 },
+      currencies: ['eur'],
+      stock: { autoOffer: true },
+      _clock: { name: 1 },
+    });
+    expect(hs.puts).toHaveLength(1);
+  });
+
+  it('cannot change the id or metadata, and writes under the holon key when nothing was stored', async () => {
+    const hs = store({});
+    const out = await patchSettings(hs as any, 'h9', { id: 'other', _vault: 'x', timezone: 'Europe/Rome' });
+    expect(out).toEqual({ id: 'h9', timezone: 'Europe/Rome' });
+    await expect(patchSettings(hs as any, 'h9', [] as any)).rejects.toThrow(/patch must be an object/);
   });
 });

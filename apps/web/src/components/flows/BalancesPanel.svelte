@@ -890,7 +890,7 @@
     min-height: 2.5rem;
     padding: 0 0.85rem;
     border-radius: 999px;
-    background: rgba(15, 118, 110, 0.18);
+    background: var(--color-accent-subtle);
     color: #5eead4;
     font-size: 0.82rem;
     font-weight: 600;
@@ -1063,9 +1063,9 @@
   }
 
   .pick.on {
-    background: rgba(15, 118, 110, 0.22);
-    border-color: #0f766e;
-    color: #f0fdfa;
+    background: var(--color-accent-subtle);
+    border-color: var(--color-accent);
+    color: #fff;
   }
 
   .more {
@@ -1099,8 +1099,8 @@
     width: 3.6rem;
     height: 3.6rem;
     border-radius: 50%;
-    background: var(--flow-accent, #0f766e);
-    color: #f0fdfa;
+    background: var(--flow-accent, var(--color-accent));
+    color: #fff;
     font-size: 2rem;
     line-height: 1;
     display: grid;
@@ -1203,7 +1203,7 @@
   .amount-field input:focus,
   .text-field input:focus {
     outline: none;
-    border-color: #0f766e;
+    border-color: var(--color-accent);
   }
 
   .field-label {

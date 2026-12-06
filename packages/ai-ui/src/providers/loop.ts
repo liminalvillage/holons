@@ -9,6 +9,7 @@ import type {
   AgentTool,
   HistoryMessage,
   LLMProvider,
+  PromptImage,
   ToolCall,
   ToolDispatcher,
 } from './types.js';
@@ -21,6 +22,8 @@ export interface AgentLoopParams {
   prompt: string;
   /** Prior exchanges replayed before the prompt (short-term memory). */
   history?: HistoryMessage[];
+  /** Pictures that go with the prompt, for the model to look at. */
+  images?: PromptImage[];
   /** Hard cap on turns (defensive against runaway loops). Default 10. */
   maxIterations?: number;
   /** Streaming hook: assistant text as each turn produces it. */
@@ -58,6 +61,7 @@ export async function runAgentLoop(
     tools,
     userPrompt: prompt,
     history: params.history,
+    ...(params.images?.length ? { userImages: params.images } : {}),
   });
   const textChunks: string[] = [];
   let iterations = 0;

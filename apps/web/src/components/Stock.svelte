@@ -64,6 +64,7 @@
     type ShelfRow,
   } from "$lib/stock";
   import PillSwitch from "./flows/PillSwitch.svelte";
+  import TitleBar from "./shared/TitleBar.svelte";
   import Sheet from "./flows/Sheet.svelte";
 
   const holosphere = getContext("holosphere") as HoloSphere;
@@ -691,12 +692,15 @@
 </script>
 
 <div class="board" id="stock-top">
-  <header class="top">
-    <div class="titles">
-      <h1>Stock</h1>
-      <p class="sub">What this {words.holon} keeps, in quantity — and what the federation could move.</p>
-    </div>
-  </header>
+  <!-- Adding sits with the header, like every other page's "+ Add …"; the
+       old floating + collided with the Feedback button. -->
+  <TitleBar title="Stock">
+    <svelte:fragment slot="actions">
+      {#if panel === "shelf"}
+        <button type="button" class="add-item" on:click={openAdd}>+ Add item</button>
+      {/if}
+    </svelte:fragment>
+  </TitleBar>
 
   <!-- The board's one navigation: which reading of the shelf to show. -->
   <nav class="tabs">
@@ -898,9 +902,6 @@
         {/each}
       {/if}
     </section>
-    <button type="button" class="fab" on:click={openAdd} aria-label="Add an item" title="Add an item">
-      +
-    </button>
   {/if}
 
   {#if notice}
@@ -913,7 +914,7 @@
   <Sheet title={row.spec.name} on:close={closeItem}>
     <div class="sheet-head">
       <span class="rtype">{row.spec.category}</span>
-      <button type="button" class="link" on:click={() => openEdit(row.spec)}>✎ Edit item</button>
+      <button type="button" class="link" on:click={() => openEdit(row.spec)}>Edit item</button>
     </div>
     <div class="level">
       <span class="big">{fmtQty(row.onhand, row.spec.unit)}</span>
@@ -1009,7 +1010,7 @@
           Remove {row.spec.name}
         </button>
       {:else}
-        <button type="button" class="ghost" on:click={() => (confirmDelete = true)}>Remove item</button>
+        <button type="button" class="danger" on:click={() => (confirmDelete = true)}>Remove item</button>
       {/if}
     </svelte:fragment>
   </Sheet>
@@ -1064,7 +1065,7 @@
 
 <style>
   .board {
-    --flow-accent: #0f766e;
+    --flow-accent: var(--color-accent);
     padding: 0.9rem 1rem calc(5rem + env(safe-area-inset-bottom));
     max-width: 52rem;
     margin: 0 auto;
@@ -1081,11 +1082,6 @@
     margin-bottom: 0.8rem;
   }
 
-  h1 {
-    margin: 0;
-    font-size: 1.45rem;
-    font-weight: 600;
-  }
 
   h2 {
     margin: 0;
@@ -1145,7 +1141,7 @@
   }
 
   .section.partner {
-    color: #5eead4;
+    color: var(--color-accent-light);
   }
 
   .k {
@@ -1198,7 +1194,7 @@
   }
 
   .row.is-foreign {
-    border-left: 4px solid #0f766e;
+    border-left: 4px solid var(--color-accent);
   }
 
   .row .text {
@@ -1238,7 +1234,7 @@
   }
 
   .basis.in {
-    color: #5eead4;
+    color: var(--color-accent-light);
   }
 
   .bar {
@@ -1283,7 +1279,7 @@
     border-radius: 999px;
     white-space: nowrap;
     background: rgba(16, 185, 129, 0.16);
-    color: #6ee7b7;
+    color: var(--color-success);
   }
 
   .status.st-low {
@@ -1298,14 +1294,14 @@
   }
 
   .status.buy {
-    background: rgba(15, 118, 110, 0.22);
-    color: #99f6e4;
+    background: var(--color-accent-subtle);
+    color: var(--color-accent-light);
   }
 
   .status.available,
   .status.ok {
     background: rgba(16, 185, 129, 0.16);
-    color: #6ee7b7;
+    color: var(--color-success);
   }
 
   .chip {
@@ -1313,8 +1309,8 @@
     min-height: 2.4rem;
     padding: 0 0.9rem;
     border-radius: 999px;
-    background: var(--flow-accent, #0f766e);
-    color: #f0fdfa;
+    background: var(--flow-accent, var(--color-accent));
+    color: #fff;
     font-size: 0.82rem;
     font-weight: 600;
     touch-action: manipulation;
@@ -1345,8 +1341,8 @@
   }
 
   .actions .primary {
-    background: var(--flow-accent, #0f766e);
-    color: #f0fdfa;
+    background: var(--flow-accent, var(--color-accent));
+    color: #fff;
   }
 
   .actions .primary:disabled {
@@ -1389,7 +1385,7 @@
   }
 
   .note a {
-    color: #5eead4;
+    color: var(--color-accent-light);
   }
 
   .note.toast {
@@ -1408,28 +1404,20 @@
     animation: stock-rise 0.25s ease both;
   }
 
-  .fab {
-    position: fixed;
-    right: calc(1.1rem + env(safe-area-inset-right));
-    bottom: calc(1.3rem + env(safe-area-inset-bottom));
-    z-index: 40;
-    width: 3.6rem;
-    height: 3.6rem;
-    border-radius: 50%;
-    background: var(--flow-accent, #0f766e);
-    color: #f0fdfa;
-    font-size: 2rem;
-    line-height: 1;
-    display: grid;
-    place-items: center;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    touch-action: manipulation;
-    transition: transform 0.1s ease;
+  .add-item {
+    min-height: 2.5rem;
+    padding: 0 1rem;
+    border-radius: var(--radius-lg, 0.5rem);
+    background: var(--color-accent);
+    color: #fff;
+    font-size: 0.875rem;
+    font-weight: 600;
   }
 
-  .fab:active {
-    transform: scale(0.92);
+  .add-item:hover {
+    background: var(--color-accent-hover);
   }
+
 
   /* ── Sheet content ──────────────────────────────────────────────────── */
   .sheet-head {
@@ -1442,7 +1430,7 @@
 
   .link {
     background: none;
-    color: #5eead4;
+    color: var(--color-accent-light);
     font-size: 0.85rem;
     font-weight: 600;
     padding: 0.3rem 0;
@@ -1459,7 +1447,7 @@
   .big {
     margin: 0;
     font-size: 1.8rem;
-    color: #5eead4;
+    color: var(--color-accent-light);
     font-variant-numeric: tabular-nums;
   }
 
@@ -1496,7 +1484,7 @@
 
   .mv .g {
     font-size: 1.2rem;
-    color: #5eead4;
+    color: var(--color-accent-light);
   }
 
   .move {
@@ -1509,18 +1497,29 @@
     margin-bottom: 0.9rem;
   }
 
+  /* Form labels read like every other form (sentence case); the uppercase
+     .k stays for stat keys. */
+  .text-field > .k,
+  .k.field-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--color-text-secondary);
+  }
+
   .amount-field input,
   .text-field input {
     display: block;
     width: 100%;
     margin-top: 0.3rem;
     background: var(--color-bg-primary);
-    border: 1px solid var(--color-border);
-    border-radius: 14px;
+    border: 1px solid var(--color-border-light);
+    border-radius: var(--radius-lg, 0.5rem);
     color: var(--color-text-primary);
-    padding: 0.7rem 0.9rem;
-    font-size: 1rem;
-    min-height: 3rem;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.95rem;
+    min-height: 2.75rem;
   }
 
   .amount-field input {
@@ -1532,7 +1531,7 @@
   .amount-field input:focus,
   .text-field input:focus {
     outline: none;
-    border-color: #0f766e;
+    border-color: var(--color-accent);
   }
 
   .field-label {
@@ -1560,13 +1559,13 @@
   }
 
   .pick.on {
-    background: rgba(15, 118, 110, 0.22);
-    border-color: #0f766e;
-    color: #f0fdfa;
+    background: var(--color-accent-subtle);
+    border-color: var(--color-accent);
+    color: var(--color-text-primary);
   }
 
   .error {
-    color: #fca5a5;
+    color: var(--color-error);
     font-size: 0.85rem;
     margin: 0.6rem 0 0;
   }
@@ -1606,7 +1605,7 @@
   .delta {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: #5eead4;
+    color: var(--color-accent-light);
     white-space: nowrap;
   }
 

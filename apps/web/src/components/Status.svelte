@@ -894,7 +894,7 @@
 
 <div class="space-y-4">
     <!-- TitleBar -->
-    <TitleBar {holonName} holonId={holonID} title="Status Rankings" />
+    <TitleBar {holonName} holonId={holonID} title="Status" />
 
     <!--
         The framing the rankings are never shown without: the board measures

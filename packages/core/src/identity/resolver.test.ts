@@ -76,6 +76,28 @@ describe('createNameResolver', () => {
     expect((h.queryNostr.mock.calls[0][0].authors as string[]).sort()).toEqual([KEY_A, KEY_E].sort());
   });
 
+  it('pictureOf: the kind 0 picture, else the users record picture; personOf: the Telegram person behind a key', async () => {
+    const users = {
+      [HOLON]: [
+        { id: KEY_B, first_name: 'Bea', picture: 'https://blossom.x/bea.jpg' },
+        { id: KEY_C, first_name: 'Cy', picture: 'javascript:alert(1)' },
+      ],
+    };
+    const h = host({ users });
+    const r = createNameResolver(h, { holon: HOLON });
+    const seen = vi.fn();
+    r.subscribe(seen);
+    await r.resolve([KEY_A, KEY_B, KEY_C]);
+    expect(r.pictureOf(KEY_A)).toBe('https://x/alan.png');
+    expect(r.pictureOf(KEY_B)).toBe('https://blossom.x/bea.jpg');
+    expect(r.pictureOf(KEY_C)).toBeUndefined();
+    expect(r.personOf(KEY_B)).toBe('42'); // read even though the users record named the key
+    expect(r.personOf(KEY_A)).toBeUndefined();
+    expect(seen).toHaveBeenCalled();
+    r.invalidate(KEY_B);
+    expect(r.pictureOf(KEY_B)).toBeUndefined();
+  });
+
   it('names holons from settings (name or title, never "My Holon") then HNS; a key holon is tried as a person first', async () => {
     const hns = vi.fn(async (id: string) => (id === 'holon_hns' ? 'From HNS' : null));
     const r = createNameResolver(host(), { holon: HOLON, hns });

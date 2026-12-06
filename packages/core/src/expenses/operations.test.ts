@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addParticipant,
+  changeSplit,
   createExpense,
   removeParticipant,
   splitAmongAll,
@@ -81,5 +82,25 @@ describe('addParticipant / removeParticipant / splitAmongAll', () => {
 
   it('splitAmongAll replaces the split', () => {
     expect(splitAmongAll(expense, [10, 20]).splitWith).toEqual([10, 20]);
+  });
+});
+
+describe('changeSplit', () => {
+  const saved = { ...expense, created: '2026-01-01T00:00:00.000Z', picture: 'p' } as Expense;
+
+  it('applies add / remove / toggle / all and keeps every other field', () => {
+    expect(changeSplit(saved, { op: 'add', userId: 3 }).splitWith).toEqual([1, 2, 3]);
+    expect(changeSplit(saved, { op: 'add', userId: '2' }).splitWith).toEqual([1, 2]);
+    expect(changeSplit(saved, { op: 'remove', userId: '1' }).splitWith).toEqual([2]);
+    expect(changeSplit(saved, { op: 'toggle', userId: 2 }).splitWith).toEqual([1]);
+    const all = changeSplit(saved, { op: 'all', members: [1, 2, 3, 4] });
+    expect(all.splitWith).toEqual([1, 2, 3, 4]);
+    const { splitWith: _s, ...rest } = all;
+    const { splitWith: _o, ...orig } = saved;
+    expect(rest).toEqual(orig);
+  });
+
+  it('refuses an unknown op', () => {
+    expect(() => changeSplit(saved, { op: 'nope' } as never)).toThrow(/unknown split op/);
   });
 });

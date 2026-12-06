@@ -20,6 +20,7 @@ import {
   addItemsToChecklist,
   createChecklist,
   createChecklistObject,
+  deleteChecklist,
   getChecklist,
   migrateLegacyChecklistType,
   removeItemAt,
@@ -29,6 +30,7 @@ import {
   type ChecklistType,
 } from '@holons/core/checklists';
 import { saveTaskToHolon, type Quest } from '@holons/core/tasks';
+import { ensureRoleChecklist, findRole, type RolesDB } from '@holons/core/roles';
 import type { ToolDeps } from './index.js';
 
 const CHECKLIST_TYPE_VALUES = Object.values(CHECKLIST_TYPES) as ChecklistType[];
@@ -86,7 +88,7 @@ export function registerChecklistsTools(server: McpServer, deps: ToolDeps): void
     'checklist_create',
     {
       description:
-        'Create a new checklist for a holon. Wraps @holons/core/checklists createChecklist. Pass taskId to link the checklist to a quest (stored as questId, type="quest"). The `title` is used as the checklist id (underscores not allowed).',
+        'Create a new checklist for a holon (persisted to the "checklists" lens). Wraps @holons/core/checklists createChecklist. Pass taskId to link the checklist to a quest (stored as questId, type="quest"). Pass roleId (a role id or title) instead to make it the role\'s checklist: a type="role" checklist is created and the role\'s checklistId is set to it; if the role already has a checklist (linked, or a role checklist naming it), that one is returned (existing: true), no new checklist is made and only a missing role.checklistId link is written. The `title` is used as the checklist id (underscores not allowed).',
       inputSchema: {
         holon: z
           .string()
@@ -99,12 +101,32 @@ export function registerChecklistsTools(server: McpServer, deps: ToolDeps): void
           .string()
           .optional()
           .describe('If set, link this checklist to a quest (stored as questId, type="quest").'),
+        roleId: z
+          .string()
+          .optional()
+          .describe('If set (role id or title), create this as the role\'s checklist (type="role") and link role.checklistId to it. Not combined with taskId.'),
       },
     },
     async (args) => {
       try {
         const hs = (await deps.getHoloSphere()) as ChecklistStore;
         const actor = deps.resolveActor();
+        if (args.roleId) {
+          if (args.taskId) return fail('Pass taskId or roleId, not both.', { reason: 'invalid_args' });
+          const linked = await ensureRoleChecklist(hs as unknown as RolesDB, args.holon, args.roleId, {
+            name: args.title,
+            creator: actor.id,
+          });
+          if (!linked.ok) {
+            return fail(`Cannot create role checklist: ${linked.reason}`, { reason: linked.reason });
+          }
+          return ok({
+            success: true,
+            checklist: linked.checklist,
+            role: { id: linked.role.id, title: linked.role.title, checklistId: linked.role.checklistId },
+            existing: !linked.created,
+          });
+        }
         const result = await createChecklist(hs, args.holon, args.title, {
           creator: actor.id,
           ...(args.taskId
@@ -134,12 +156,12 @@ export function registerChecklistsTools(server: McpServer, deps: ToolDeps): void
     'subtask_add',
     {
       description:
-        'Append a subtask (ChecklistItem) to a checklist. Accepts a checklist id OR a task/quest id: given a task id, the task\'s linked checklist is used, and when the task has none a checklist is created and linked to it (quest.checklistId) automatically. Wraps @holons/core/checklists addItemsToChecklist with a single item.',
+        'Append a subtask (ChecklistItem) to a checklist (persisted). Accepts a checklist id, a task/quest id, OR a role id/title: given a task id, the task\'s linked checklist is used, and when the task has none a checklist is created and linked to it (quest.checklistId) automatically; given a role, the role\'s checklist is used, or a type="role" checklist is created and linked (role.checklistId). Wraps @holons/core/checklists addItemsToChecklist with a single item.',
       inputSchema: {
         holon: z.string(),
         checklistId: z
           .string()
-          .describe('Checklist id, or a task/quest id to resolve its checklist.'),
+          .describe('Checklist id, or a task/quest id or role id/title to resolve its checklist.'),
         title: z.string().min(1).describe('Subtask text.'),
       },
     },
@@ -203,6 +225,16 @@ export function registerChecklistsTools(server: McpServer, deps: ToolDeps): void
                 quest,
               );
             }
+          } else if (await findRole(hs as unknown as RolesDB, args.holon, args.checklistId)) {
+            // Not a quest either — a role id or title.
+            const linked = await ensureRoleChecklist(hs as unknown as RolesDB, args.holon, args.checklistId, {
+              creator: deps.resolveActor().id,
+            });
+            if (!linked.ok) {
+              return fail(`Cannot create checklist for role: ${linked.reason}`, { reason: linked.reason });
+            }
+            checklist = linked.checklist;
+            checklistId = checklist.id;
           }
         }
 
@@ -358,6 +390,33 @@ export function registerChecklistsTools(server: McpServer, deps: ToolDeps): void
           holonId: args.holonId,
         });
         return ok({ success: true, checklist });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  // checklist_delete — remove a whole checklist (Telegram /removecheck).
+  server.registerTool(
+    'checklist_delete',
+    {
+      description:
+        'Delete a whole checklist and all its items from the holon (removes checklists/<id>; cannot be undone). The special "agenda" and "shopping" lists are refused. A task or role that linked this checklist keeps its stale checklistId; adding a subtask to that task/role later creates a fresh checklist. Wraps @holons/core/checklists deleteChecklist.',
+      inputSchema: {
+        holon: z.string().describe('Holon id.'),
+        id: z.string().describe('Checklist id (its name).'),
+      },
+    },
+    async (args) => {
+      try {
+        const hs = (await deps.getHoloSphere()) as ChecklistStore;
+        const existing = await getChecklist(hs, args.holon, args.id);
+        if (!existing) return fail('checklist_not_found', { reason: 'not_found' });
+        const result = await deleteChecklist(hs, args.holon, args.id);
+        if (!result.ok) {
+          return fail(`Cannot delete checklist: ${result.reason}`, { reason: result.reason });
+        }
+        return ok({ success: true, deleted: args.id, items: existing.items.length });
       } catch (err) {
         return fail((err as Error).message);
       }

@@ -6,14 +6,15 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
+  addRole,
   clearAllRoles,
-  createRole,
   deleteRoleWithChecklist,
   getRole,
   getRoleByTitle,
   listRoles,
   saveRole,
   toggleParticipant,
+  updateRole,
   type RoleParticipant,
   type RolesDB,
 } from '@holons/core/roles';
@@ -46,7 +47,7 @@ export function registerRolesTools(server: McpServer, deps: ToolDeps): void {
     'role_create',
     {
       description:
-        'Create a holon role. Wraps @holons/core/roles createRole + saveRole (lens "roles"). Id mirrors the title.',
+        'Create a NEW holon role (persisted to lens "roles", no participants, no checklist). Id mirrors the title. Refused when a role with that id or title already exists — to change an existing role\'s description or title use role_update (this tool never overwrites). Wraps @holons/core/roles addRole.',
       inputSchema: {
         holon: z.string().describe('Holon id.'),
         title: z.string().describe('Role title (also its id).'),
@@ -55,9 +56,45 @@ export function registerRolesTools(server: McpServer, deps: ToolDeps): void {
     },
     async (args) => {
       try {
-        const role = createRole(args.title.trim(), args.description ?? '');
-        await saveRole(await db(deps), args.holon, role);
-        return ok({ success: true, role });
+        const result = await addRole(await db(deps), args.holon, args.title, args.description ?? '');
+        if (!result.ok) {
+          return result.reason === 'exists'
+            ? fail(`Role "${args.title.trim()}" already exists; use role_update to change it.`, {
+                reason: 'exists',
+                role: result.role,
+              })
+            : fail('Role title must not be empty.', { reason: result.reason });
+        }
+        return ok({ success: true, role: result.role });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  server.registerTool(
+    'role_update',
+    {
+      description:
+        'Edit an existing role\'s description and/or title (persisted). Keeps its id, participants, checklist link, schedule and creation date; a renamed role keeps its id and its linked checklist shows the new title. Refused if the role is not found or the new title is used by another role. Wraps @holons/core/roles updateRole.',
+      inputSchema: {
+        holon: z.string().describe('Holon id.'),
+        id: z.string().describe('Role id or current title.'),
+        description: z.string().optional().describe('New description (replaces the old one; "" clears it).'),
+        title: z.string().optional().describe('New title (the id does not change).'),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.description === undefined && args.title === undefined) {
+          return fail('Give a new description and/or title.', { reason: 'nothing_to_change' });
+        }
+        const result = await updateRole(await db(deps), args.holon, args.id, {
+          description: args.description,
+          title: args.title,
+        });
+        if (!result.ok) return fail(`Cannot update role "${args.id}": ${result.reason}`, { reason: result.reason });
+        return ok({ success: true, role: result.role });
       } catch (err) {
         return fail((err as Error).message);
       }

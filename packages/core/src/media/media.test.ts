@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { verifyEvent } from 'nostr-tools/pure';
-import { signerFromSecretKey } from '../holosphere/signers.js';
+import { remoteSignerFromSecretKey, signerFromSecretKey } from '../holosphere/signers.js';
 import {
   BLOSSOM_AUTH_KIND,
   DEFAULT_MEDIA_SERVERS,
@@ -134,6 +134,29 @@ describe('uploadBlob', () => {
     await expect(uploadBlob({ bytes: BYTES, type: 'image/jpeg', signer, servers: ['https://a.io'], fetch: fetchFn })).rejects.toThrow(
       /unexpected blob descriptor/,
     );
+  });
+
+  it('a key held elsewhere signs the upload too (a remote signer: a belfry member, the org edition)', async () => {
+    const remote = remoteSignerFromSecretKey(SK);
+    const descriptor = { url: `https://a.io/${HASH}.jpg`, sha256: HASH, size: BYTES.length, type: 'image/jpeg' };
+    const { calls, fetchFn } = server(201, descriptor);
+    const out = await uploadBlob({ bytes: BYTES, type: 'image/jpeg', signer: remote, servers: ['https://a.io'], fetch: fetchFn });
+    expect(out).toEqual(descriptor);
+    const auth = decodeAuth((calls[0].init.headers as Record<string, string>).Authorization);
+    expect(auth.kind).toBe(BLOSSOM_AUTH_KIND);
+    expect(auth.pubkey).toBe(remote.pubkey);
+    expect(verifyEvent(auth)).toBe(true);
+    expect(auth.tags).toContainEqual(['x', HASH]);
+  });
+
+  it('refuses an authorization the signer made as another key, before anything is sent', async () => {
+    const other = remoteSignerFromSecretKey('2'.repeat(64));
+    const lying = { ...remoteSignerFromSecretKey(SK), signEvent: other.signEvent };
+    const { calls, fetchFn } = server(201, {});
+    await expect(uploadBlob({ bytes: BYTES, type: 'image/jpeg', signer: lying, servers: ['https://a.io'], fetch: fetchFn })).rejects.toThrow(
+      /signed as a different key/,
+    );
+    expect(calls).toHaveLength(0);
   });
 
   it('throws the last failure when no server takes it', async () => {

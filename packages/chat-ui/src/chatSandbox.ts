@@ -5,14 +5,19 @@
  * shares once it knows who spoke, in which group, and that they are a
  * current participant.
  *
- * - commands: /help, /holon, /link <holon id>, /linkcode [code], /create
+ * - commands: /help, /holon, /link <holon id>, /linkcode [me|code], /create
  *   (rules: `@holons/core/sandbox`)
+ * - link codes, one mechanism for groups and people (`@holons/core/sandbox`
+ *   linkCode): `/linkcode` in a group gives a code that binds a group on
+ *   another app to this group's holon; `/linkcode me` (or `/linkcode` in a
+ *   private chat with the bot, the one thing anyone may do there) gives a
+ *   personal code, always privately, that makes this account and a Telegram
+ *   account one person; `/linkcode <code>` redeems — a group code in a
+ *   group, a personal code in a private chat
  * - the group's binding. Founding a holon automatically is off by default
  *   (CHAT_AUTO_CREATE_HOLONS); an unbound group gets one short answer saying
  *   an operator or holon admin has to link it. When automatic founding is
  *   on, the core policy (allowlist, daily cap) decides.
- * - cross-app links: a one-time code issued in a bound group binds a group
- *   on another app to the same holon
  * - one roster sync per group, re-synced on membership changes, leavers unseated
  * - voice notes transcribed (or the member asked for text), photos hosted
  * - the agent turn as the sender, pinned to the bound holon, with a
@@ -23,21 +28,22 @@
  * participant lookup, downloading, sending.
  */
 import {
+  TELEGRAM_PROVIDER,
   autoFoundDecision,
   canIssueLinkCode,
   canLinkHolon,
   foundedSince,
   holonNameForChat,
   issueLinkCode,
-  linkCodeId,
   makeChatBinding,
-  markLinkCodeUsed,
-  normalizeLinkCode,
-  redeemLinkCode,
+  redeemHolonLink,
+  storeLinkCode,
   type AutoFoundPolicy,
   type ChatBinding,
   type ChatParticipant,
   type IssueRefusal,
+  type LinkCodeDB,
+  type LinkCodeScope,
   type LinkRefusal,
   type RedeemRefusal,
 } from '@holons/core/sandbox';
@@ -49,7 +55,6 @@ import type {
 } from './agent.js';
 import type { ChatBindingStore } from './bindings.js';
 import type { GroupHistories } from './history.js';
-import type { LinkCodeStore } from './linkCodes.js';
 import { textReply, type ChatReply } from './media/reply.js';
 import type { MembershipSync } from './membership.js';
 import type { Log, SandboxActor } from './types.js';
@@ -78,10 +83,16 @@ export interface ChatSandboxDeps {
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
-  /** Cross-app link codes (shared store) and the secret their hash is keyed with. */
-  linkCodes?: LinkCodeStore;
+  /**
+   * Link codes, both scopes: the holosphere every bot of the deployment
+   * shares (records, person bindings, the person's linked keys) and the
+   * secret their hash is keyed with.
+   */
+  linkCodes?: LinkCodeDB;
   linkSecret?: string | null;
   linkCodeTtlMs?: number;
+  /** The Telegram bot's username (no @), named in personal-code instructions. */
+  telegramBot?: string | null;
   /** Send a participant a private message; false when it could not go. */
   sendPrivate?: (
     participant: ChatParticipant,
@@ -120,6 +131,18 @@ export interface GroupTurn {
   quoted?: QuotedContext;
   /** Re-check (fresh roster) that the sender is still in the group. */
   stillMember?: () => Promise<boolean>;
+}
+
+/** A private message to the bot, from anyone. */
+export interface DirectTurn {
+  /** The sender as a participant (its canonical id is what the key derives from). */
+  participant: ChatParticipant;
+  text: string;
+}
+
+/** Whether a message is the link command — the one thing anyone may send the bot privately. */
+export function isLinkCodeCommand(text: string): boolean {
+  return /^[/!]linkcode(?:\s|$)/i.test(String(text ?? '').trim());
 }
 
 function idsOf(p: ChatParticipant): string[] {
@@ -166,6 +189,7 @@ export class ChatSandbox {
   }
 
   private redeemRefusal(r: RedeemRefusal): string {
+    const tg = this.telegramName();
     switch (r) {
       case 'unknown-code':
         return 'I do not know that link code. Check it, or ask for a new one.';
@@ -173,6 +197,8 @@ export class ChatSandbox {
         return 'That link code has expired. Ask for a new one.';
       case 'used':
         return 'That link code was already used. Ask for a new one.';
+      case 'wrong-scope':
+        return 'That code is for another kind of link: a group code is used in a group (mention me with /linkcode <code>), a personal code in a private chat with me.';
       case 'same-chat':
         return 'That code is for linking ANOTHER group to this holon — use it there.';
       case 'not-chat-admin':
@@ -181,7 +207,22 @@ export class ChatSandbox {
         return 'This group is already bound to that holon.';
       case 'bound-elsewhere':
         return 'This group is already bound to another holon. Only the bot operator can move it.';
+      case 'same-account':
+        return 'That code came from this very account — use it from your other account.';
+      case 'both-telegram':
+        return 'Two Telegram accounts cannot be merged into one person.';
+      case 'no-telegram-side':
+        return `Your person lives on Telegram: link each chat account to your Telegram account (send /linkcode to ${tg} in a private chat and bring the code here). Linking ${this.deps.surface} to another chat app directly is not supported yet.`;
+      case 'linked-elsewhere':
+        return 'This account is already linked to another Telegram account. Its owner has to unlink it first (/key on Telegram).';
+      case 'cannot-seat':
+        return `I cannot sign into your Telegram person from this bot. Do it the other way round: send me /linkcode here, then send that code to ${tg} in a private chat.`;
     }
+  }
+
+  private telegramName(): string {
+    const bot = this.deps.telegramBot?.replace(/^@/, '').trim();
+    return bot ? `@${bot}` : 'the Holons Telegram bot';
   }
 
   groupHelp(): string {
@@ -191,7 +232,8 @@ export class ChatSandbox {
       '"add a task to fix the gate", "what is on the shopping list?", "show the tasks". ' +
       'Send a photo with your request (or reply to one) to add it to something.\n' +
       `Commands: ${b('/holon')} shows this group's holon · ${b('/link <holon id>')} binds the group to an existing holon (group admin who is also an admin of that holon) · ` +
-      `${b('/linkcode')} gives a one-time code to link this holon's group on another app, ${b('/linkcode <code>')} uses it there (group admin).`
+      `${b('/linkcode')} gives a one-time code to link this holon's group on another app, ${b('/linkcode <code>')} uses it there (group admin) · ` +
+      `${b('/linkcode me')} sends you a private code that links your ${this.deps.surface} account to your Telegram account, so both count as you.`
     );
   }
 
@@ -265,6 +307,14 @@ export class ChatSandbox {
       ...(audio.length ? { audio } : {}),
       ...(turn.quoted ? { quoted: turn.quoted } : {}),
       ...(turn.stillMember ? { stillMember: turn.stillMember } : {}),
+      ...(this.linkCodesEnabled() && this.deps.sendPrivate
+        ? {
+            linkCode: (scope: LinkCodeScope) =>
+              scope === 'group'
+                ? this.issueGroupCode(turn, { privateOnly: true })
+                : this.issuePersonCode(turn.participant, { inGroup: true }),
+          }
+        : {}),
     });
   }
 
@@ -283,7 +333,10 @@ export class ChatSandbox {
     }
     if (name === 'link') return this.link(turn, arg);
     if (name === 'linkcode') {
-      return arg ? this.redeem(turn, arg) : this.issue(turn);
+      if (!arg) return this.issueGroupCode(turn);
+      if (/^me$/i.test(arg))
+        return this.issuePersonCode(turn.participant, { inGroup: true });
+      return this.redeemInGroup(turn, arg);
     }
     if (name === 'create') {
       if (!turn.isOperator)
@@ -336,20 +389,40 @@ export class ChatSandbox {
       ...(boundBy ? { boundBy } : {}),
       now: this.now(),
     });
-    await this.deps.bindings.set(binding);
-    this.deps.histories.clear(chatId);
-    this.synced.delete(chatId);
-    this.toldUnbound.delete(chatId);
-    this.deps.log?.info('Group linked to an existing holon', {
-      holon: holonId,
-    });
+    await this.adopt(binding);
     this.syncOnce(binding, participants);
     return binding;
   }
 
-  /** /linkcode in a bound group: a one-time code, sent privately when possible. */
-  private async issue(turn: GroupTurn): Promise<string> {
-    if (!this.deps.linkCodes || !this.deps.linkSecret)
+  /** Store a group's new binding and drop what the chat knew of the old holon. */
+  private async adopt(binding: ChatBinding): Promise<void> {
+    await this.deps.bindings.set(binding);
+    this.deps.histories.clear(binding.chatId);
+    this.synced.delete(binding.chatId);
+    this.toldUnbound.delete(binding.chatId);
+    this.deps.log?.info('Group linked to an existing holon', {
+      holon: binding.holonId,
+    });
+  }
+
+  private linkCodesEnabled(): boolean {
+    return Boolean(this.deps.linkCodes && this.deps.linkSecret);
+  }
+
+  private minutes(ttl: { issuedAt: number; expiresAt: number }): number {
+    return Math.round((ttl.expiresAt - ttl.issuedAt) / 60000);
+  }
+
+  /**
+   * /linkcode in a bound group: a group code for its holon, sent privately
+   * when possible. `privateOnly` (the agent's request) never shows it in
+   * the group: the agent must not see a code.
+   */
+  private async issueGroupCode(
+    turn: GroupTurn,
+    opts: { privateOnly?: boolean } = {}
+  ): Promise<string> {
+    if (!this.linkCodesEnabled())
       return 'Cross-app link codes are not enabled on this bot.';
     const binding = await this.deps.bindings.get(turn.chatId);
     const decision = canIssueLinkCode({
@@ -366,67 +439,160 @@ export class ChatSandbox {
     if (!decision.ok || !binding)
       return this.issueRefusal(decision.ok ? 'not-bound' : decision.refused);
     const { code, record } = issueLinkCode({
+      scope: 'group',
       binding,
       issuedBy: this.deps.membership.memberKey(turn.participant),
-      secret: this.deps.linkSecret,
+      secret: this.deps.linkSecret!,
       now: this.now(),
       ttlMs: this.deps.linkCodeTtlMs,
     });
-    await this.deps.linkCodes.put(record);
-    const minutes = Math.round((record.expiresAt - record.issuedAt) / 60000);
-    const howTo = `In the other group (WhatsApp or Signal), a group admin mentions the bot with: /linkcode ${code} — it works once, for ${minutes} minutes.`;
-    if (this.deps.sendPrivate) {
-      const sent = await this.deps
-        .sendPrivate(
-          turn.participant,
-          `Link code for holon ${binding.holonId}: ${code}\n${howTo}`
-        )
-        .catch(() => false);
-      if (sent) return 'I sent you a one-time link code in a private message.';
-    }
+    const howTo = `In the other group (WhatsApp, Signal or Telegram), a group admin mentions the bot with: /linkcode ${code} — it works once, for ${this.minutes(record)} minutes.`;
+    const sent = this.deps.sendPrivate
+      ? await this.deps
+          .sendPrivate(
+            turn.participant,
+            `Link code for holon ${binding.holonId}: ${code}\n${howTo}`
+          )
+          .catch(() => false)
+      : false;
+    if (!sent && opts.privateOnly)
+      return 'I could not send you a private message, so I did not make a code. Send me a direct message first, then ask again (or use /linkcode yourself).';
+    await storeLinkCode(this.deps.linkCodes!, record);
+    if (sent) return 'I sent you a one-time link code in a private message.';
     this.deps.log?.info('Link code shown in the group (no private channel)');
     return `One-time link code: ${this.b(code)}\n${howTo} Anyone who sees this code can use it, so use it soon.`;
   }
 
-  /** /linkcode <code> in another group: bind it to the code's holon. */
-  private async redeem(turn: GroupTurn, raw: string): Promise<string> {
-    if (!this.deps.linkCodes || !this.deps.linkSecret)
+  /**
+   * A personal code: this account, as a person, for a Telegram account to
+   * join (or be joined by). From a group (`/linkcode me`, the agent) it goes
+   * ONLY in a private message — never in the group, where anyone could
+   * redeem it; in a private chat it is simply the answer.
+   */
+  async issuePersonCode(
+    participant: ChatParticipant,
+    opts: { inGroup: boolean }
+  ): Promise<string> {
+    if (!this.linkCodesEnabled())
+      return 'Linking accounts is not enabled on this bot.';
+    if (opts.inGroup && !this.deps.sendPrivate)
+      return 'Send me /linkcode in a private chat to get your personal link code.';
+    let issued: ReturnType<typeof issueLinkCode>;
+    try {
+      issued = issueLinkCode({
+        scope: 'person',
+        provider: this.deps.provider,
+        key: this.deps.membership.memberKey(participant),
+        secret: this.deps.linkSecret!,
+        now: this.now(),
+        ttlMs: this.deps.linkCodeTtlMs,
+      });
+    } catch (err) {
+      this.deps.log?.warn('No personal link code: member has no derived key', {
+        error: String(err),
+      });
+      return 'I cannot link your account: this bot has no key for you yet.';
+    }
+    const { code, record } = issued;
+    const tg = this.telegramName();
+    const bot = this.deps.telegramBot?.replace(/^@/, '').trim();
+    const where = bot ? `${tg} (https://t.me/${bot})` : tg;
+    const text =
+      `Your one-time code to link this ${this.deps.surface} account to your Telegram account: ${code}\n` +
+      `In Telegram, open a private chat with ${where} and send: /linkcode ${code}\n` +
+      `It works once, for ${this.minutes(record)} minutes. Do not share it: whoever sends it links your ${this.deps.surface} account to theirs.\n` +
+      `(Started on Telegram instead? Send /linkcode there and send me the code it gives you.)`;
+    if (!opts.inGroup) {
+      await storeLinkCode(this.deps.linkCodes!, record);
+      return text;
+    }
+    const sent = await this.deps.sendPrivate!(participant, text).catch(
+      () => false
+    );
+    if (!sent) {
+      // Never fall back to the group: anyone there could redeem the code.
+      this.deps.log?.info(
+        'Personal link code not delivered (no private channel)'
+      );
+      return 'I could not send you a private message, so I did not make a code. Send me a direct message with /linkcode instead.';
+    }
+    await storeLinkCode(this.deps.linkCodes!, record);
+    return `I sent you a private message with a one-time code. Send /linkcode <code> to ${tg} in a private chat on Telegram to link your accounts.`;
+  }
+
+  /** /linkcode <code> in a group: a group code binds this group to its holon. */
+  private async redeemInGroup(turn: GroupTurn, code: string): Promise<string> {
+    if (!this.linkCodesEnabled())
       return 'Cross-app link codes are not enabled on this bot.';
-    const code = normalizeLinkCode(raw);
-    const record = code
-      ? await this.deps.linkCodes.get(linkCodeId(code, this.deps.linkSecret))
-      : null;
-    const current = await this.deps.bindings.get(turn.chatId);
-    const decision = redeemLinkCode({
-      record,
-      provider: this.deps.provider,
-      chatId: turn.chatId,
-      current,
-      actorIsChatAdmin: Boolean(turn.participant.admin),
-      actorIsOperator: turn.isOperator,
+    const result = await redeemHolonLink(this.deps.linkCodes!, {
+      code,
+      secret: this.deps.linkSecret!,
+      presence: {
+        scope: 'group',
+        provider: this.deps.provider,
+        chatId: turn.chatId,
+        chatName: turn.chatName,
+        actorKey: this.deps.membership.memberKey(turn.participant),
+        actorIsChatAdmin: Boolean(turn.participant.admin),
+        actorIsOperator: turn.isOperator,
+        current: await this.deps.bindings.get(turn.chatId),
+      },
+      bind: binding => this.adopt(binding),
+      seat: async binding => {
+        this.syncOnce(binding, turn.participants);
+        return turn.participants.map(p => this.deps.membership.memberKey(p));
+      },
       now: this.now(),
     });
-    if (!decision.ok || !record)
-      return this.redeemRefusal(
-        decision.ok ? 'unknown-code' : decision.refused
-      );
-    const binding = await this.bind(
-      turn.chatId,
-      turn.chatName,
-      decision.holonId,
-      turn.participants,
-      this.deps.membership.memberKey(turn.participant)
-    );
-    await this.deps.linkCodes.put(
-      markLinkCodeUsed(record, binding.id, this.now())
-    );
-    const seated = await this.deps.membership.botIsAdmin(decision.holonId);
+    if (!result.ok) return this.redeemRefusal(result.refused);
+    const seated = await this.deps.membership.botIsAdmin(result.holonId);
+    const other =
+      result.source === this.deps.provider
+        ? 'other group'
+        : `${result.source === TELEGRAM_PROVIDER ? 'Telegram' : result.source} group`;
     return (
-      `Linked: this group now shares holon ${this.b(decision.holonId)} with its ${record.sourceProvider === this.deps.provider ? 'other group' : `${record.sourceProvider} group`}.` +
+      `Linked: this group now shares holon ${this.b(result.holonId)} with its ${other}.` +
       (seated
         ? ''
         : " I am not an admin of that holon, so I cannot seat this group's members yet — the operator should run both bots with the same key, or a holon admin can seat this bot.")
     );
+  }
+
+  /**
+   * A private message from anyone: only `/linkcode` is answered — a personal
+   * code, or redeeming one (this account joins a Telegram person). Null when
+   * it is not that command (the transport decides what else a DM may do).
+   */
+  async directMessage(turn: DirectTurn): Promise<string | null> {
+    if (!isLinkCodeCommand(turn.text)) return null;
+    const arg = turn.text
+      .trim()
+      .replace(/^[/!]linkcode/i, '')
+      .trim();
+    if (!arg || /^me$/i.test(arg))
+      return this.issuePersonCode(turn.participant, { inGroup: false });
+    if (!this.linkCodesEnabled())
+      return 'Linking accounts is not enabled on this bot.';
+    const membership = this.deps.membership;
+    const result = await redeemHolonLink(this.deps.linkCodes!, {
+      code: arg,
+      secret: this.deps.linkSecret!,
+      presence: {
+        scope: 'person',
+        account: {
+          provider: this.deps.provider,
+          key: membership.memberKey(turn.participant),
+        },
+      },
+      // Only a bot that is an ambassador of the person's holon can seat there.
+      maySeat: holonId => membership.botIsAdmin(holonId),
+      seat: (binding, keys) => membership.seatKeys(binding.holonId, keys),
+      now: this.now(),
+    });
+    if (!result.ok) return this.redeemRefusal(result.refused);
+    return result.person?.alreadyLinked
+      ? `This ${this.deps.surface} account is already linked to your Telegram account.`
+      : `Linked: this ${this.deps.surface} account and your Telegram account are now one person — what you do here counts as you on every board. Unlink it any time with /key on Telegram.`;
   }
 
   private async found(chatId: string, chatName: string): Promise<ChatBinding> {

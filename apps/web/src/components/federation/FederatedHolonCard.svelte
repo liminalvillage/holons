@@ -40,19 +40,6 @@
         return holon.lenses.some(l => normalizeLensName(l) === normalizeLensName(lens));
     }
 
-    function getLensIcon(lens: string): string {
-        const icons: Record<string, string> = {
-            'quests': '🎯',
-            'offers': '🤝',
-            'tags': '🏷️',
-            'expenses': '💰',
-            'announcements': '📢',
-            'users': '👥',
-            'shopping': '🛒',
-            'recurring': '🔄'
-        };
-        return icons[normalizeLensName(lens)] || '📦';
-    }
 
     function toggleExpanded() {
         expanded = !expanded;
@@ -165,7 +152,6 @@
                         {@const enabled = isLensEnabled(lens)}
                         <div class="holon-card__lens" class:holon-card__lens--active={enabled}>
                             <div class="holon-card__lens-info">
-                                <span class="holon-card__lens-icon">{getLensIcon(lens)}</span>
                                 <span class="holon-card__lens-name">{lens}</span>
                             </div>
                             <button
@@ -405,9 +391,6 @@
         min-width: 0;
     }
 
-    .holon-card__lens-icon {
-        font-size: 14px;
-    }
 
     .holon-card__lens-name {
         font-size: 11px;

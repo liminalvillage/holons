@@ -50,6 +50,7 @@ export {
   type ToolDispatcher,
   type TurnOutput,
   type HistoryMessage,
+  type PromptImage,
   type LLMProvider,
   type LLMTurnRunner,
 } from './providers/types.js';

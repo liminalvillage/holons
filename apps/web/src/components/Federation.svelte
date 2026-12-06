@@ -52,23 +52,6 @@
         'library', 'roles', 'checklists'
     ];
 
-    const LENS_ICONS: Record<string, string> = {
-        quests: '🎯',
-        offers: '🤝',
-        tags: '🏷️',
-        expenses: '💰',
-        announcements: '📢',
-        users: '👥',
-        shopping: '🛒',
-        recurring: '🔄',
-        library: '📚',
-        roles: '🎭',
-        checklists: '✅'
-    };
-
-    function lensIcon(lens: string): string {
-        return LENS_ICONS[lens.toLowerCase()] || '📦';
-    }
 
     function normalizeLens(name: string): string {
         return name.toLowerCase();
@@ -556,7 +539,7 @@
         <!-- Private lenses: sealed on the relays; only keys handed out can read them. -->
         <div class="privacy-card">
             <div class="privacy-card__head">
-                <span class="privacy-card__title">🔒 Private lenses</span>
+                <span class="privacy-card__title">Private lenses</span>
                 <span class="privacy-card__hint">
                     {#if canOwn}
                         Private seals every item of the lens, old and new, so only this {words.holon}'s members and the {words.holons} you share it with read them (what was read before stays read); public rewrites them all in the clear. Send a lens to a partner with the arrow, then share it with the key button.
@@ -578,7 +561,6 @@
                             title={on ? `${lens}: private — click to make public` : `${lens}: public — click to make private`}
                             on:click={() => togglePrivacy(lens)}
                         >
-                            <span>{lensIcon(lens)}</span>
                             <span>{lens}</span>
                             <span class="privacy-pill__state">{on ? 'private' : 'public'}</span>
                         </button>
@@ -735,7 +717,6 @@
                                 {@const laneOut = lane(linkStates, holon.id, lens, 'out')}
                                 <div class="lens-row">
                                     <span class="lens-row__name">
-                                        <span class="lens-row__icon">{lensIcon(lens)}</span>
                                         <span>{lens}</span>
                                     </span>
                                     <button
@@ -1269,9 +1250,6 @@
         font-size: 0.875rem;
         color: var(--color-text-secondary);
         text-transform: capitalize;
-    }
-    .lens-row__icon {
-        font-size: 1rem;
     }
 
     /* ─── Toggle pills ─────────────────────────────────────── */

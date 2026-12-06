@@ -6,6 +6,7 @@ import {
   isEventQuest,
   isAgendaQuest,
   setQuestKind,
+  NOTE_TYPES,
 } from './kind.js';
 import type { Quest } from './types.js';
 
@@ -80,5 +81,16 @@ describe('setQuestKind', () => {
   it('refuses to retype a marketplace item — it has its own lifecycle', () => {
     expect(setQuestKind(q({ type: 'offer' }), 'task')).toEqual({});
     expect(setQuestKind(q({ type: 'need' }), 'event')).toEqual({});
+  });
+});
+
+describe('NOTE_TYPES', () => {
+  it('are neither tasks, events nor agenda items', () => {
+    for (const type of NOTE_TYPES) {
+      const note = q({ type, status: 'ongoing', when: '2026-09-10' });
+      expect(questKind(note), type).toBe('other');
+      expect(isTaskQuest(note), type).toBe(false);
+      expect(isAgendaQuest(note), type).toBe(false);
+    }
   });
 });

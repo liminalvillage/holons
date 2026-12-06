@@ -18,6 +18,7 @@
     import { resolveMediaServers, uploadBlob } from "@holons/core/media";
     import { pictureUrl } from "$lib/native/api";
     import { signerFromSecretKey } from "@holons/core/holosphere";
+    import { getRemoteSigner } from "$lib/stores/remoteSigner";
     import { fileToDownscaledDataURL } from "../utils/imageCompression";
     import {
         type ScoreEquation,
@@ -910,8 +911,12 @@
     }
 
     async function hostPicture(dataUrl: string): Promise<string> {
+        // Whoever is signed in signs the upload: a key in this browser, or
+        // one held by the session's remote signer (a belfry member, the org
+        // edition), which has no key here to sign with.
         const sk = get(nostrPrivateKey);
-        if (!sk) return dataUrl;
+        const signer = sk ? signerFromSecretKey(sk) : getRemoteSigner();
+        if (!signer) return dataUrl;
         try {
             const [head, b64] = dataUrl.split(",");
             const type = /^data:([^;]+)/.exec(head)?.[1] ?? "image/jpeg";
@@ -919,7 +924,7 @@
             const blob = await uploadBlob({
                 bytes,
                 type,
-                signer: signerFromSecretKey(sk),
+                signer,
                 servers: resolveMediaServers(import.meta.env.VITE_MEDIA_SERVERS),
             });
             return blob.url;

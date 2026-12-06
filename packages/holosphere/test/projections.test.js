@@ -172,6 +172,75 @@ describe('projections on the wire', () => {
     expect(del).toBeTruthy();
   });
 
+  // A kind 0 is one event per key for every app the person uses. Ours goes
+  // out over what the key has now (the hook's `over`), so the address their
+  // community gave them, or where they are paid, survives a Holons write.
+  const profileHook = () => ({
+    lens: 'users', kinds: [0], requiresAuthor: 'user',
+    project(holon, lens, item) {
+      const mine = { name: item.name, ...(item.about ? { about: item.about } : {}) };
+      const primary = { kind: 0, created_at: 0, tags: [['n', APP]], content: JSON.stringify(mine) };
+      return {
+        primary,
+        over(current) {
+          const theirs = current ? JSON.parse(current.content) : {};
+          delete theirs.name; delete theirs.about;
+          return { ...primary, content: JSON.stringify({ ...theirs, ...mine }) };
+        },
+      };
+    },
+    retract: () => [],
+  });
+  const profileOf = (pk) => relay.events().filter((e) => e.kind === 0 && e.pubkey === pk).sort((a, b) => b.created_at - a.created_at)[0];
+
+  test('a profile is signed over the one the key has: what another app put there stays', async () => {
+    const { SimplePool } = await import('nostr-tools/pool');
+    const { finalizeEvent } = await import('nostr-tools/pure');
+    const userSk = generateSecretKey();
+    const userPk = getPublicKey(userSk);
+    // The key's profile as another app left it (a belfry: the community address).
+    const theirs = finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000) + 30, tags: [], content: JSON.stringify({ name: 'old', about: 'gone', nip05: 'ada@community.org', lud16: 'ada@wallet.example' }) }, userSk);
+    const pool = new SimplePool();
+    await Promise.allSettled(pool.publish([relay.url], theirs));
+    pool.close([relay.url]);
+    expect(profileOf(userPk)?.id).toBe(theirs.id);
+
+    const sphere = new HoloSphere({
+      appName: APP, privateKey: generateSecretKey(),
+      nostr: { relays: [relay.url], syncTimeoutMs: 2000, reverseSync: false, projections: [profileHook()], signerFor: (id) => (String(id) === '7' ? userSk : null) },
+      store: { adapter: 'memory' },
+    });
+    spheres.push(sphere);
+    await sphere.put(HOLON, 'users', { id: '7', name: 'ada' });
+    const ours = await eventually(() => { const e = profileOf(userPk); return e && e.id !== theirs.id ? e : null; });
+    expect(ours).toBeTruthy();
+    expect(JSON.parse(ours.content)).toEqual({ nip05: 'ada@community.org', lud16: 'ada@wallet.example', name: 'ada' });
+    expect(ours.created_at).toBeGreaterThan(theirs.created_at); // it does replace theirs
+
+    // The next write builds on our own last one: no second query, nothing lost.
+    const reqs = relay.reqCount();
+    await sphere.put(HOLON, 'users', { id: '7', name: 'ada', about: 'maths' });
+    const again = await eventually(() => { const e = profileOf(userPk); return e && e.id !== ours.id ? e : null; });
+    expect(JSON.parse(again.content)).toEqual({ nip05: 'ada@community.org', lud16: 'ada@wallet.example', name: 'ada', about: 'maths' });
+    expect(relay.reqCount()).toBe(reqs);
+  });
+
+  test('a profile is not published blind: with no relay answering, it waits', async () => {
+    const userSk = generateSecretKey();
+    const dead = 'ws://127.0.0.1:9'; // nothing listens there
+    const sphere = new HoloSphere({
+      appName: APP, privateKey: generateSecretKey(),
+      nostr: { relays: [dead], syncTimeoutMs: 500, reverseSync: false, projections: [profileHook()], signerFor: () => userSk },
+      store: { adapter: 'memory' },
+    });
+    spheres.push(sphere);
+    await sphere.put(HOLON, 'users', { id: '7', name: 'ada' });
+    await wait(1500);
+    const waiting = await sphere.getOutbox();
+    expect(waiting.some((e) => e.kind === HOLOSPHERE_KIND)).toBe(true); // the record itself is on its way
+    expect(waiting.some((e) => e.kind === 0)).toBe(false);
+  });
+
   test('enableSigning with relays: the signer publishes projections too', async () => {
     const sphere = new HoloSphere({ appName: APP, privateKey: generateSecretKey(), store: { adapter: 'memory' } });
     spheres.push(sphere);

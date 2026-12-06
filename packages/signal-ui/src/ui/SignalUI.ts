@@ -9,8 +9,9 @@
  * the agent's tools are pinned to the group's holon; history is per group.
  * Membership is re-read on group updates and on a timer, leavers unseated.
  *
- * Direct messages — ignored unless from an operator (SIGNAL_ADMINS, numbers
- * or ACIs), who gets the admin surface.
+ * Direct messages — `/linkcode` from anyone (a personal link code, or
+ * redeeming one); everything else is ignored unless from an operator
+ * (SIGNAL_ADMINS, numbers or ACIs), who gets the admin surface.
  *
  * Pictures and voice notes — attachments are downloaded from the REST API:
  * photos hosted on Blossom for the agent, voice notes transcribed; reply
@@ -23,23 +24,25 @@ import {
   type AutoFoundPolicy,
   type ChatParticipant,
   type InviteMode,
+  type LinkCodeDB,
 } from '@holons/core/sandbox';
 import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
 import {
   ChatSandbox,
   MAX_REPLY_IMAGES,
   isDirectMessageAllowed,
+  isLinkCodeCommand,
   leavers,
   resolveReply,
   shouldRespondInGroup,
   textReply,
+  viewable,
   type ChatBindingStore,
   type ChatReply,
   type GroupHistories,
   type HostOutcome,
   type InboundPicture,
   type KnownChat,
-  type LinkCodeStore,
   type Log,
   type MediaFetchOptions,
   type MembershipSync,
@@ -81,8 +84,10 @@ export interface SignalUIDeps {
    * or an operator admins the group), 'all', 'off'. true/false = all/off.
    */
   autoJoin?: InviteMode | boolean;
-  /** Cross-app link codes and the secret their hash is keyed with. */
-  linkCodes?: LinkCodeStore;
+  /** Link codes (groups and people): the shared store and the secret their hash is keyed with. */
+  linkCodes?: LinkCodeDB;
+  /** The Telegram bot's username, named in personal link-code instructions. */
+  telegramBot?: string | null;
   linkSecret?: string | null;
   linkCodeTtlMs?: number;
   /** Max roster age before a write; older rosters are re-read (default 60 s). */
@@ -135,6 +140,7 @@ export class SignalUI {
       ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
       linkSecret: deps.linkSecret ?? null,
       ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
+      telegramBot: deps.telegramBot ?? null,
       sendPrivate: (p, text) => this.sendPrivate(p, text),
       listChats: async () => this.listChats(),
       bindings: deps.bindings,
@@ -370,6 +376,15 @@ export class SignalUI {
   // ── Direct messages ──────────────────────────────────────────────────
 
   private async handleDirectMessage(msg: SignalMessage): Promise<void> {
+    if (isLinkCodeCommand(msg.text)) {
+      // The one thing anyone may send privately; the ACI, as in groups.
+      const out = await this.sandbox.directMessage({
+        participant: { id: msg.sourceUuid },
+        text: msg.text,
+      });
+      if (out) await this.send(msg.sourceUuid, msg, textReply(out));
+      return;
+    }
     if (!this.isOperator(msg)) return; // silently ignored
     await this.send(
       msg.sourceUuid,
@@ -415,7 +430,11 @@ export class SignalUI {
       try {
         const bytes = await this.deps.api.attachment(a.id);
         const hosted = await this.deps.hostImage(new Uint8Array(bytes));
-        if (hosted.ok) out.push({ url: hosted.url });
+        if (hosted.ok)
+          out.push({
+            url: hosted.url,
+            ...viewable(new Uint8Array(bytes), hosted.type),
+          });
         else {
           this.deps.log?.warn('Could not host a received photo', {
             reason: hosted.reason,

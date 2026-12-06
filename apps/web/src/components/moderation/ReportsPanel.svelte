@@ -157,24 +157,24 @@
 </section>
 
 <style>
-  .card { background: #1f2937; border-radius: 0.75rem; padding: 1rem; color: #e5e7eb; }
+  .card { background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-xl, 0.75rem); padding: 1rem 1.1rem; color: var(--color-text-primary); }
   .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; align-items: start; }
   h2 { font-size: 1.1rem; font-weight: 600; margin: 0 0 0.25rem; }
-  .muted { color: #9ca3af; font-size: 0.875rem; margin: 0; }
+  .muted { color: var(--color-text-secondary); opacity: 0.8; font-size: 0.875rem; margin: 0; }
   .toggle { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; font-size: 0.875rem; cursor: pointer; }
   .toggle input { width: 1.1rem; height: 1.1rem; }
   .why { color: #fcd34d; font-size: 0.875rem; margin: 0.5rem 0; }
-  .error { color: #fca5a5; }
-  .notice { color: #86efac; }
+  .error { color: var(--color-error); }
+  .notice { color: var(--color-success); }
   .reports { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.75rem; }
-  .reports li { border: 1px solid #374151; border-radius: 0.5rem; padding: 0.75rem; display: grid; gap: 0.375rem; }
+  .reports li { border: 1px solid var(--color-border); border-radius: var(--radius-lg, 0.5rem); padding: 0.75rem; display: grid; gap: 0.375rem; }
   .reports li.settled { opacity: 0.7; }
   .top { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .reason { font-weight: 600; }
-  .status { font-size: 0.75rem; padding: 0.125rem 0.5rem; border-radius: 999px; background: #374151; }
+  .status { font-size: 0.75rem; padding: 0.125rem 0.5rem; border-radius: 999px; background: var(--color-bg-tertiary); }
   .title, .note { margin: 0; overflow-wrap: anywhere; }
-  .title a { color: #a5b4fc; text-decoration: underline; }
-  .note { font-size: 0.9rem; color: #d1d5db; white-space: pre-wrap; }
+  .title a { color: var(--color-accent-light); text-decoration: underline; }
+  .note { font-size: 0.9rem; color: var(--color-text-secondary); white-space: pre-wrap; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.25rem; }
   .actions button { min-height: 44px; padding: 0.5rem 0.875rem; border-radius: 0.5rem; font-size: 0.875rem; color: #fff; }
   .actions button:disabled { opacity: 0.45; cursor: not-allowed; }

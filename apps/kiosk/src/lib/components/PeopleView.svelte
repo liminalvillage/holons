@@ -44,7 +44,7 @@
     type PeopleSim,
   } from "$lib/dockpeople";
   import { membrane, traceLoop } from "$lib/peoplecells";
-  import { names, nameOf, profileFor } from "$lib/names";
+  import { names, nameOf, personFor, pictureFor } from "$lib/names";
   import {
     cellSpots,
     placeLabels,
@@ -524,14 +524,17 @@
 
   /**
    * A person's picture: their Telegram photo (the kiosk's own /api/avatar),
-   * or for someone known only by a key the picture on their Nostr profile.
+   * or for someone known only by a key the Telegram person it is linked to,
+   * else the picture on their Nostr profile or `users` record.
    * None is fine — the initials beneath stay.
    */
   function pictureOf(p: PersonAcross): string | null {
     const telegram = p.ids.find((id) => /^\d+$/.test(id));
     if (telegram) return avatarUrl(telegram);
     for (const id of p.ids) {
-      const picture = profileFor(id)?.picture;
+      const person = personFor(id);
+      if (person && /^\d+$/.test(person)) return avatarUrl(person);
+      const picture = pictureFor(id);
       if (picture && /^https:\/\//.test(picture)) return picture;
     }
     return null;

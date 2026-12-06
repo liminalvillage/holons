@@ -40,9 +40,66 @@ export function nextOccurrence(frequency: Frequency, from: Date): Date {
   return d;
 }
 
-/** Reminders whose fire time has arrived (`fireAt <= now`). */
+/**
+ * Reminders whose fire time has arrived (`fireAt <= now`) and that no bot
+ * has settled yet (delivered or missed, see `settleReminder`).
+ */
 export function dueReminders(reminders: Reminder[], nowIso: string): Reminder[] {
-  return reminders.filter(r => r && r.fireAt && r.fireAt <= nowIso);
+  return reminders.filter(
+    r => r && r.fireAt && r.fireAt <= nowIso && !isReminderSettled(r)
+  );
+}
+
+/** A one-shot a bot already delivered or recorded as missed. */
+export function isReminderSettled(reminder: Reminder): boolean {
+  return Boolean(reminder?.deliveredAt || reminder?.missedAt);
+}
+
+/** How late a reminder may still be sent: a bot offline longer stays silent. */
+export const DEFAULT_REMINDER_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What a delivering bot does with a reminder at `now`:
+ *   wait     not due yet (or unreadable fire time)
+ *   deliver  due, and no later than `graceMs` after its fire time
+ *   missed   due longer ago than the grace — record it, send nothing
+ *   settled  already delivered or missed by some bot
+ */
+export type ReminderVerdict = 'wait' | 'deliver' | 'missed' | 'settled';
+
+export function reminderVerdict(
+  reminder: Reminder,
+  nowIso: string,
+  graceMs: number = DEFAULT_REMINDER_GRACE_MS
+): ReminderVerdict {
+  if (isReminderSettled(reminder)) return 'settled';
+  const fire = Date.parse(String(reminder?.fireAt ?? ''));
+  const now = Date.parse(nowIso);
+  if (!Number.isFinite(fire) || !Number.isFinite(now) || fire > now)
+    return 'wait';
+  return now - fire > Math.max(0, graceMs) ? 'missed' : 'deliver';
+}
+
+/**
+ * The record to store once a reminder is delivered (or missed): a recurring
+ * one moves to its next future fire time; a one-shot keeps its record,
+ * stamped `deliveredAt` / `missedAt`, so no bot — this one after a restart,
+ * or another on the same holon — sends it again. Store it BEFORE sending:
+ * a reminder is delivered at most once.
+ */
+export function settleReminder(
+  reminder: Reminder,
+  outcome: 'delivered' | 'missed',
+  nowIso: string,
+  by?: string
+): Reminder {
+  const next = advanceReminder(reminder, nowIso);
+  if (next) return next;
+  return {
+    ...reminder,
+    ...(outcome === 'delivered' ? { deliveredAt: nowIso } : { missedAt: nowIso }),
+    ...(by ? { deliveredBy: by } : {}),
+  };
 }
 
 /**

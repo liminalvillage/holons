@@ -49,3 +49,42 @@ export async function leaveHolon(
 ): Promise<boolean> {
   return db.delete(String(holonId), USERS_LENS, String(userId));
 }
+
+export type RemoveUserProfileResult =
+  | { ok: true; removed: string; self: boolean }
+  | { ok: false; reason: 'not_allowed' | 'not_found' | 'ambassador' };
+
+/**
+ * Delete a member's profile (`users/<id>`) with the rules the Telegram bot
+ * applies: anyone may remove their own (`/leave`); removing someone else is
+ * for admins only (Settings → Users), and never the holon's ambassador
+ * (`settings.admin`, matched by id, username or @username).
+ */
+export async function removeUserProfile(
+  db: UserDB,
+  holonId: string | number,
+  target: string | number,
+  by: { actorId: string | number; isAdmin?: boolean },
+): Promise<RemoveUserProfileResult> {
+  const holon = String(holonId);
+  const id = String(target).trim();
+  const self = id.toLowerCase() === String(by.actorId).trim().toLowerCase();
+  if (!self && !by.isAdmin) return { ok: false, reason: 'not_allowed' };
+  const profile = (await db.get(holon, USERS_LENS, id)) as UserProfile | null;
+  if (!profile) return { ok: false, reason: 'not_found' };
+  if (!self) {
+    let settings: { admin?: unknown } | null = null;
+    try {
+      settings = (await db.get(holon, 'settings', holon)) as { admin?: unknown } | null;
+    } catch {
+      settings = null;
+    }
+    const admin = settings?.admin != null ? String(settings.admin) : '';
+    const username = profile.username ? String(profile.username) : '';
+    if (admin && (admin === id || (username && (admin === username || admin === `@${username}`)))) {
+      return { ok: false, reason: 'ambassador' };
+    }
+  }
+  await db.delete(holon, USERS_LENS, id);
+  return { ok: true, removed: id, self };
+}

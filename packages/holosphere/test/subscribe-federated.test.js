@@ -164,6 +164,18 @@ describe('subscribeFederated', () => {
             }
             return origGetGlobal(table, key, password);
         };
+        // Under an enforced read the record that counts comes from the signer
+        // (the admins' envelopes), not from the plain read: a cold store has
+        // neither, so the same two reads lose that race too.
+        const signer = hs._signer;
+        const origResolveOwned = signer?.enforce && typeof signer.resolveOwned === 'function' ? signer.resolveOwned.bind(signer) : null;
+        let coldOwned = 0;
+        if (origResolveOwned) {
+            signer.resolveOwned = async (holo, owner, table, id, opts) => {
+                if (table === 'federation' && owner === local && coldOwned < 2) { coldOwned++; return null; }
+                return origResolveOwned(holo, owner, table, id, opts);
+            };
+        }
 
         let latest = [];
         const sub = hs.subscribeFederated(local, lens, (items) => { latest = items; });
@@ -171,6 +183,7 @@ describe('subscribeFederated', () => {
         await wait(9000);
         sub.unsubscribe();
         hs.getGlobal = origGetGlobal;
+        if (origResolveOwned) signer.resolveOwned = origResolveOwned;
 
         expect(coldReads).toBe(2); // the stub actually exercised the race
         const byId = new Map(latest.map((i) => [i.id, i]));

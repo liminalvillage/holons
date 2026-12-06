@@ -67,6 +67,21 @@ export interface ChatConfig {
   readonly ffmpeg: string | null;
   /** CHAT_ATTACHMENT_CACHE_MINUTES: how long received photos can be replied to. */
   readonly attachmentCacheMs: number;
+  /** CHAT_PROACTIVE_SECONDS: poll interval for unprompted posts (0 = off). */
+  readonly proactiveMs: number;
+  /** CHAT_REMINDER_GRACE_HOURS: a reminder later than this is recorded missed, not sent. */
+  readonly reminderGraceMs: number;
+  /**
+   * CHAT_TELEGRAM_BOT: the Telegram bot's username (no @), named when a
+   * personal link code (`/linkcode me`) says where to send it. Unset = "the
+   * Holons Telegram bot".
+   */
+  readonly telegramBot: string | null;
+  /**
+   * CHAT_PUBLISH_PROFILES: publish members' chat names and profile photos
+   * (their `users` record and their own kind 0). Default on.
+   */
+  readonly publishProfiles: boolean;
 }
 
 export function loadChatConfig(
@@ -96,5 +111,9 @@ export function loadChatConfig(
     boards: flag(env.CHAT_BOARDS, true),
     ffmpeg: !ffmpeg || /^(off|false|no|0|none)$/i.test(ffmpeg) ? null : ffmpeg,
     attachmentCacheMs: num(env.CHAT_ATTACHMENT_CACHE_MINUTES, 30, 0) * 60000,
+    proactiveMs: num(env.CHAT_PROACTIVE_SECONDS, 60, 0) * 1000,
+    reminderGraceMs: num(env.CHAT_REMINDER_GRACE_HOURS, 24, 0) * 3600000,
+    telegramBot: env.CHAT_TELEGRAM_BOT?.trim().replace(/^@/, '') || null,
+    publishProfiles: flag(env.CHAT_PUBLISH_PROFILES, true),
   };
 }

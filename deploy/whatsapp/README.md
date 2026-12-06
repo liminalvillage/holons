@@ -53,9 +53,9 @@ starts a fresh link after 30 s: follow the steps above again.
   - an operator DMs the bot `groups`, then `create <n>` (found a holon named
     after group n) or `link <n> <holon id>`; or sends `/create` in the group;
   - a group admin who is an admin of an existing holon sends `/link <holon id>`;
-  - the community already has a Signal (or other WhatsApp) group on a holon:
-    an admin there sends `/linkcode`, gets a one-time code in a private
-    message, and a group admin here sends `/linkcode <code>`.
+  - the community already has a Signal, Telegram (or other WhatsApp) group
+    on a holon: an admin there sends `/linkcode`, gets a one-time code in a
+    private message, and a group admin here sends `/linkcode <code>`.
   Participants are then seated (group admins as holon admins). Automatic
   founding can be switched on with `CHAT_AUTO_CREATE_HOLONS=true`, limited by
   `CHAT_AUTO_CREATE_ALLOWLIST` and `CHAT_AUTO_CREATE_PER_DAY`.
@@ -64,6 +64,14 @@ starts a fresh link after 30 s: follow the steps above again.
 - `/holon` shows the group's holon. `/link <holon id>` binds the group to an
   existing holon instead — only a group admin who is also an admin of that
   holon (or an operator from `WHATSAPP_ADMINS`).
+- One person, two apps: `/linkcode me` in a group (or `/linkcode` in a
+  private chat with the bot — the one thing anyone may send it privately)
+  gives a personal code, always privately; send it to the Telegram bot as
+  `/linkcode <code>` in a private chat. The other way works too: `/linkcode`
+  privately on Telegram, then `/linkcode <code>` privately here — when this
+  bot runs with the Telegram bot's `HOLOSPHERE_NSEC` (it must sign into the
+  person's holon). Either way this account's key is seated in the person's
+  Telegram holon and counts as them on every board.
 - Ask for *"the tasks"*, *"the calendar"* or *"the roles"* to get them as an image.
 - Operators can DM the bot `groups` to see every group and its holon, and
   `create <n>` / `link <n> <holon id>`. Everyone else's DMs are ignored.

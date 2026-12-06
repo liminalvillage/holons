@@ -9,7 +9,11 @@ network, and a local event-sourced store (`STORE.md`) is the cache.
   The event waits in the store's **outbox** until every relay acknowledges
   it; what a relay has not taken is resent on reconnect, on a backoff timer and at the
   next start (see `STORE.md` → *Outbox*), so an offline write is never
-  stranded on one device.
+  stranded on one device. A relay's final verdict (`invalid:`, `blocked:`,
+  `pow:`) settles the event for that relay; `restricted:` from a relay we
+  authenticate to is not final — the key is not let in *yet* (an invite not
+  redeemed, an admin who has not approved it) — so the event is held and
+  resent until it is.
 - **read** — a pull. `get`/`getAll` catch the `(holon, lens)` up from the
   relay (paginated backfill the first time, cursor catch-up afterwards,
   bounded by `nostr.syncTimeoutMs` so an unreachable relay degrades to a
@@ -80,10 +84,14 @@ writes.
 
 ```
 kind 30078, content = JSON(item)
-tags: [["h", holon|"_g"], ["l", lens], ["d", "holon/lens/id"], ["n", appname]]
+tags: [["d", "holon/lens/id"], ["h", holon|"_g"], ["l", lens], ["n", appname]]
 ```
 
-- `h`/`l`/`d` — as in `SIGNING.md`; single-letter so relays index them.
+- `h`/`l`/`d` — as in `SIGNING.md`; single-letter so relays index them. `d`
+  is `tags[0]`: rnostr up to 0.4.9 reads the identifier of an addressable
+  event from there alone, and would otherwise file every record of an author
+  under one address (each write replacing the last). Readers find tags by
+  name, so records written before this order still read the same.
 - `n` — the **app namespace** (`appName`), so `Holons` and `HolonsDebug` can
   share one relay without bleeding into each other. Sync filters always
   include `#n`.
@@ -123,7 +131,7 @@ through the reverse sync below. Codecs live in `@holons/core/nostr`;
 |---|---|---|
 | `quests`, `events` | 31923 / 31922 (NIP-52) + 31925 RSVP per participant | undated quests skipped; `type:'need'` → 30402 |
 | `offers` (+ need/offer/request quests) | 30402 (NIP-99) | `status active|sold`, `g` from `geohash` or the H3 `hex` |
-| `users` | 0 (profile) | signed by the USER's key only (`signerFor`), never the holon's |
+| `users` | 0 (profile) | signed by the USER's key only (`signerFor`), never the holon's; signed OVER the profile the key has now (the hook's `over`), so fields another app set (`nip05`, `lud16`, …) stay |
 | `checklists`, `shopping`, `library` | 30003 (NIP-51 set) | entries as `['item', …]` tags |
 | `quests`/`events` `appreciation[]` | 7 (NIP-25 reaction) per appreciator | signed by the APPRECIATOR's key on the record's address; `+` gives, `-` withdraws (Holons' reading of NIP-25) |
 | `roles` | 30009 badge definition + kind 8 award (NIP-58) | holon-signed; award lists current holders with a key, re-issued only when holders change; no 30008 (user-owned) |
@@ -214,7 +222,11 @@ to a member (there is no Telegram id to create a `users` record for).
 active relay set: `sendDirectMessage(holo, { privateKey, recipientPubkey,
 content, subject })`, `subscribeDirectMessages(holo, privateKey, onMessage)`.
 The relay sees a kind-1059 by a throwaway key addressed to the recipient;
-the sender is authenticated by the seal, never by the payload. Without
+the sender is authenticated by the seal, never by the payload. The event
+inside is a kind-14 chat message unless the caller names another `kind`
+(with its own `tags`); a reader gets the `kinds` it asks for, chat messages
+alone by default. What is not for a person to read — a key grant — travels
+as its own kind, so no chat app shows it. Without
 relays it warns and does nothing. (Federation requests are not DMs: they
 are signed records in the asked holon's `fedrequests` lens — see
 `@holons/core/federation`.)
@@ -226,8 +238,9 @@ Generic host API: `holosphere.publishNostrEvents(events)`,
 A private scope (a lens, or one item of it) keeps the envelope above and
 seals only `content`: `{ enc: 'nip44', v: 2, kid, ct }` under the scope's
 key. The scope is private exactly when its self-sealed `_vault` record
-exists in the holon; the key reaches a reader pubkey as a NIP-17 DM (subject
-`holons/grant`), which the recipient's instance accepts on its own and keeps
+exists in the holon; the key reaches a reader pubkey in a NIP-59 gift wrap
+(NIP-78 application data inside, `d` = `holons/grant` — not a chat message),
+which the recipient's instance accepts on its own and keeps
 in its own `_vault`. Readers without a key hold locked stubs and see
 nothing. No standard-kind projection is emitted for a sealed write, and the
 reverse sync ignores private scopes. See `PRIVACY.md`.
@@ -247,6 +260,15 @@ reverse sync ignores private scopes. See `PRIVACY.md`.
 - **Read-key hydration at init is local-only** (the transport isn't up yet
   when the signer is built). If your federation read-list lives remotely,
   call `refreshReadKeys()` after the first sync.
+- **Relay page caps**: a relay clamps a filter's `limit` to its own cap
+  without saying so, and answers a filter with none with the same number,
+  newest first (strfry 500; rnostr 300 on a belfry). The transport reads the
+  cap from the relay's NIP-11 document (`limitation.max_limit`) and pages at
+  the smallest one in the set; a catch-up whose answer fills a page is walked
+  back to its cursor. A relay that clamps below `nostr.pageSize` and names no
+  cap cannot be told from one that has reached the end of its history: set
+  `nostr.pageSize` to its cap. One second holding more events than the cap
+  is still not walkable (NIP-01 pages by `until`, in seconds).
 - **Relay policy**: the spike relay config is open; production should
   restrict writes (NIP-42 auth / allow-list) — see `spike/README.md`.
 - **Browser storage**: the IndexedDB adapter (`holosphere:<appName>`)

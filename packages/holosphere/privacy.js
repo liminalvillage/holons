@@ -32,7 +32,7 @@ import {
     SEALED_ENC, SEALED_V, MAX_CT_BYTES,
 } from './store/sealed.js';
 import { eventToItem } from './nostr-events.js';
-import { sendDirectMessage, subscribeDirectMessages } from './nostr-dm.js';
+import { sendDirectMessage, subscribeDirectMessages, DM_KIND } from './nostr-dm.js';
 import { holonAnchor, isAcceptedSender, isPubkeyHolon, membersTimeline } from './authority.js';
 import { roleSatisfies, GUARDED_LENSES } from './capabilities.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
@@ -46,6 +46,19 @@ export const VAULT_LENS = '_vault';
  */
 export const HOLON_SCOPE = '*';
 export const GRANT_SUBJECT = 'holons/grant';
+/**
+ * What a grant is inside its gift wrap: NIP-78 application data named
+ * `["d", GRANT_SUBJECT]`, not a chat message. A chat app shows every kind-14
+ * it unwraps, key and all (a belfry's chat, any NIP-17 client the member
+ * opens with the same key); a kind it does not know it skips. Grants sent
+ * before this one were kind 14 with GRANT_SUBJECT as `subject`, and are
+ * still read.
+ */
+export const GRANT_KIND = 30078;
+/** A received message that is a grant, in either form. */
+export const isGrantMessage = (m) => !!m && (m.kind === GRANT_KIND
+    ? (m.rumor?.tags || []).some((t) => t[0] === 'd' && t[1] === GRANT_SUBJECT)
+    : m.subject === GRANT_SUBJECT);
 export const GRANT_TYPE = 'holons/grant';
 export const GRANT_VERSION = 2;
 
@@ -702,7 +715,35 @@ export function createPrivacy(holo) {
         await ensureKeys(scope.holon, scope.lens);
         const existing = ownVault(scope);
         if (existing) return { kid: currentKey(scope)?.kid || null, rewritten: 0 };
-        if (vaultRecord(scope)) throw new Error(`privacy: ${scope.holon}/${vaultId(scope)} is already private, owned by another key`);
+        const standing = vaultRecord(scope);
+        if (standing) {
+            // A seal this identity holds no key for. Our own record that would
+            // not open (a signer that refused once is remembered until reload):
+            // ask once more before replacing it.
+            const author = String(standing.pubkey || '').toLowerCase();
+            const mine = !!author && author === String(pub()).toLowerCase();
+            if (mine && remote()) {
+                const id = vaultId(scope);
+                for (const e of store().getEvents(scope.holon, VAULT_LENS, id)) {
+                    const ct = eventToItem(e)?.ct;
+                    if (ct) selfFailed.delete(ct);
+                }
+                await primeOwnRecord(scope.holon, id);
+                const own = readOwnRecord(scope.holon, id);
+                if (own && own.keys) {
+                    installVault(scope, own);
+                    rescanScope(scope);
+                    return { kid: currentKey(scope)?.kid || null, rewritten: 0 };
+                }
+            }
+            // Otherwise it stands only where someone speaks for the holon: there a
+            // member's seal is theirs to share. On an open holon (nobody founded
+            // it here, every claim counts) a newer seal of ours replaces it —
+            // else its writers stay locked out of their own holon for good.
+            if (!mine && roleOf(scope.holon, author) !== undefined) {
+                throw new Error(`privacy: ${scope.holon}/${vaultId(scope)} is already private, owned by another key`);
+            }
+        }
         if (!may(scope.holon, 'privacy.lock')) throw new Error(`privacy: only a member of ${scope.holon} can make ${vaultId(scope)} private`);
         if (!scope.item) {
             for (const s of ownedScopes(scope.holon)) {
@@ -801,7 +842,7 @@ export function createPrivacy(holo) {
             await acceptGrant(payload, pub());
             return true;
         }
-        return sendDirectMessage(holo, { privateKey: s, recipientPubkey: recipient.toLowerCase(), content: JSON.stringify(payload), subject: GRANT_SUBJECT });
+        return sendDirectMessage(holo, { privateKey: s, recipientPubkey: recipient.toLowerCase(), content: JSON.stringify(payload), kind: GRANT_KIND, tags: [['d', GRANT_SUBJECT]] });
     }
 
     /**
@@ -882,9 +923,9 @@ export function createPrivacy(holo) {
         grantsWanted = true;
         if (stopGrants || !canSign() || !holo.nostrRelays?.().length) return;
         stopGrants = subscribeDirectMessages(holo, dmIdentity(), (m) => {
-            if (m.subject !== GRANT_SUBJECT) return;
+            if (!isGrantMessage(m)) return;
             acceptGrant(m.content, m.sender).catch(() => {});
-        }, { sinceSec: GRANT_LOOKBACK_SEC });
+        }, { sinceSec: GRANT_LOOKBACK_SEC, kinds: [GRANT_KIND, DM_KIND] });
     }
 
     function stopGrantsSub() {

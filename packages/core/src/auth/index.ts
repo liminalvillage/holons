@@ -105,6 +105,8 @@ export {
 
 export { createCustodyKeys, type CustodyKeys, type CustodyKeysOptions } from './custody-keys.js';
 
+export { chatLinkSecret, CHAT_LINK_CODE_CONTEXT } from './link-secret.js';
+
 export {
   COMMUNITY_SESSION_POLICY,
   BUSINESS_SESSION_POLICY,

@@ -54,6 +54,8 @@ export {
   nextMembersAt,
   readMembersLog,
   syncMembersLog,
+  seatMembers,
+  isAmbassadorOf,
   type BootstrapInput,
   type MembersSyncOptions,
   type MembersSyncResult,

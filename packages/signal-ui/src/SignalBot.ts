@@ -14,7 +14,6 @@ import {
   createInProcessToolSource,
   createTranscriber,
   hostInboundImage,
-  HolosphereLinkCodes,
   chatKeys,
   type Log,
   type ToolSource,
@@ -70,6 +69,8 @@ export class SignalBot {
       holosphere: bot.hs,
       signerSecret: bot.privateKey,
       name: 'holons-signal-ui',
+      // Each member's own key signs what only counts in their name.
+      memberSigner: id => keys?.signerForPubkey(id) ?? null,
     });
     log.info('Holons tools ready', { count: this.tools.tools.length });
     const api = new SignalRestClient(config.apiUrl, config.number);
@@ -81,9 +82,10 @@ export class SignalBot {
       requireMention: config.requireMention,
       autoFound: config.chat.autoFound,
       autoJoin: config.autoJoin,
-      linkCodes: new HolosphereLinkCodes(bot.hs, log),
+      linkCodes: bot.hs,
       linkSecret: keys.linkSecret,
       linkCodeTtlMs: config.chat.linkCodeTtlMs,
+      telegramBot: config.chat.telegramBot,
       memberRecheckMs: config.chat.memberRecheckMs,
       attachmentCacheMs: config.chat.attachmentCacheMs,
       api,
@@ -93,7 +95,13 @@ export class SignalBot {
       membership: new MembershipSync(
         await coreMembershipOps(bot.hs),
         aci => keys.memberPubkey(aci),
-        log
+        log,
+        {
+          // Members' names into their own kind 0 (CHAT_PUBLISH_PROFILES);
+          // Signal gives the bot no profile photos.
+          signerOf: aci => keys.memberSigner(aci),
+          publishProfiles: config.chat.publishProfiles,
+        }
       ),
       agent: new SandboxAgent({
         source: this.tools,

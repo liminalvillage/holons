@@ -37,15 +37,18 @@ export interface SandboxToolClass {
  * name: federation and cross-holon links, global/hex-wide reads and
  * publishing, discovery of other holons, holon lifecycle and seating
  * (membership is the chat's roster, synced by the UI), the Telegram link
- * flow, raw lens writes and the generic command dispatcher.
+ * flow, raw lens writes and the generic command dispatcher. Answering a
+ * join request is not here: whoever asks from a board is not in the chat,
+ * so the roster cannot seat them (see ADMIN_NAMES).
  */
 const DENIED_NAMES: ReadonlyArray<RegExp> = [
   /^federation_/,
   /^holon_telegram_/,
   /^global_/,
   /^protocol_partner_/,
-  /^holon_(create|apply|leave|join_approve|member_add|member_remove|remember|list|list_mine|search)$/,
+  /^holon_(create|apply|leave|member_add|member_remove|remember|list|list_mine|search)$/,
   /^lens_(put|delete)$/,
+  /^tasks_save$/,
   /^command_execute$/,
   /_at_hex$/,
   /^(offer_publish|need_publish_from_shopping_item|announcement_federation_targets)$/,
@@ -63,7 +66,7 @@ const DENIED_NAMES: ReadonlyArray<RegExp> = [
  */
 const ADMIN_NAMES: ReadonlyArray<RegExp> = [
   /^settings_save$/,
-  /^role_(create|remove|clear)$/,
+  /^role_(create|update|remove|clear)$/,
   /^dna_(gene_put|gene_remove|reorder)$/,
   /^equation_save$/,
   /^onboarding_(config_save|confirm)$/,
@@ -71,9 +74,10 @@ const ADMIN_NAMES: ReadonlyArray<RegExp> = [
   /^privacy_(lock|unlock)$/,
   /^pot_(token_add|token_remove|treasury_set|record_set|rights_sign_record)$/,
   /^allocation_save$/,
-  /^holon_join_requests$/,
+  /^holon_join_(requests|approve|decline)$/,
   /^(flow_claim_verdict|governance_vote_verdict|flow_mint_record|flow_payout_record|pot_rights_cut)$/,
   /^(need_sync_shopping|offer_sync_surplus)$/,
+  /^settings_patch$/,
 ];
 
 /** Input fields that would point a call at some other holon. */
@@ -87,10 +91,21 @@ const CROSS_HOLON_FIELD = /holon|^(with|targets?|partners?|peers?|parent|childre
 const OUTWARD_FIELD = /^(toPartners|toHex|upcastLevels)$/;
 
 /**
+ * The same, for one tool: a field that reaches other holons on a tool whose
+ * other fields stay inside this one. A policy's pinned partners are another
+ * holon's word; its quorum and conflict rule are this holon's own.
+ */
+const OUTWARD_BY_TOOL: ReadonlyArray<{ tool: RegExp; field: RegExp }> = [{ tool: /^protocol_policy_set$/, field: /^partners$/ }];
+
+function isOutward(toolName: string, field: string): boolean {
+  return OUTWARD_FIELD.test(field) || OUTWARD_BY_TOOL.some((o) => o.tool.test(toolName) && o.field.test(field));
+}
+
+/**
  * Self-declared privilege flags. The server knows whether the caller is an
  * admin; the model never gets to say so.
  */
-const PRIVILEGE_FIELD = /^isAdmin$/;
+const PRIVILEGE_FIELD = /^(isAdmin|isAmbassador)$/;
 
 function properties(schema: Record<string, unknown>): Record<string, Record<string, unknown>> {
   const props = schema?.properties;
@@ -121,7 +136,7 @@ export function classifySandboxTool(tool: SandboxTool): SandboxToolClass {
   }
   for (const [field, prop] of Object.entries(props)) {
     if ((holonParams as string[]).includes(field)) continue;
-    if (OUTWARD_FIELD.test(field) || PRIVILEGE_FIELD.test(field)) continue;
+    if (isOutward(name, field) || PRIVILEGE_FIELD.test(field)) continue;
     if (CROSS_HOLON_FIELD.test(field) && isStringish(prop)) {
       return { access: 'denied', holonParams, reason: `field "${field}" can target another holon` };
     }
@@ -152,7 +167,7 @@ export function sandboxTools<T extends SandboxTool>(tools: T[], actor: SandboxAc
     const cls = classifySandboxTool(tool);
     if (cls.access === 'denied') continue;
     if (cls.access === 'admin' && !actor.isAdmin) continue;
-    const hidden = [...cls.holonParams, ...Object.keys(properties(tool.inputSchema)).filter((f) => OUTWARD_FIELD.test(f) || PRIVILEGE_FIELD.test(f))];
+    const hidden = [...cls.holonParams, ...Object.keys(properties(tool.inputSchema)).filter((f) => isOutward(tool.name, f) || PRIVILEGE_FIELD.test(f))];
     out.push({ ...tool, inputSchema: withoutFields(tool.inputSchema, hidden) });
   }
   return out;
@@ -209,7 +224,7 @@ export function scopeToolCall(
       continue;
     }
     if (PRIVILEGE_FIELD.test(field)) continue; // overwritten below
-    if (OUTWARD_FIELD.test(field)) {
+    if (isOutward(tool.name, field)) {
       if (value === false || value === 0) continue;
       return { ok: false, error: `"${field}" would carry this outside the group's holon` };
     }

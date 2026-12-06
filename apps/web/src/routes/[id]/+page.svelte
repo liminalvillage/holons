@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Calendar from '../../components/Calendar.svelte';
+  import Home from '../../components/home/Home.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
@@ -22,9 +22,9 @@
 </script>
 
 <svelte:head>
-  <title>Schedule</title>
+  <title>Home</title>
 </svelte:head>
 
-<div class="p-0">
-  <Calendar />
-</div>
+{#key $page.params.id}
+  <Home holonId={$page.params.id ?? ''} />
+{/key}

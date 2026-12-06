@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { NostrSigner } from '@holons/core/holosphere';
 import type { Actor } from '../identity.js';
 
 export interface ToolDeps {
@@ -6,6 +7,15 @@ export interface ToolDeps {
   resolveActor: (override?: Partial<Actor>) => Actor;
   /** The instance's signing secret (64-hex), for events core signs outside holosphere (NIP-29 state, join requests). */
   getSignerSecret?: () => string | null;
+  /**
+   * A signer for the member the current call acts for — the key whose pubkey
+   * is `resolveActor().id` — for events that only count when the person signs
+   * them (shift signups; later member-signed protocol records). Null (or
+   * absent) when this deployment cannot sign as that member: the tool must
+   * then refuse, never fall back to the instance key. The secret stays inside
+   * the signer's closure.
+   */
+  getActorSigner?: () => NostrSigner | null;
 }
 
 const DOMAINS = [
@@ -36,9 +46,40 @@ const DOMAINS = [
   'holons',
   'search',
   'dna',
+  'appreciation',
+  'lunation',
+  'shifts',
 ];
 
-export async function registerAllTools(server: McpServer, deps: ToolDeps): Promise<void> {
+/** A domain file that is there but did not load: its tools are missing. */
+export interface ToolDomainFailure {
+  domain: string;
+  error: string;
+}
+
+/**
+ * True when the import failed because this domain's own file is absent —
+ * not when the file is there and something IT imports is missing (the
+ * message then names the domain file only as the importer).
+ */
+export function domainFileMissing(err: unknown, domain: string): boolean {
+  const e = err as { code?: string; message?: string };
+  const message = String(e?.message ?? '');
+  const notFound = e?.code === 'ERR_MODULE_NOT_FOUND' || /Cannot find module|Failed to load url|Failed to resolve import/i.test(message);
+  if (!notFound) return false;
+  const missing = message.split(/\bimported from\b|\bfrom ['"]/)[0];
+  return new RegExp(`[/\\\\]${domain}\\.(js|ts)\\b`).test(missing);
+}
+
+/**
+ * Register every domain's tools. A domain whose file is not in this worktree
+ * is skipped. A file that is there but fails to load (a missing core export
+ * after a partial build, a syntax error) is NOT silent: its tools would
+ * vanish from every agent without a trace, so the failure is written to
+ * stderr and returned for the caller to act on.
+ */
+export async function registerAllTools(server: McpServer, deps: ToolDeps): Promise<ToolDomainFailure[]> {
+  const failures: ToolDomainFailure[] = [];
   for (const domain of DOMAINS) {
     try {
       const mod: any = await import(`./${domain}.js`);
@@ -46,8 +87,12 @@ export async function registerAllTools(server: McpServer, deps: ToolDeps): Promi
       if (typeof mod[registerName] === 'function') {
         mod[registerName](server, deps);
       }
-    } catch {
-      // Domain file not yet present in this worktree — skip silently.
+    } catch (err) {
+      if (domainFileMissing(err, domain)) continue;
+      const error = (err as Error)?.message ?? String(err);
+      failures.push({ domain, error });
+      console.error(`[holons tools] "${domain}" did not load, its tools are missing: ${error.split('\n')[0]}`);
     }
   }
+  return failures;
 }

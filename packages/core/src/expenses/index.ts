@@ -16,12 +16,13 @@ export {
 } from './balance.js';
 export {
   addParticipant,
+  changeSplit,
   createExpense,
   removeParticipant,
   splitAmongAll,
   toggleParticipant,
 } from './operations.js';
-export type { CreateExpenseInput } from './operations.js';
+export type { CreateExpenseInput, SplitChange } from './operations.js';
 export {
   computeMutualCredit,
   createSettlement,

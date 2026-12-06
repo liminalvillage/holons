@@ -13,9 +13,15 @@
 // through reverse-sync.js as merged 30078 writes.
 //
 // Hook shape (framework-free, supplied by the host):
-//   { lens, kinds, requiresAuthor?, project(holon, lens, item) -> {primary, companions?} | null,
+//   { lens, kinds, requiresAuthor?, project(holon, lens, item) -> {primary, over?, companions?} | null,
 //     retract(holon, lens, id) -> template[],
 //     parse?(event) -> claim | null, merge?(current, claim) -> record | null }   // reverse-sync.js
+//
+// `over(current)` is for a primary that is ONE event per key for every app
+// the person uses (kind 0): the template to sign in place of the event the
+// relays hold for that key now. `projectWrite` asks them first (`currentOf`),
+// so a field another app put there survives our write; when no relay
+// answers, that primary waits for the next write instead of going out blind.
 
 import { signEvent, getPublicKey } from './nostr-events.js';
 
@@ -81,18 +87,22 @@ export function createProjector({ projections = [], privateKey, signerFor = null
       || item._deleted || item._hologram || item._federation;
   }
 
-  /** Signed standard-kind events for a write; [] when nothing applies. */
-  function eventsForWrite(holon, lens, item) {
+  /** What a write projects to, unsigned: `{ hook, out, primarySk }`, or null when nothing applies. */
+  function projected(holon, lens, item) {
     const hook = hooks.get(String(lens));
-    if (!hook || skip(holon, item)) return [];
+    if (!hook || skip(holon, item)) return null;
     let out;
-    try { out = hook.project(String(holon), String(lens), item); } catch (e) { vlog('project failed:', lens, e?.message); return []; }
-    if (!out || !out.primary) return [];
+    try { out = hook.project(String(holon), String(lens), item); } catch (e) { vlog('project failed:', lens, e?.message); return null; }
+    if (!out || !out.primary) return null;
+    return { hook, out, primarySk: hook.requiresAuthor === 'user' ? userKey(item.id) : privateKey };
+  }
+
+  /** Sign a projected write. `primary` is the template to sign first, or null to leave it out. */
+  function signed({ out, primarySk }, lens, item, primary) {
     const events = [];
     try {
-      const primarySk = hook.requiresAuthor === 'user' ? userKey(item.id) : privateKey;
-      if (primarySk) events.push(sign(out.primary, primarySk));
-      else vlog('no user key for', lens, item.id, '— primary dropped');
+      if (primarySk && primary) events.push(sign(primary, primarySk));
+      else if (!primarySk) vlog('no user key for', lens, item.id, '— primary dropped');
       for (const c of out.companions || []) {
         const sk = c.authorHint?.role === 'provider' ? providerKey
           : c.authorHint ? userKey(c.authorHint.userId) : privateKey;
@@ -108,6 +118,38 @@ export function createProjector({ projections = [], privateKey, signerFor = null
     return events;
   }
 
+  /** Signed standard-kind events for a write; [] when nothing applies. */
+  function eventsForWrite(holon, lens, item) {
+    const p = projected(holon, lens, item);
+    return p ? signed(p, lens, item, p.out.primary) : [];
+  }
+
+  /**
+   * As `eventsForWrite`, for a publisher that can ask the relays. A primary
+   * with `over` is signed over what `currentOf(kind, pubkey)` — resolving to
+   * `{ answered, event }` — says the key has now; that case alone is async
+   * (a Promise of the events). Every other write is the array, at once.
+   */
+  function projectWrite(holon, lens, item, currentOf = null) {
+    const p = projected(holon, lens, item);
+    if (!p) return [];
+    if (typeof p.out.over !== 'function' || !p.primarySk || typeof currentOf !== 'function') return signed(p, lens, item, p.out.primary);
+    const kind = p.out.primary.kind;
+    let author;
+    try { author = getPublicKey(p.primarySk); } catch { return signed(p, lens, item, p.out.primary); }
+    return Promise.resolve()
+      .then(() => currentOf(kind, author))
+      .then((now) => {
+        if (!now?.answered) { vlog('no relay answered for', kind, author.slice(0, 8), '— primary waits for the next write'); return signed(p, lens, item, null); }
+        // Ours must replace theirs: strictly newer than what is there.
+        if (now.event) noteExternal(kind, author, now.event.created_at);
+        let template = p.out.primary;
+        try { template = p.out.over(now.event || null) || template; } catch (e) { vlog('over failed:', lens, e?.message); return signed(p, lens, item, null); }
+        return signed(p, lens, item, template);
+      })
+      .catch((e) => { vlog('currentOf failed:', e?.message); return signed(p, lens, item, null); });
+  }
+
   /** Signed NIP-09 retractions for a delete; [] when the lens has no projection. */
   function eventsForDelete(holon, lens, id) {
     const hook = hooks.get(String(lens));
@@ -119,6 +161,7 @@ export function createProjector({ projections = [], privateKey, signerFor = null
 
   return {
     eventsForWrite,
+    projectWrite,
     eventsForDelete,
     /** The holon signing key changed (login) or left (logout: null — nothing is projected). */
     setKey: (sk) => { privateKey = sk || null; },

@@ -131,6 +131,32 @@ export function profileFor(
 }
 
 /**
+ * A picture learned for a person's id: their kind 0's, else the one on
+ * their `users` record (chat bots host members' photos there). Asks for the
+ * id when nothing is known yet — `$names` changes once it is.
+ */
+export function pictureFor(
+  id: string | number | null | undefined,
+): string | undefined {
+  const n = normalizeId(id);
+  if (!n) return undefined;
+  if (!resolver) {
+    nameFor(n);
+    return undefined;
+  }
+  const pic = resolver.pictureOf(n);
+  if (!pic) resolver.nameOf(n);
+  return pic;
+}
+
+/** The Telegram person a key is linked to (the 31926 directory), if read. */
+export function personFor(
+  id: string | number | null | undefined,
+): string | undefined {
+  return resolver?.personOf(id);
+}
+
+/**
  * Whether the name held for an id is only one the kiosk primed (a federation
  * record's label, a remembered hub) — no source has answered for it yet.
  */

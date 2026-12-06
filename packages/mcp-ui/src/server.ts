@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { signerFromSecretKey } from '@holons/core/holosphere';
 import { getHoloSphere, getSignerSecret } from './holosphere.js';
 import { resolveActor } from './identity.js';
 import { applyEdition, mcpEdition } from './edition.js';
@@ -12,7 +13,19 @@ export async function createServer(): Promise<McpServer> {
       'MCP server exposing every @holons/core function as an independently-callable tool.',
   });
   applyEdition(server, mcpEdition());
-  const deps: ToolDeps = { getHoloSphere, resolveActor, getSignerSecret };
+  const deps: ToolDeps = {
+    getHoloSphere,
+    resolveActor,
+    getSignerSecret,
+    // This server holds one key: it can sign as the actor only when the actor
+    // IS that key (HOLONS_ACTOR_ID set to its pubkey). Anyone else: no signer.
+    getActorSigner: () => {
+      const secret = getSignerSecret();
+      if (!secret) return null;
+      const signer = signerFromSecretKey(secret);
+      return String(resolveActor().id).toLowerCase() === signer.pubkey ? signer : null;
+    },
+  };
   await registerAllTools(server, deps);
   return server;
 }

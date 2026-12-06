@@ -9,7 +9,13 @@ import type {
 } from '@holons/ai-ui';
 import { SandboxAgent, contextLines } from './agent.js';
 import { GroupHistories } from './history.js';
-import { FAKE_TOOLS, fakeToolSource } from './testing.js';
+import { FAKE_TOOLS, PNG_BYTES, fakeToolSource } from './testing.js';
+import {
+  MAX_VISION_BYTES,
+  MAX_VISION_IMAGES,
+  promptImage,
+  viewable,
+} from './media/vision.js';
 
 /** A scripted model: turn 1 calls the given tools, turn 2 answers. */
 function scripted(
@@ -383,6 +389,55 @@ describe('SandboxAgent', () => {
       pictures: [{ url: PIC }],
     });
     expect(seenPrompts[0]).toContain(`uploaded at ${PIC}`);
+  });
+
+  it('shows the model the photo itself, this turn only, a few at most', async () => {
+    const shown: unknown[] = [];
+    const inner = scripted([], 'It says: water the tomatoes.');
+    const provider = {
+      ...inner.provider,
+      begin(params: Parameters<typeof inner.provider.begin>[0]) {
+        shown.push(params.userImages);
+        return inner.provider.begin(params);
+      },
+    };
+    const histories = new GroupHistories();
+    const agent = new SandboxAgent({
+      source: fakeToolSource(READ_TOOLS),
+      histories,
+      provider,
+      timeZone: 'UTC',
+    });
+    const image = promptImage(PNG_BYTES, 'image/png')!;
+    await agent.reply({
+      chatId: 'g1',
+      holonId: 'h1',
+      actor,
+      text: 'what does this card say?',
+      pictures: [
+        ...Array.from({ length: 6 }, () => ({ url: PIC, image })),
+        { failed: 'too large' },
+      ],
+    });
+    expect(shown[0]).toHaveLength(MAX_VISION_IMAGES);
+    expect((shown[0] as { data: string }[])[0]).toEqual({
+      mediaType: 'image/png',
+      data: Buffer.from(PNG_BYTES).toString('base64'),
+    });
+    // The next message carries no picture: nothing is replayed from history.
+    await agent.reply({ chatId: 'g1', holonId: 'h1', actor, text: 'thanks' });
+    expect(shown[1]).toBeUndefined();
+    expect(JSON.stringify(histories.get('g1'))).not.toContain(image.data);
+  });
+
+  it('a photo the model cannot take stays a link only', () => {
+    expect(promptImage(PNG_BYTES, 'image/heic')).toBeNull();
+    expect(
+      promptImage(new Uint8Array(MAX_VISION_BYTES + 1), 'image/jpeg')
+    ).toBeNull();
+    expect(promptImage(new Uint8Array(0), 'image/jpeg')).toBeNull();
+    expect(viewable(PNG_BYTES, 'IMAGE/PNG').image?.mediaType).toBe('image/png');
+    expect(viewable(PNG_BYTES, 'audio/ogg')).toEqual({});
   });
 });
 

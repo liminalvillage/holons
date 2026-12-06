@@ -9,8 +9,10 @@
  * pinned to the group's holon; history is per group. Participant changes
  * resync the holon's membership.
  *
- * Direct messages — ignored unless from an operator (WHATSAPP_ADMINS), who
- * gets a minimal admin surface (which groups are bound to which holons).
+ * Direct messages — `/linkcode` from anyone (a personal link code, or
+ * redeeming one: this account joins its Telegram person); everything else
+ * is ignored unless from an operator (WHATSAPP_ADMINS), who gets a minimal
+ * admin surface (which groups are bound to which holons).
  *
  * Pictures — a photo sent with (or replied to by) a request is hosted on
  * Blossom and handed to the agent; the agent's reply images (a record's
@@ -22,13 +24,16 @@ import {
   findParticipant,
   type AutoFoundPolicy,
   type ChatParticipant,
+  type LinkCodeDB,
 } from '@holons/core/sandbox';
 import {
   ChatSandbox,
   isDirectMessageAllowed,
+  isLinkCodeCommand,
   resolveReply,
   shouldRespondInGroup,
   textReply,
+  viewable,
   type ChatBindingStore,
   type ChatReply,
   type GroupHistories,
@@ -36,7 +41,6 @@ import {
   type InboundAudio,
   type InboundPicture,
   type KnownChat,
-  type LinkCodeStore,
   type MediaFetchOptions,
   type MembershipSync,
   type QuotedContext,
@@ -114,12 +118,16 @@ export interface WhatsAppUIDeps {
   autoCreate?: boolean;
   /** Automatic founding policy (default: off). */
   autoFound?: AutoFoundPolicy;
-  /** Cross-app link codes and the secret their hash is keyed with. */
-  linkCodes?: LinkCodeStore;
+  /** Link codes (groups and people): the shared store and the secret their hash is keyed with. */
+  linkCodes?: LinkCodeDB;
   linkSecret?: string | null;
   linkCodeTtlMs?: number;
+  /** The Telegram bot's username, named in personal link-code instructions. */
+  telegramBot?: string | null;
   /** Max roster age before a write; older rosters are re-read (default 60 s). */
   memberRecheckMs?: number;
+  /** How long a turn may hold its chat's queue (default 3 min; 0 = no limit). */
+  turnTimeoutMs?: number;
   /** Every group the bot is in (Baileys `groupFetchAllParticipating`). */
   listGroups?: () => Promise<RawGroupMetadata[]>;
   bindings: ChatBindingStore;
@@ -140,6 +148,8 @@ export interface WhatsAppUIDeps {
   media?: MediaFetchOptions;
   /** Phone number behind a LID, when the socket knows it. */
   phoneForLid?: (jid: string) => Promise<string | null>;
+  /** The LID behind a phone-number jid, when the socket knows it. */
+  lidForPhone?: (jid: string) => Promise<string | null>;
   log?: Log;
 }
 
@@ -161,6 +171,7 @@ export class WhatsAppUI {
       ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
       linkSecret: deps.linkSecret ?? null,
       ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
+      telegramBot: deps.telegramBot ?? null,
       sendPrivate: (p, text) => this.sendPrivate(p, text),
       listChats: () => this.listChats(),
       bindings: deps.bindings,
@@ -208,7 +219,7 @@ export class WhatsAppUI {
     const chat = msg.key.remoteJid ?? '';
     const prev = this.queues.get(chat) ?? Promise.resolve();
     const next = prev
-      .then(() => this.handleMessage(msg))
+      .then(() => this.withinTurnLimit(this.handleMessage(msg)))
       .catch(err =>
         this.deps.log?.error('Message handling failed', { error: String(err) })
       );
@@ -216,6 +227,27 @@ export class WhatsAppUI {
     void next.finally(() => {
       if (this.queues.get(chat) === next) this.queues.delete(chat);
     });
+  }
+
+  /**
+   * A turn that never settles (a hung download, relay read or model call)
+   * must not hold its chat's queue forever: after `turnTimeoutMs` the queue
+   * moves on. The turn itself is not cancelled — if it finishes later its
+   * reply is still sent.
+   */
+  private withinTurnLimit(turn: Promise<void>): Promise<void> {
+    const ms = this.deps.turnTimeoutMs ?? 180_000;
+    if (!(ms > 0)) return turn;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>(resolve => {
+      timer = setTimeout(() => {
+        this.deps.log?.warn('A turn is taking too long; the chat moves on', {
+          ms,
+        });
+        resolve();
+      }, ms);
+    });
+    return Promise.race([turn, limit]).finally(() => clearTimeout(timer));
   }
 
   async handleMessage(msg: IncomingMessage): Promise<void> {
@@ -260,6 +292,8 @@ export class WhatsAppUI {
 
     const botUsers = this.botIds().map(id => id.replace(/@lid$/, ''));
     const text = stripBotMentions(extractText(msg.message), botUsers);
+    // Names and photos are re-checked about daily; never waits.
+    this.deps.membership.refreshProfiles?.(jid, group.participants);
     const quoted = this.quotedContext(msg, group.participants);
     const hasAudio =
       isVoiceNote(msg.message) || Boolean(quotedAudio(msg.key, msg.message));
@@ -354,7 +388,11 @@ export class WhatsAppUI {
     try {
       const bytes = await this.deps.download(source);
       const hosted = await this.deps.hostImage(new Uint8Array(bytes));
-      if (hosted.ok) return [{ url: hosted.url }];
+      // Hosted to keep, and shown to the agent to read (a card, a receipt).
+      if (hosted.ok)
+        return [
+          { url: hosted.url, ...viewable(new Uint8Array(bytes), hosted.type) },
+        ];
       this.deps.log?.warn('Could not host a received photo', {
         reason: hosted.reason,
       });
@@ -371,6 +409,36 @@ export class WhatsAppUI {
         error: String(err),
       });
       return [{ failed: 'it could not be downloaded' }];
+    }
+  }
+
+  /**
+   * Post into a group unprompted (reminders, tasks starting, join requests:
+   * `ProactiveRunner`). Only into a group the bot is in right now; the same
+   * sending path as a reply (text + pictures), quoting nothing. A text-only
+   * post about a task is remembered like a card, so a reply to it ("done")
+   * is about that task. False when nothing could be sent.
+   */
+  async sendToGroup(jid: string, reply: ChatReply): Promise<boolean> {
+    const sock = this.sock;
+    if (!sock || !isGroupJid(jid)) return false;
+    try {
+      const group = await this.deps.directory.get(jid);
+      if (!group || !findParticipant(group.participants, this.botIds()))
+        return false;
+      if (reply.cardOf && !reply.images.length) {
+        const text = reply.text.trim();
+        if (!text) return false;
+        this.rememberCard(await sock.sendMessage(jid, { text }), reply.cardOf);
+        return true;
+      }
+      await this.send(jid, undefined, reply);
+      return true;
+    } catch (err) {
+      this.deps.log?.warn('Could not post into a group', {
+        error: String(err),
+      });
+      return false;
     }
   }
 
@@ -430,6 +498,30 @@ export class WhatsAppUI {
     if (!ids.some(id => !id.endsWith('@lid')) && this.deps.phoneForLid) {
       const pn = await this.deps.phoneForLid(jid).catch(() => null);
       ids.push(...idsOf(pn));
+    }
+    const text = extractText(msg.message);
+    if (isLinkCodeCommand(text)) {
+      // The one thing anyone may send privately. The sender as a participant:
+      // the LID, as in groups, so the key is the one their groups see. A chat
+      // that shows only a phone number is mapped to its LID; without one the
+      // key would differ from the group key, so no code is made at all.
+      let lid = ids.find(id => id.endsWith('@lid'));
+      if (!lid && this.deps.lidForPhone) {
+        const found = await this.deps.lidForPhone(jid).catch(() => null);
+        lid = idsOf(found).find(id => id.endsWith('@lid'));
+      }
+      if (!lid) {
+        await this.reply(
+          jid,
+          msg,
+          'I cannot tell which account this is yet. Send /linkcode me in a group we share instead, and I will message you the code.'
+        );
+        return;
+      }
+      const participant: ChatParticipant = { id: lid };
+      const out = await this.sandbox.directMessage({ participant, text });
+      if (out) await this.reply(jid, msg, out);
+      return;
     }
     if (!isDirectMessageAllowed(ids, this.deps.admins)) return; // silently ignored
     await this.reply(
@@ -534,7 +626,7 @@ export class WhatsAppUI {
    */
   private async send(
     jid: string,
-    quoted: IncomingMessage,
+    quoted: IncomingMessage | undefined,
     reply: ChatReply
   ): Promise<void> {
     if (!this.sock) return;

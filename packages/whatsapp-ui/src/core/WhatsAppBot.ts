@@ -21,7 +21,8 @@ import {
   createTranscriber,
   hostInboundAudio,
   hostInboundImage,
-  HolosphereLinkCodes,
+  ProactiveRunner,
+  coreProactiveOps,
   type ChatKeys,
   type ToolSource,
 } from '@holons/chat-ui';
@@ -34,6 +35,7 @@ import { signerFromSecretKey } from '@holons/core/holosphere';
 import { resolveMediaServers } from '@holons/core/media';
 import { WhatsAppConnection } from '../transport/connection.js';
 import { GroupDirectory, type RawGroupMetadata } from '../ui/groupDirectory.js';
+import { ProfilePictures } from '../ui/profilePictures.js';
 import {
   PROVIDER,
   WhatsAppUI,
@@ -101,14 +103,39 @@ export class WhatsAppBot {
     );
     c.register(
       'membership',
-      async ({ holosphere }) =>
-        new MembershipSync(
-          await coreMembershipOps((holosphere as BotHoloSphere).hs),
+      async ({ holosphere }) => {
+        const h = holosphere as BotHoloSphere;
+        // Members' WhatsApp photos, rehosted on Blossom (signed by the bot).
+        const signer = signerFromSecretKey(h.privateKey);
+        const servers = resolveMediaServers(config.mediaServers);
+        const pictures =
+          config.chat.publishProfiles && config.pictures
+            ? new ProfilePictures({
+                pictureUrl: async jid => {
+                  if (!this.socket)
+                    throw new Error('WhatsApp is not connected');
+                  return this.socket.profilePictureUrl(jid, 'image');
+                },
+                host: bytes => hostInboundImage(bytes, { signer, servers }),
+                log,
+              })
+            : null;
+        return new MembershipSync(
+          await coreMembershipOps(h.hs),
           id => this.keys!.memberPubkey(id),
           log,
-          // Members seated under a phone-number key move to their LID key.
-          { migrateAliasKeys: true }
-        ),
+          {
+            // Members seated under a phone-number key move to their LID key.
+            migrateAliasKeys: true,
+            // Names and photos into each member's own kind 0 (CHAT_PUBLISH_PROFILES).
+            signerOf: id => this.keys!.memberSigner(id),
+            publishProfiles: config.chat.publishProfiles,
+            ...(pictures
+              ? { profilePicture: (id: string) => pictures.get(id) }
+              : {}),
+          }
+        );
+      },
       { dependencies: ['holosphere'] }
     );
     c.register(
@@ -119,6 +146,9 @@ export class WhatsAppBot {
           holosphere: h.hs,
           signerSecret: h.privateKey,
           name: 'holons-whatsapp-ui',
+          // Each member's own key signs what only counts in their name
+          // (shift signups, fund claims, votes).
+          memberSigner: id => this.keys?.signerForPubkey(id) ?? null,
         });
       },
       { dependencies: ['holosphere'] }
@@ -156,9 +186,10 @@ export class WhatsAppBot {
           admins: config.admins,
           requireMention: config.requireMention,
           autoFound: config.chat.autoFound,
-          linkCodes: new HolosphereLinkCodes(h.hs, log),
+          linkCodes: h.hs,
           linkSecret: this.keys!.linkSecret,
           linkCodeTtlMs: config.chat.linkCodeTtlMs,
+          telegramBot: config.chat.telegramBot,
           memberRecheckMs: config.chat.memberRecheckMs,
           listGroups: async () => {
             if (!this.socket) return [];
@@ -194,6 +225,10 @@ export class WhatsAppBot {
             const repo = (this.socket as any)?.signalRepository?.lidMapping;
             return repo?.getPNForLID ? repo.getPNForLID(jid) : null;
           },
+          lidForPhone: async jid => {
+            const repo = (this.socket as any)?.signalRepository?.lidMapping;
+            return repo?.getLIDForPN ? repo.getLIDForPN(jid) : null;
+          },
           log,
         });
       },
@@ -208,6 +243,24 @@ export class WhatsAppBot {
           'transcriber',
         ],
       }
+    );
+    c.register(
+      'proactive',
+      async deps => {
+        const ui = deps.ui as WhatsAppUI;
+        return new ProactiveRunner({
+          bindings: deps.bindings as HolosphereChatBindings,
+          ops: await coreProactiveOps((deps.holosphere as BotHoloSphere).hs),
+          send: (chatId, reply) => ui.sendToGroup(chatId, reply),
+          histories: deps.histories as GroupHistories,
+          intervalMs: config.chat.proactiveMs,
+          reminderGraceMs: config.chat.reminderGraceMs,
+          bold: t => `*${t}*`,
+          timeZone: config.timeZone,
+          log,
+        });
+      },
+      { dependencies: ['holosphere', 'bindings', 'histories', 'ui'] }
     );
     c.validateDependencies();
   }
@@ -235,6 +288,7 @@ export class WhatsAppBot {
     const ui = await this.container.get<WhatsAppUI>('ui');
     const directory = await this.container.get<GroupDirectory>('directory');
     const tools = await this.container.get<ToolSource>('tools');
+    const proactive = await this.container.get<ProactiveRunner>('proactive');
     log.info('Holons tools ready', { count: tools.tools.length });
 
     this.connection = new WhatsAppConnection({
@@ -249,12 +303,16 @@ export class WhatsAppBot {
         this.socket = sock;
         ui.attach(sock as unknown as Parameters<WhatsAppUI['attach']>[0]);
       },
+      // Unprompted posts begin once WhatsApp is open (idempotent on reconnects).
+      onOpen: () => proactive.start(),
     });
     await this.connection.start();
     log.info('WhatsApp bot started');
   }
 
   async shutdown(): Promise<void> {
+    if (this.container.singletons.has('proactive'))
+      (await this.container.get<ProactiveRunner>('proactive')).stop();
     await this.connection?.stop();
     await this.container.shutdown();
   }

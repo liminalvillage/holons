@@ -49,13 +49,14 @@ export {
   type Transcriber,
   type TranscriberOptions,
 } from './voice.js';
-export { HolosphereLinkCodes, type LinkCodeStore } from './linkCodes.js';
 export { chatKeys, type ChatKeys } from './keys.js';
 export type { HoloStore, Log, SandboxActor } from './types.js';
 export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
 export {
   ChatSandbox,
+  isLinkCodeCommand,
   leavers,
+  type DirectTurn,
   type ChatSandboxDeps,
   type GroupTurn,
   type KnownChat,
@@ -67,6 +68,17 @@ export {
   type MembershipOps,
   type MembershipOptions,
 } from './membership.js';
+export {
+  MIN_START_LOOKBACK_MS,
+  PROACTIVE_HISTORY_PROMPT,
+  PROACTIVE_INTERVAL_MS,
+  ProactiveRunner,
+  coreProactiveOps,
+  type ApplicantInfo,
+  type ProactiveOps,
+  type ProactiveRunnerOptions,
+  type TickReport,
+} from './proactive.js';
 
 export {
   MAX_REPLY_IMAGES,
@@ -109,6 +121,12 @@ export {
   type MediaFetchOptions,
   type ResolveOutcome,
 } from './media/resolve.js';
+export {
+  MAX_VISION_BYTES,
+  MAX_VISION_IMAGES,
+  promptImage,
+  viewable,
+} from './media/vision.js';
 export {
   hostInboundAudio,
   hostInboundImage,

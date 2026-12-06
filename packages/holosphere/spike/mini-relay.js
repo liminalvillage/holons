@@ -22,12 +22,26 @@
  *   - `auth.read` → a REQ before AUTH is CLOSED with `auth-required:`;
  *   - `auth.write` → an EVENT before AUTH is refused with `auth-required:`;
  *   - `auth.allow` (pubkeys) → an authenticated key not on the list is
- *     `restricted:`, and an EVENT whose AUTHOR is not on it is `blocked:`.
+ *     `restricted:`, and an EVENT whose AUTHOR is not on it is `blocked:`;
+ *   - `auth.whitelist` (pubkeys) → rnostr's `pubkey_whitelist`: any key may
+ *     AUTH, but an EVENT or REQ on a connection whose AUTHED key is not on
+ *     the list is `restricted: pubkey not in whitelist` (before AUTH,
+ *     `auth-required:`). The author of the event is not looked at.
+ *     `admit(pubkey)` adds a key while the relay runs — an admin approving it.
+ *
+ * rnostr (a belfry's community relay) — two rules a client must survive:
+ *   - `maxLimit` → a filter's `limit` is clamped to it without a word, and a
+ *     filter with none gets it (rnostr `limitation.max_limit`, 300 on a
+ *     belfry). The relay then also serves its NIP-11 document over HTTP with
+ *     `limitation.max_limit`, unless `advertiseLimit: false`;
+ *   - `dTagFirstOnly` → an addressable event's identifier is its `d` tag only
+ *     when that is `tags[0]`, else the empty string (rnostr <= 0.4.9).
  *
  * In production this role is played by a real relay (e.g. strfry) — same wire
  * protocol, durable storage, backups. This file is ONLY for the spike.
  */
 
+import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { verifyEvent } from 'nostr-tools/pure';
 import { randomBytes } from 'node:crypto';
@@ -37,7 +51,7 @@ const AUTH_WINDOW_SEC = 600;
 
 const isReplaceable = (k) => k >= 30000 && k < 40000;
 const dTag = (evt) => (evt.tags.find((t) => t[0] === 'd') || [])[1] || '';
-const replKey = (evt) => `${evt.pubkey}:${evt.kind}:${dTag(evt)}`;
+const firstDTag = (evt) => (evt.tags[0]?.[0] === 'd' ? evt.tags[0][1] || '' : '');
 
 function matches(filter, evt) {
   if (filter.ids && !filter.ids.includes(evt.id)) return false;
@@ -55,7 +69,8 @@ function matches(filter, evt) {
   return true;
 }
 
-export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = null } = {}) {
+export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = null, maxLimit = Infinity, advertiseLimit = true, dTagFirstOnly = false } = {}) {
+  const replKey = (evt) => `${evt.pubkey}:${evt.kind}:${dTagFirstOnly ? firstDTag(evt) : dTag(evt)}`;
   const events = new Map();       // id -> event
   const replaceable = new Map();  // replKey -> id (for NIP-33)
   const subs = new Map();         // ws -> Map(subId -> filters[])
@@ -63,8 +78,22 @@ export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = n
   let reqCount = 0;               // REQ messages ever received
   let peakSubs = 0;               // most subs open on one connection at once
 
-  const wss = new WebSocketServer({ port });
+  // With a cap the relay also answers HTTP: its NIP-11 document.
+  const http = Number.isFinite(maxLimit)
+    ? createServer((req, res) => {
+        if (!advertiseLimit || !String(req.headers.accept || '').includes('application/nostr+json')) { res.writeHead(404).end(); return; }
+        res.writeHead(200, { 'Content-Type': 'application/nostr+json', 'Access-Control-Allow-Origin': '*' });
+        res.end(JSON.stringify({ name: 'mini-relay', limitation: { max_limit: maxLimit } }));
+      })
+    : null;
+  const wss = new WebSocketServer(http ? { server: http } : { port });
+  if (http) http.listen(port);
   const allow = auth?.allow ? new Set(auth.allow.map((k) => String(k).toLowerCase())) : null;
+  const whitelist = auth?.whitelist ? new Set(auth.whitelist.map((k) => String(k).toLowerCase())) : null;
+  /** rnostr's `pubkey_whitelist` verdict for this connection, or ''. */
+  const shut = (conn) => (!whitelist ? ''
+    : !conn.pubkey ? 'auth-required: NIP-42 auth required'
+    : whitelist.has(conn.pubkey) ? '' : 'restricted: pubkey not in whitelist');
   const authLog = [];             // { pubkey, ok, reason } per AUTH received
   let relayUrl = '';              // set once listening
 
@@ -110,6 +139,10 @@ export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = n
           ws.send(JSON.stringify(['OK', evt.id, false, 'blocked: author is not a member of this relay']));
           return;
         }
+        if (shut(conn)) {
+          ws.send(JSON.stringify(['OK', evt.id, false, shut(conn)]));
+          return;
+        }
         if (isReplaceable(evt.kind)) {
           const rk = replKey(evt);
           const prevId = replaceable.get(rk);
@@ -146,6 +179,10 @@ export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = n
           ws.send(JSON.stringify(['CLOSED', subId, 'auth-required: authenticate to read here']));
           return;
         }
+        if (shut(conn)) {
+          ws.send(JSON.stringify(['CLOSED', subId, shut(conn)]));
+          return;
+        }
         const sm = subs.get(ws);
         if (!sm.has(subId) && sm.size >= maxSubsPerConnection) {
           rejected++;
@@ -160,7 +197,7 @@ export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = n
         }
         // NIP-01: with `limit`, the newest events are returned (newest first);
         // otherwise the stored set in chronological order.
-        const limit = Math.min(...filters.map((f) => (f.limit > 0 ? f.limit : Infinity)));
+        const limit = Math.min(maxLimit, ...filters.map((f) => (f.limit > 0 ? f.limit : Infinity)));
         if (Number.isFinite(limit)) {
           out.sort((a, b) => (b.created_at - a.created_at) || (a.id < b.id ? 1 : -1));
           out.length = Math.min(out.length, limit);
@@ -199,6 +236,8 @@ export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = n
         reqCount: () => reqCount,
         /** NIP-42 AUTH events received: `{ pubkey, ok, reason }` each. */
         auths: () => authLog.slice(),
+        /** Add a key to `auth.whitelist` while the relay runs. */
+        admit: (pubkey) => { whitelist?.add(String(pubkey).toLowerCase()); },
         close: () =>
           new Promise((r) => {
             // `wss.close` waits for every client to hang up — a lingering
@@ -207,6 +246,7 @@ export function startRelay({ port = 0, maxSubsPerConnection = Infinity, auth = n
             // clients first, and keep a deadline as a belt-and-braces.
             for (const ws of wss.clients) { try { ws.terminate(); } catch { /* ignore */ } }
             wss.close(() => r());
+            if (http) { http.closeAllConnections?.(); http.close(); }
             setTimeout(r, 2000).unref?.();
           }),
       });

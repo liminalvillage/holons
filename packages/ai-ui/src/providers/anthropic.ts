@@ -13,6 +13,7 @@ import type {
   HistoryMessage,
   LLMProvider,
   LLMTurnRunner,
+  PromptImage,
   ToolResult,
   TurnOutput,
 } from './types.js';
@@ -38,6 +39,7 @@ export class AnthropicProvider implements LLMProvider {
     tools: AgentTool[];
     userPrompt: string;
     history?: HistoryMessage[];
+    userImages?: PromptImage[];
   }): LLMTurnRunner {
     const client = this.opts.client ?? new Anthropic();
     const model = this.opts.model ?? ANTHROPIC_DEFAULT_MODEL;
@@ -55,7 +57,21 @@ export class AnthropicProvider implements LLMProvider {
             ? { role: 'user', content: m.content }
             : { role: 'assistant', content: m.content },
       ),
-      { role: 'user', content: params.userPrompt },
+      {
+        role: 'user',
+        // Pictures first, then the words about them.
+        content: params.userImages?.length
+          ? [
+              ...params.userImages.map(
+                (img): Anthropic.Beta.BetaImageBlockParam => ({
+                  type: 'image',
+                  source: { type: 'base64', media_type: img.mediaType, data: img.data },
+                }),
+              ),
+              { type: 'text' as const, text: params.userPrompt },
+            ]
+          : params.userPrompt,
+      },
     ];
     let pending: ToolResult[] | null = null;
 

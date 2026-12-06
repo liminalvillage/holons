@@ -153,4 +153,43 @@ describe('privacy: the holon-wide key travels as one grant', () => {
     await member.put(H, 'quests', { id: 'q2', title: 'mine' });
     expect(sealedAt(member, H, 'quests', 'q2')).toBe(true);
   }, 30000);
+
+  test('on an open holon a seal nobody here can open does not lock its writers out: lock re-keys it', async () => {
+    // A personal holon nobody founded on this relay: every vault claim counts,
+    // so another key's seal (or our own we can no longer open) used to leave
+    // every write failing with "no key" and every lock with "owned by another key".
+    const OPEN = '235000111';
+    const scope = { holon: OPEN, lens: HOLON_SCOPE };
+    const other = sphere(generateSecretKey());
+    await other.ready();
+    await other.privacy.lock(scope);
+    await eventually(() => relay.events().some((e) => e.tags.some((t) => t[0] === 'd' && t[1].includes(OPEN) && t[1].includes('_vault'))));
+
+    const me = sphere(generateSecretKey());
+    await me.ready();
+    await me.privacy.ensureKeys(OPEN, 'vouchers');
+    expect(await eventually(() => me.privacy.isPrivate(OPEN, 'vouchers'))).toBe(true);
+    expect(me.privacy.holdsKey(scope)).toBe(false);
+    await expect(me.put(OPEN, 'vouchers', { id: 'v1', unit: 'MEAL' })).rejects.toThrow(/no key/);
+
+    await me.privacy.lock(scope);
+    expect(me.privacy.holdsKey(scope)).toBe(true);
+    await me.put(OPEN, 'vouchers', { id: 'v1', unit: 'MEAL' });
+    expect(sealedAt(me, OPEN, 'vouchers', 'v1')).toBe(true);
+    expect((await me.get(OPEN, 'vouchers', 'v1'))?.unit).toBe('MEAL');
+  }, 30000);
+
+  test('on a founded holon another member\'s seal still means: ask for the key', async () => {
+    const F = '-100999';
+    const ownerSk = generateSecretKey();
+    const owner = sphere(ownerSk);
+    await owner.ready();
+    await owner.foundHolon(F);
+    await owner.privacy.lock({ holon: F, lens: HOLON_SCOPE });
+    const stranger = sphere(generateSecretKey());
+    await stranger.ready();
+    await stranger.privacy.ensureKeys(F, 'quests');
+    await eventually(() => stranger.privacy.isPrivate(F, 'quests'));
+    await expect(stranger.privacy.lock({ holon: F, lens: HOLON_SCOPE })).rejects.toThrow(/owned by another key|only a member/);
+  }, 30000);
 });

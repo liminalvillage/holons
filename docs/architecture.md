@@ -137,8 +137,8 @@ cache (`packages/holosphere/STORE.md`).
   public, `content` is NIP-44 ciphertext under the scope's key. The scope is
   private exactly when its self-sealed `_vault` record exists. Who may read
   is an audience of *holons* (the owner holon always included) that core
-  resolves to reader keys through NIP-29 state; keys reach readers as NIP-17
-  grants. Revocation rotates and rewrites (forward-only). Never private:
+  resolves to reader keys through NIP-29 state; keys reach readers as gift-wrapped
+  grants (NIP-59). Revocation rotates and rewrites (forward-only). Never private:
   settings, membership, users, logs, standard-kind lenses.
 - An **append-only lens** (`appendLenses`: `flow_claims`, `flow_mints`,
   `governance_votes`, `_policy`, `_checkpoints`) rides the

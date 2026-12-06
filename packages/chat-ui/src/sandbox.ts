@@ -80,6 +80,12 @@ export function createSandboxSession(input: {
   stillMember?: () => Promise<boolean>;
   /** QR renderer override (tests). */
   renderQr?: (text: string) => Promise<Uint8Array>;
+  /**
+   * Send the speaker a private link code (the chat sandbox's `/linkcode me`
+   * or, for `group`, `/linkcode`); offers `link_code_create`. Acts for the
+   * speaker only and returns what to tell them — never the code.
+   */
+  linkCode?: (scope: 'person' | 'group') => Promise<string>;
   onToolCall?: (name: string, outcome: 'ok' | 'error' | 'refused') => void;
 }): SandboxSession {
   const { source, holonId, actor, media } = input;
@@ -108,6 +114,23 @@ export function createSandboxSession(input: {
   const dispatch: ToolDispatcher = async (
     call: ToolCall
   ): Promise<ToolResult> => {
+    if (input.linkCode && call.name === LINK_CODE_TOOL.name) {
+      let content: string;
+      let ok = true;
+      try {
+        const scope =
+          (call.input as { scope?: unknown } | null)?.scope === 'group'
+            ? 'group'
+            : 'person';
+        content = await input.linkCode(scope);
+      } catch (err) {
+        ok = false;
+        content = `error: could not make a link code (${String(err).slice(0, 200)})`;
+      }
+      audit.push({ name: call.name, ok });
+      input.onToolCall?.(call.name, ok ? 'ok' : 'error');
+      return { id: call.id, content, isError: !ok };
+    }
     if (media && isChatUiTool(call.name)) {
       const res = await runChatUiTool(
         call,
@@ -174,5 +197,36 @@ export function createSandboxSession(input: {
     if (boards)
       for (const t of BOARD_TOOLS) if (!byName.has(t.name)) tools.push(t);
   }
+  if (input.linkCode && !byName.has(LINK_CODE_TOOL.name))
+    tools.push(LINK_CODE_TOOL);
   return { tools, dispatch, audit };
 }
+
+/**
+ * A one-time link code for the speaker, sent to them privately; the tool
+ * result only says what happened. `person` (default): link their account
+ * here with their Telegram account. `group`: link this group's holon with a
+ * group on another app (group admins who are holon admins). A "create" name,
+ * so the turn harness counts it as the action it is.
+ */
+export const LINK_CODE_TOOL: AgentTool = {
+  name: 'link_code_create',
+  description:
+    'When the person speaking asks to link (connect, bridge, merge) their account here with their ' +
+    'Telegram account — or their other accounts — call this with scope "person". When a group admin asks to ' +
+    'link this group with a group on another app (WhatsApp, Signal, Telegram), call it with scope "group". ' +
+    'It sends THEM a one-time code in a private message, which they send to the other bot as ' +
+    '/linkcode <code>. Acts only for the speaker. Never ask for or repeat the code in the group; relay ' +
+    'the result in one short line.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      scope: {
+        type: 'string',
+        enum: ['person', 'group'],
+        description:
+          "person (default): link my accounts; group: link this group to another app's group.",
+      },
+    },
+  },
+};

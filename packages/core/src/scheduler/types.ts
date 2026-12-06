@@ -47,6 +47,15 @@ export interface Reminder {
   channelId?: string;
   frequency?: Frequency | null;
   created?: string;
+  /**
+   * One-shot only: ISO time a bot delivered it (see `settleReminder`). A
+   * delivered reminder is never due again, whichever bot reads it.
+   */
+  deliveredAt?: string;
+  /** One-shot only: ISO time a bot found it too late to send (past the grace). */
+  missedAt?: string;
+  /** Who settled it (the delivering bot's pubkey), when known. */
+  deliveredBy?: string;
   [key: string]: unknown;
 }
 

@@ -312,7 +312,7 @@
 
   .search input:focus {
     outline: none;
-    border-color: #0f766e;
+    border-color: var(--color-accent);
   }
 
   .filters {
@@ -328,8 +328,8 @@
     align-items: center;
     gap: 0.4rem;
     min-height: 2.5rem;
-    background: #0f766e;
-    color: #f0fdfa;
+    background: var(--color-accent);
+    color: #fff;
     border-radius: 999px;
     font-size: 0.82rem;
     padding: 0 0.8rem;

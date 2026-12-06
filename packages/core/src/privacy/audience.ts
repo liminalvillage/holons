@@ -225,8 +225,16 @@ export async function isHolonSealed(hs: HoloSphere, holonId: string): Promise<bo
 export async function ensureHolonSealed(hs: HoloSphere, holonId: string): Promise<boolean> {
   const holon = String(holonId ?? '').trim();
   if (!holon || !tenantOf(hs).sealByDefault) return false;
-  if (await isHolonSealed(hs, holon)) return true;
+  const scope = { holon, lens: HOLON_SCOPE };
+  // Sealed and keyed: nothing to do. Sealed under a key this identity cannot
+  // open: lock decides — it re-keys an open holon (or our own unopenable
+  // seal) and refuses another member's, whose key must be shared instead.
+  if ((await isHolonSealed(hs, holon)) && privacyOf(hs).holdsKey(scope)) return true;
   if (!privacyOf(hs).may(holon, 'privacy.lock')) return false;
-  await sealHolon(hs, holon);
-  return true;
+  try {
+    await sealHolon(hs, holon);
+  } catch {
+    return false;
+  }
+  return privacyOf(hs).holdsKey(scope);
 }

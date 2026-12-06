@@ -1,11 +1,25 @@
 <script lang="ts" context="module">
-  import { apiUrl } from "$lib/native/api";
+  import { apiUrl, pictureUrl } from "$lib/native/api";
+  import { personFor, pictureFor } from "$lib/names";
   // Shared avatar primitives (also used by the detail modal's people chips).
 
-  /** Telegram profile photo for a user id, resolved by the kiosk's own
-   *  /api/avatar route through the Bot API (getUserProfilePhotos → getFile). */
+  const telegramAvatar = (id: string) =>
+    apiUrl(`/api/avatar?user_id=${encodeURIComponent(id)}`);
+
+  /** A person's photo: a Telegram id's through the kiosk's own /api/avatar
+   *  route (Bot API getUserProfilePhotos → getFile); a key linked to a
+   *  Telegram person, that person's; otherwise the picture on the key's
+   *  profile or `users` record (WhatsApp/Signal members' hosted photos).
+   *  With none the image fails and the initials beneath stay. Learned
+   *  pictures arrive with `$names` — read it beside a call to re-render. */
   export function avatarUrl(id: string | number): string {
-    return apiUrl(`/api/avatar?user_id=${encodeURIComponent(String(id))}`);
+    const s = String(id ?? "").trim();
+    if (!s || /^\d+$/.test(s)) return telegramAvatar(s);
+    const person = personFor(s);
+    if (person && /^\d+$/.test(person)) return telegramAvatar(person);
+    const picture = pictureFor(s);
+    const url = picture ? pictureUrl(picture) : "";
+    return url || telegramAvatar(s);
   }
   /** First letter of the human part of the name ("@user" → "U", not "@"). */
   export function avatarInitial(name: string): string {
@@ -29,6 +43,7 @@
   // An overlapping stack of participant avatars (Telegram photos with an
   // initials fallback). Shows up to `max`, then a "+N" chip.
   import type { TaskPerson } from "$lib/data";
+  import { names } from "$lib/names";
 
   export let people: TaskPerson[] = [];
   export let max = 4;
@@ -36,6 +51,8 @@
 
   $: shown = people.slice(0, max);
   $: extra = people.length - shown.length;
+  // Re-read whenever names (and the pictures learned with them) arrive.
+  $: srcOf = (void $names, (id: string | number) => avatarUrl(id));
 </script>
 
 {#if people.length}
@@ -44,7 +61,7 @@
       <span class="av" title={p.name}>
         <span class="ini">{avatarInitial(p.name)}</span>
         <img
-          src={avatarUrl(p.id)}
+          src={srcOf(p.id)}
           alt=""
           loading="lazy"
           on:error={hideImg}

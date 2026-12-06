@@ -17,6 +17,8 @@ import FlowIcon from "./icons/FlowIcon.svelte";
 import LibraryIcon from "./icons/LibraryIcon.svelte";
 import StockIcon from "./icons/StockIcon.svelte";
 import DnaIcon from "./icons/DnaIcon.svelte";
+import PurchasesIcon from "./icons/PurchasesIcon.svelte";
+import VouchersIcon from "./icons/VouchersIcon.svelte";
 
 export const data = [
   {
@@ -58,6 +60,18 @@ export const data = [
     title: "Stock",
     icon: StockIcon,
     link: "/stock",
+  },
+  {
+    // Pool orders to reach a supplier's cheaper tiers (core/purchases).
+    title: "Shared Purchases",
+    icon: PurchasesIcon,
+    link: "/purchases",
+  },
+  {
+    // Issue, give, redeem and swap vouchers (core/vouchers).
+    title: "Vouchers",
+    icon: VouchersIcon,
+    link: "/vouchers",
   },
   {
     title: "Checklists",

@@ -8,6 +8,8 @@
   // next option — so a row of pills still fits a phone.
   import { tick } from "svelte";
 
+  // `glyph` is accepted but not drawn: emoji and symbol glyphs render as
+  // colour emoji on iOS/Android and differ per platform, so segments are text.
   export let options: { id: string; label: string; glyph?: string }[];
   export let value: string;
   export let onChange: (id: string) => void;
@@ -52,7 +54,6 @@
         on:keydown={onKey}
         title={o.label}
       >
-        {#if o.glyph}<span class="glyph" aria-hidden="true">{o.glyph}</span>{/if}
         <span class="txt">{o.label}</span>
       </button>
     {/each}
@@ -65,9 +66,8 @@
     aria-label="{label}: {current?.label} — tap for next"
     title="{label}: {current?.label}"
   >
-    {#if current?.glyph}<span class="glyph" aria-hidden="true">{current.glyph}</span>{/if}
     <span class="txt">{current?.label}</span>
-    <span class="caret" aria-hidden="true">⇄</span>
+    <svg class="caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3" /></svg>
   </button>
 </div>
 
@@ -106,17 +106,13 @@
   }
 
   .track button.active {
-    background: var(--flow-accent, #0f766e);
-    color: #f0fdfa;
+    background: var(--flow-accent, var(--color-accent));
+    color: #fff;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
   }
 
   .track button:active {
     transform: scale(0.94);
-  }
-
-  .glyph {
-    font-size: 1rem;
   }
 
   .stretch .track {

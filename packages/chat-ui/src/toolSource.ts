@@ -15,6 +15,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { ToolDeps } from '@holons/mcp-ui/src/tools/index.js';
+import type { NostrSigner } from '@holons/core/holosphere';
 import type { SandboxTool } from '@holons/core/sandbox';
 import type { SandboxActor } from './types.js';
 
@@ -52,8 +53,16 @@ function render(res: {
 export async function createInProcessToolSource(options: {
   holosphere: unknown;
   signerSecret: string | null;
+  /**
+   * The signer of a member pubkey (the actor id), from the deployment's key
+   * custody — `ChatKeys.signerForPubkey`. Without it tools that must sign as
+   * the member (shift signups) refuse.
+   */
+  memberSigner?: (actorId: string) => NostrSigner | null;
   /** MCP client/server name, e.g. "holons-whatsapp-ui". */
   name?: string;
+  /** Start even when a tool domain failed to load (default: refuse). */
+  strict?: boolean;
 }): Promise<ToolSource> {
   const name = options.name ?? 'holons-chat-ui';
   const actors = new AsyncLocalStorage<SandboxActor>();
@@ -66,13 +75,31 @@ export async function createInProcessToolSource(options: {
       return { id: a.id, first_name: a.name };
     },
     getSignerSecret: () => options.signerSecret,
+    // The member the current call acts for, as a signer: the key of the very
+    // pubkey `resolveActor` returns, or nothing at all (outside a call, no
+    // custody, a fallback id the custody never derived).
+    getActorSigner: () => {
+      const a = actors.getStore();
+      if (!a || !options.memberSigner) return null;
+      const signer = options.memberSigner(a.id);
+      return signer && signer.pubkey.toLowerCase() === a.id.toLowerCase()
+        ? signer
+        : null;
+    },
   };
   const server = new McpServer({ name, version: '0.1.0' });
   // Loaded on demand: importing the bot's UI (or its tests) must not pull in
   // every tool module.
   const { registerAllTools } =
     await import('@holons/mcp-ui/src/tools/index.js');
-  await registerAllTools(server, deps);
+  const failed = await registerAllTools(server, deps);
+  if (failed.length && options.strict !== false) {
+    // A bot that starts with a domain missing would answer "I cannot do
+    // that here" for everything in it. Refuse to start instead.
+    throw new Error(
+      `Holons tools did not load: ${failed.map(f => `${f.domain} (${f.error.split('\n')[0]})`).join('; ')} — rebuild @holons/core (pnpm -F @holons/core build)`
+    );
+  }
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name, version: '0.1.0' });

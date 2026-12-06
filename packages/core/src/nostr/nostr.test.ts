@@ -229,6 +229,48 @@ describe('profile codec', () => {
   });
 });
 
+describe('profile codec: a profile is the person\'s, on every app they use', () => {
+  const profile = PROJECTION_CODECS.users;
+  const user = { id: '42', username: 'ada', first_name: 'Ada', about: 'maths' };
+  const current = (content: unknown) => ({
+    id: 'e'.repeat(64), pubkey: 'b'.repeat(64), kind: PROFILE_KIND, created_at: 1_700_000_000, tags: [], sig: '',
+    content: typeof content === 'string' ? content : JSON.stringify(content),
+  });
+  const over = (item: Record<string, unknown>, cur: ReturnType<typeof current> | null) => {
+    const out = profile.project(HOLON, item, ctx)!;
+    expect(typeof out.over).toBe('function');
+    return JSON.parse(out.over!(cur).content);
+  };
+
+  it('keeps what the current kind 0 says that Holons does not manage', () => {
+    const merged = over(user, current({
+      name: 'someone', about: 'old', nip05: 'ada@community.org', lud16: 'ada@wallet.example', banner: 'https://x.example/b.png', bot: false,
+    }));
+    expect(merged).toEqual({
+      nip05: 'ada@community.org', lud16: 'ada@wallet.example', banner: 'https://x.example/b.png', bot: false,
+      name: 'ada', display_name: 'Ada', about: 'maths',
+    });
+  });
+
+  it('a field Holons manages follows the record, also when the record dropped it', () => {
+    const merged = over({ id: '42', username: 'ada' }, current({ name: 'ada', display_name: 'Ada L.', about: 'old', picture: 'https://x.example/p.png', nip05: 'ada@community.org' }));
+    expect(merged).toEqual({ nip05: 'ada@community.org', name: 'ada' });
+  });
+
+  it('nothing there, or nothing readable there: the record alone', () => {
+    const alone = JSON.parse(profile.project(HOLON, user, ctx)!.primary.content);
+    expect(over(user, null)).toEqual(alone);
+    expect(over(user, current('not json'))).toEqual(alone);
+    expect(over(user, current('[1,2]'))).toEqual(alone);
+  });
+
+  it('keeps the template around the content: kind, tags, time', () => {
+    const out = profile.project(HOLON, user, ctx)!;
+    const t = out.over!(current({ nip05: 'ada@community.org' }));
+    expect({ ...t, content: '' }).toEqual({ ...out.primary, content: '' });
+  });
+});
+
 describe('set codec', () => {
   it('maps checklist items and library items to 30003', () => {
     const c = PROJECTION_CODECS.checklists.project(HOLON, { id: 'c1', title: 'Cleaning', items: [{ text: 'floor', checked: true }, { text: 'sink', checked: false }] }, ctx)!;

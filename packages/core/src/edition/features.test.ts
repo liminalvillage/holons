@@ -82,6 +82,13 @@ describe('surfaceEnabled', () => {
     expect(surfaceEnabled('community', 'admin')).toBe(false);
     expect(surfaceEnabled('community', 'admin', { admin: true })).toBe(false);
   });
+  it('shows shared purchases and vouchers in org, where an admin may switch them off', () => {
+    for (const surface of ['purchases', 'vouchers']) {
+      expect(surfaceEnabled('org', surface)).toBe(true);
+      expect(surfaceEnabled('org', surface, { purchasing: false, vouchers: false })).toBe(false);
+      expect(surfaceEnabled('community', surface)).toBe(false);
+    }
+  });
   it('unlisted surfaces are visible', () => {
     expect(surfaceEnabled('org', 'whatever')).toBe(true);
   });

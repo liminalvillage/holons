@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   addParticipant,
   calculateBalance,
+  changeSplit,
   coerceSplitWith,
   computeBalances,
   computeCreditMatrix,
@@ -121,6 +122,43 @@ export function registerExpensesTools(server: McpServer, deps: ToolDeps): void {
           await h.put(holon, 'expenses', created);
         }
         return ok({ expense: created, persisted: Boolean(persist) });
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    'expense_update_split',
+    {
+      description:
+        'Change who shares a SAVED expense and persist it (the Telegram Split / Split All / /add / /remove actions). op "add" puts userId in the split, "remove" takes them out, "toggle" flips them, "all" replaces the split with every member id in the holon\'s users lens. userId defaults to the acting member (add/remove/toggle). Only splitWith changes; amount, payer, created and every other field are kept. An empty split means the whole group shares it. Returns the saved expense. Wraps @holons/core/expenses changeSplit.',
+      inputSchema: {
+        holon: z.string().describe('Holon id.'),
+        id: z.union([z.string(), z.number()]).describe('Expense id.'),
+        op: z.enum(['add', 'remove', 'toggle', 'all']).describe('add | remove | toggle a member, or all = every member of the holon.'),
+        userId: z
+          .union([z.string(), z.number()])
+          .optional()
+          .describe('Member id to add/remove/toggle; defaults to the acting member. Ignored for op "all".'),
+      },
+    },
+    async ({ holon, id, op, userId }) => {
+      try {
+        const h = await deps.getHoloSphere();
+        const current = (await h.get(holon, 'expenses', String(id))) as Expense | null;
+        if (!current) return fail(`Expense "${id}" not found`);
+        let next: Expense;
+        if (op === 'all') {
+          const members = await loadMembers(deps, { holon });
+          if (members.length === 0) return fail('The holon has no members in its users lens to split among.');
+          next = changeSplit(current, { op, members });
+        } else {
+          const who = (userId ?? deps.resolveActor().id) as AgentId;
+          next = changeSplit(current, { op, userId: who });
+        }
+        await h.put(holon, 'expenses', next);
+        return ok({ expense: next });
       } catch (err) {
         return fail(err);
       }

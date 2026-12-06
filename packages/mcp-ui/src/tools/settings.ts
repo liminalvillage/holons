@@ -12,6 +12,7 @@ import {
   getLensDescription,
   loadSettings,
   parseHolonSettings,
+  patchSettings,
   saveSettings,
   type HolonSettings,
   type LensType,
@@ -109,12 +110,12 @@ export function registerSettingsTools(server: McpServer, deps: ToolDeps): void {
     'settings_save',
     {
       description:
-        "Save a raw HolonSettings (or partial settings) document via @holons/core/settings saveSettings. Persists to (holon, 'settings').",
+        "REPLACES the holon's whole settings document with the one given (no merge): any field you leave out — name, language, timezone, currencies, value equation, hex… — is lost. To change only some fields use settings_patch. Wraps @holons/core/settings saveSettings; persists to (holon, 'settings').",
       inputSchema: {
         holon: z.string(),
         settings: z
           .string()
-          .describe('JSON-encoded HolonSettings object (or any settings-shaped object).'),
+          .describe('JSON-encoded COMPLETE HolonSettings object; it replaces the stored one.'),
       },
     },
     async (args) => {
@@ -124,6 +125,33 @@ export function registerSettingsTools(server: McpServer, deps: ToolDeps): void {
         const hs = await deps.getHoloSphere();
         await saveSettings(hs, args.holon, parsed);
         return ok({ success: true, holon: args.holon, settings: parsed });
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+    },
+  );
+
+  // settings_patch -------------------------------------------------------
+  server.registerTool(
+    'settings_patch',
+    {
+      description:
+        "Change some top-level fields of the holon's settings and keep every other field (persisted). Shallow: each key given replaces that key's whole value (e.g. patching `stock` replaces the whole stock object — send it complete); a key set to null is removed. `id` and `_`-prefixed fields cannot be changed. Returns the settings as saved. Wraps @holons/core/settings patchSettings.",
+      inputSchema: {
+        holon: z.string(),
+        patch: z
+          .string()
+          .describe('JSON-encoded object of top-level settings keys to set (null removes a key), e.g. {"timezone":"Europe/Rome"}.'),
+      },
+    },
+    async (args) => {
+      try {
+        const parsed = parseJsonObject(args.patch);
+        if (!parsed) return fail("'patch' must be a JSON-encoded object.");
+        if (Object.keys(parsed).length === 0) return fail("'patch' is empty.");
+        const hs = await deps.getHoloSphere();
+        const settings = await patchSettings(hs, args.holon, parsed);
+        return ok({ success: true, holon: args.holon, changed: Object.keys(parsed), settings });
       } catch (err) {
         return fail((err as Error).message);
       }

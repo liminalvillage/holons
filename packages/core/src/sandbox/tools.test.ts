@@ -143,3 +143,63 @@ describe('scopeToolCall', () => {
     expect(scopeToolCall(undefined, {}, H, member)).toEqual({ ok: false, error: 'unknown tool' });
   });
 });
+
+describe('join requests and policy: an admin\'s word', () => {
+  const joinApprove = tool('holon_join_approve', { holon: S, pubkey: S, role: S, name: S }, ['holon', 'pubkey']);
+  const joinDecline = tool('holon_join_decline', { holon: S, pubkey: S }, ['holon', 'pubkey']);
+  const policySet = tool(
+    'protocol_policy_set',
+    { holon: S, lens: S, quorum: { type: 'number' }, conflict: S, partners: { type: 'object' } },
+    ['holon', 'lens'],
+  );
+
+  it('lets only admins answer a join request — the bot signs as an admin whoever asks', () => {
+    expect(classifySandboxTool(joinApprove).access).toBe('admin');
+    expect(classifySandboxTool(joinDecline).access).toBe('admin');
+    expect(scopeToolCall(joinDecline, { pubkey: 'ab' }, H, member).ok).toBe(false);
+    expect(scopeToolCall(joinApprove, { pubkey: 'ab' }, H, member).ok).toBe(false);
+    expect(scopeToolCall(joinApprove, { pubkey: 'ab' }, H, admin)).toEqual({ ok: true, input: { pubkey: 'ab', holon: H } });
+  });
+
+  it('still denies seating and unseating by hand: membership is the chat roster', () => {
+    for (const name of ['holon_member_add', 'holon_member_remove', 'holon_create', 'holon_apply', 'holon_leave']) {
+      expect(classifySandboxTool(tool(name, { holon: S, key: S })).access).toBe('denied');
+    }
+  });
+
+  it('lets an admin set the in-holon rules of a policy, never its partners', () => {
+    expect(classifySandboxTool(policySet)).toEqual({ access: 'admin', holonParams: ['holon'] });
+    const [shown] = sandboxTools([policySet], admin);
+    expect(Object.keys(shown.inputSchema.properties as object)).toEqual(['lens', 'quorum', 'conflict']);
+    expect(sandboxTools([policySet], member)).toEqual([]);
+    expect(scopeToolCall(policySet, { lens: 'flow_claims', quorum: 2 }, H, admin)).toEqual({
+      ok: true,
+      input: { lens: 'flow_claims', quorum: 2, holon: H },
+    });
+    expect(scopeToolCall(policySet, { lens: 'flow_claims', partners: { holon_other: 'ab' } }, H, admin).ok).toBe(false);
+    // An empty set unpins every partner: also a change beyond this holon.
+    expect(scopeToolCall(policySet, { lens: 'flow_claims', partners: {} }, H, admin).ok).toBe(false);
+  });
+
+  it('keeps denying any other tool that carries a partners field', () => {
+    expect(classifySandboxTool(tool('task_copy_to', { holon: S, partners: { type: 'object' } })).access).toBe('denied');
+  });
+});
+
+describe('privilege flags under either name', () => {
+  it('a member cannot declare themself an ambassador to complete someone else\'s task', () => {
+    const complete = tool('task_complete', { holon: S, taskId: S, isAmbassador: { type: 'boolean' } }, ['holon', 'taskId']);
+    expect(Object.keys(sandboxTools([complete], member)[0].inputSchema.properties as object)).toEqual(['taskId']);
+    expect(scopeToolCall(complete, { taskId: 't', isAmbassador: true }, H, member)).toEqual({ ok: true, input: { taskId: 't', isAmbassador: false, holon: H } });
+    expect(scopeToolCall(complete, { taskId: 't' }, H, admin)).toEqual({ ok: true, input: { taskId: 't', holon: H, isAmbassador: true } });
+  });
+
+  it('whole-record task writes and settings patches are not a member\'s', () => {
+    expect(classifySandboxTool(tool('tasks_save', { holon: S, tasks: S })).access).toBe('denied');
+    expect(classifySandboxTool(tool('settings_patch', { holon: S, patch: S })).access).toBe('admin');
+    expect(classifySandboxTool(tool('role_update', { holon: S, id: S, description: S })).access).toBe('admin');
+    for (const name of ['task_delete', 'task_toggle_stop', 'task_log_time', 'appreciation_create', 'checklist_delete', 'expense_update_split', 'user_remove', 'lunation_now', 'shift_take', 'shift_drop']) {
+      expect(classifySandboxTool(tool(name, { holon: S, id: S })).access, name).toBe('member');
+    }
+  });
+});

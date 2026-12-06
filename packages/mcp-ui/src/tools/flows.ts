@@ -48,6 +48,7 @@ import {
 import { MEMBERS_LENS, POLICY_LENS, importPartnerLogs, lensContext, readMembersLog } from '@holons/core/protocol';
 import { attestationsFrom, SHIFT_IDENTITY_LENS } from '@holons/core/shifts';
 import type { ToolDeps } from './index.js';
+import { appendLog, mayUseInstanceKey, memberSignerOf, signsFor } from './memberLog.js';
 import { gate } from './standing.js';
 import { namesFor } from './names.js';
 
@@ -284,8 +285,11 @@ export function registerFlowsTools(server: McpServer, deps: ToolDeps): void {
         if (!args.force && !fitsHeadroom(headroom, args.amount)) {
           return fail('over-right', { party: args.party, unit, headroom, amount: args.amount });
         }
-        const a = buildClaim({ party: args.party, amount: args.amount, unit, memo: args.memo, onBehalfOf: args.onBehalfOf });
-        const event = await hs.append(args.holon, FLOW_CLAIMS_LENS, a.item, { refs: a.refs });
+        // A member's own claim is signed by the member (see memberLog.ts).
+        const member = memberSignerOf(deps, hs);
+        const own = signsFor(member, args.party);
+        const a = buildClaim({ party: args.party, amount: args.amount, unit, memo: args.memo, onBehalfOf: own ? undefined : args.onBehalfOf });
+        const event = await appendLog(hs, args.holon, FLOW_CLAIMS_LENS, a, own ? member : null);
         return ok({
           success: true,
           id: event.id,
@@ -326,8 +330,10 @@ export function registerFlowsTools(server: McpServer, deps: ToolDeps): void {
         if (!args.force && !fitsHeadroom(headroom, args.amount)) {
           return fail('over-right', { party: args.party, unit, headroom, amount: args.amount });
         }
-        const a = buildTransfer({ party: args.party, to: args.to, amount: args.amount, unit, memo: args.memo, onBehalfOf: args.onBehalfOf });
-        const event = await hs.append(args.holon, FLOW_CLAIMS_LENS, a.item, { refs: a.refs });
+        const member = memberSignerOf(deps, hs);
+        const own = signsFor(member, args.party);
+        const a = buildTransfer({ party: args.party, to: args.to, amount: args.amount, unit, memo: args.memo, onBehalfOf: own ? undefined : args.onBehalfOf });
+        const event = await appendLog(hs, args.holon, FLOW_CLAIMS_LENS, a, own ? member : null);
         return ok({
           success: true,
           id: event.id,
@@ -352,13 +358,17 @@ export function registerFlowsTools(server: McpServer, deps: ToolDeps): void {
         claimId: z.string().describe('The claim entry id (event id).'),
         verdict: z.enum(['attest', 'dispute']),
         reason: z.string().optional(),
+        isAdmin: z.boolean().optional().describe('Whether the caller is a holon admin (overwritten by the chat sandbox).'),
       },
     },
     async (args) => {
       try {
         const hs = await deps.getHoloSphere();
+        // The attester's own key signs: each person's word is one word.
+        const member = memberSignerOf(deps, hs);
+        if (!member && !mayUseInstanceKey(args.isAdmin)) return fail('Your word cannot be signed here (no member key): ask a group admin.');
         const a = buildClaimVerdict(args.claimId, args.verdict, args.reason);
-        const event = await hs.append(args.holon, FLOW_CLAIMS_LENS, a.item, { refs: a.refs });
+        const event = await appendLog(hs, args.holon, FLOW_CLAIMS_LENS, a, member);
         return ok({ success: true, id: event.id, pubkey: event.pubkey });
       } catch (err) {
         return fail((err as Error).message);
@@ -383,7 +393,7 @@ export function registerFlowsTools(server: McpServer, deps: ToolDeps): void {
       try {
         const hs = await deps.getHoloSphere();
         const a = buildPayout({ claimId: args.claimId, party: args.party, amount: args.amount, unit: args.unit, memo: args.memo });
-        const event = await hs.append(args.holon, FLOW_CLAIMS_LENS, a.item, { refs: a.refs });
+        const event = await appendLog(hs, args.holon, FLOW_CLAIMS_LENS, a, memberSignerOf(deps, hs));
         return ok({ success: true, id: event.id, pubkey: event.pubkey });
       } catch (err) {
         return fail((err as Error).message);
@@ -476,7 +486,7 @@ export function registerFlowsTools(server: McpServer, deps: ToolDeps): void {
       try {
         const hs = await deps.getHoloSphere();
         const a = buildMint({ amount: args.amount, unit: args.unit, memo: args.memo, source: args.source });
-        const event = await hs.append(args.holon, FLOW_MINTS_LENS, a.item, { refs: a.refs });
+        const event = await appendLog(hs, args.holon, FLOW_MINTS_LENS, a, memberSignerOf(deps, hs));
         return ok({ success: true, id: event.id, pubkey: event.pubkey, created_at: event.created_at, item: a.item });
       } catch (err) {
         return fail((err as Error).message);

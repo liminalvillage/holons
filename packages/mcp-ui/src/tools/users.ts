@@ -8,6 +8,7 @@ import {
   saveUserProfile,
   addUserValues,
   addUserNeeds,
+  removeUserProfile,
   type TelegramUserLike,
   type UserDB,
   type UserProfile,
@@ -148,6 +149,34 @@ export function registerUsersTools(server: McpServer, deps: ToolDeps): void {
           nameResolver(db).invalidate(p.id);
         }
         return ok({ saved: true, holon, userId: p.id, profilePublished: published });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.tool(
+    'user_remove',
+    'Remove a member\'s profile from the holon (deletes users/<userId>: their values, needs and role tallies on this holon; Telegram /leave). Without userId, removes the acting member\'s own profile. Removing someone else needs isAdmin (set by the server, not by you) and never removes the holon\'s ambassador. Does not touch their tasks, expenses or keys.',
+    {
+      holon: z.string().describe('Holon id'),
+      userId: userIdSchema.optional().describe('Whose profile to remove; defaults to the acting member.'),
+      isAdmin: z.boolean().optional().describe('Whether the caller is a holon admin (overwritten by the chat sandbox).'),
+    },
+    async ({ holon, userId, isAdmin }) => {
+      try {
+        const db = (await deps.getHoloSphere()) as UserDB;
+        const actorId = deps.resolveActor().id;
+        const result = await removeUserProfile(db, holon, userId ?? actorId, { actorId, isAdmin: isAdmin === true });
+        if (!result.ok) {
+          const why = {
+            not_allowed: 'only a group admin can remove someone else\'s profile',
+            not_found: 'no such member profile in this holon',
+            ambassador: 'the holon\'s ambassador cannot be removed',
+          }[result.reason];
+          return fail(new Error(why));
+        }
+        return ok({ removed: result.removed, self: result.self, holon });
       } catch (e) {
         return fail(e);
       }

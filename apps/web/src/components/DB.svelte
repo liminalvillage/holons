@@ -631,7 +631,7 @@
 
 <div class="space-y-4">
 	<!-- TitleBar -->
-	<TitleBar {holonName} holonId={holonID} title="Database Explorer">
+	<TitleBar {holonName} holonId={holonID} title="Database">
 		<div slot="actions" class="flex items-center gap-2">
 			<!-- Mode Toggle -->
 			<div class="mode-toggle">
@@ -1000,7 +1000,7 @@
 	}
 
 	.mode-btn.active {
-		background: #3b82f6;
+		background: var(--color-accent);
 		color: var(--color-text-primary);
 	}
 
@@ -1075,7 +1075,7 @@
 	}
 
 	.breadcrumb-item.current {
-		background: #3b82f6;
+		background: var(--color-accent);
 		color: var(--color-text-primary);
 	}
 
@@ -1180,7 +1180,7 @@
 	}
 
 	.dropdown-item.selected {
-		background: #3b82f6;
+		background: var(--color-accent);
 		color: var(--color-text-primary);
 	}
 
@@ -1216,7 +1216,7 @@
 
 	.custom-go-btn {
 		padding: 0.5rem 0.75rem;
-		background: #3b82f6;
+		background: var(--color-accent);
 		border: none;
 		border-radius: 0.375rem;
 		color: var(--color-text-primary);
@@ -1246,7 +1246,7 @@
 
 	.search-box input:focus {
 		outline: none;
-		border-color: #3b82f6;
+		border-color: var(--color-accent);
 		box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
 	}
 
@@ -1563,7 +1563,7 @@
 	}
 
 	.address-link:hover {
-		background: #2563eb;
+		background: var(--color-accent-hover);
 		color: var(--color-text-primary);
 	}
 
@@ -1720,12 +1720,12 @@
 	}
 
 	.btn-primary {
-		background: #3b82f6;
+		background: var(--color-accent);
 		color: var(--color-text-primary);
 	}
 
 	.btn-primary:hover {
-		background: #2563eb;
+		background: var(--color-accent-hover);
 	}
 
 	.btn-secondary {

@@ -6,9 +6,12 @@
  * Nostr relay (strfry, etc.). See SIGNING.md.
  *
  * Uses NIP-33 parameterized-replaceable semantics via tags:
- *   [["h", holonId], ["l", lens], ["d", itemId], ...]
+ *   [["d", "holon/lens/itemId"], ["h", holonId], ["l", lens], ...]
  * so (pubkey, kind, d) identifies one current claim per author. h/l/d are
- * single-letter so relays index them and `{"#h":[...]}` filters work.
+ * single-letter so relays index them and `{"#h":[...]}` filters work. `d`
+ * comes FIRST: NIP-01 takes the first `d` tag wherever it is, but rnostr up
+ * to 0.4.9 (a belfry's community relay) reads it from `tags[0]` alone and
+ * files anything else under the empty identifier.
  */
 
 import {
@@ -97,15 +100,20 @@ export function eventTemplate({ holon, lens, item, kind = HOLOSPHERE_KIND, creat
       kind,
       created_at: created_at ?? nowSec(),
       tags: [
-        ['h', String(holon)],
-        ['l', String(lens)],
         // NIP-33 replaceable identity is (pubkey, kind, d) — the d-tag must
         // therefore be unique per LOCATION, not per item id. With a bare id,
         // parent-scalespace/federation propagation (which re-puts the same
         // item into parent holons, re-signing each copy) REPLACED the
         // original event on the relay: the last parent cell won and the
         // item's true holon disappeared from every #h query.
+        //
+        // It is tags[0] on purpose. A relay that looks for `d` only there
+        // (rnostr <= 0.4.9) files every other event of an author under one
+        // address: each write would replace the author's previous record,
+        // whatever its holon, lens or id.
         ['d', `${holon}/${lens}/${item.id}`],
+        ['h', String(holon)],
+        ['l', String(lens)],
         ...extraTags,
       ],
       content: typeof content === 'string' ? content : JSON.stringify(item),

@@ -3,6 +3,7 @@
   import { readHolonSettings } from '@holons/core/settings';
   import { onMount, onDestroy, getContext } from 'svelte';
   import { get } from 'svelte/store';
+  import { page } from '$app/stores';
   import { approveJoin, declineJoin, holonDnaHash, joinReadiness, removeSeat, watchJoinRequests, type JoinRequest } from '@holons/core/holons';
   import { subscribeGenes } from '@holons/core/dna';
   import {
@@ -84,7 +85,7 @@
   let holosphere: any;
   let loading = true;
   let error: string | null = null;
-  $: holonName = resolvedName(holonId, $nameMap, null, 'Settings');
+  $: holonName = resolvedName(holonId, $nameMap);
   let notifications: Array<{id: number, message: string, type: string}> = [];
   let notificationId = 0;
 
@@ -111,7 +112,9 @@
 
   // UI state
   type TabId = 'general' | 'purpose' | 'members';
-  let activeTab: TabId = 'general';
+  // `?tab=purpose|members` opens that tab (the Home page's first steps link here).
+  const requestedTab = get(page).url.searchParams.get('tab');
+  let activeTab: TabId = requestedTab === 'purpose' || requestedTab === 'members' ? requestedTab : 'general';
   let newItemInputs: Record<string, string> = {};
   let realUserCount: number = 0;
   let realUsers: User[] = [];
@@ -699,7 +702,6 @@
                   on:click={() => setSkin('whiteboard')}
                   title="Light, paper-and-ink theme"
                 >
-                  <span class="theme-chip__icon">☀️</span>
                   <span>Light</span>
                 </button>
                 <button
@@ -709,7 +711,6 @@
                   on:click={() => setSkin('blackboard')}
                   title="Dark theme"
                 >
-                  <span class="theme-chip__icon">🌙</span>
                   <span>Dark</span>
                 </button>
               </div>
@@ -746,7 +747,6 @@
                     on:click={() => updateSetting('theme', theme.id)}
                     title={theme.description}
                   >
-                    <span class="theme-chip__icon">{theme.icon}</span>
                     <span>{theme.name}</span>
                   </button>
                 {/each}
@@ -1280,7 +1280,6 @@
     background: rgba(99, 102, 241, 0.18);
   }
 
-  .theme-chip__icon { line-height: 1; }
 
   /* Accent colour picker */
   .accent-row {

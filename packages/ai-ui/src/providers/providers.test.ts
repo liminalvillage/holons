@@ -192,6 +192,80 @@ describe('LLM provider normalization', () => {
   });
 });
 
+describe('pictures with the prompt', () => {
+  const images = [{ mediaType: 'image/png' as const, data: 'aGVsbG8=' }];
+
+  it('Anthropic: image blocks before the text, on the fresh prompt only', async () => {
+    let messages: Anthropic.Beta.BetaMessageParam[] = [];
+    const fakeClient = {
+      beta: { messages: {
+        create: async (req: { messages: Anthropic.Beta.BetaMessageParam[] }) => {
+          messages = [...req.messages];
+          return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'a card' }] };
+        },
+      } },
+    } as unknown as Anthropic;
+    await runAgentLoop({
+      provider: new AnthropicProvider({ client: fakeClient }),
+      tools: [],
+      system: 's',
+      prompt: 'what does this say?',
+      history: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }],
+      images,
+      dispatch: async (c) => ({ id: c.id, content: '', isError: false }),
+    });
+    expect(messages[0].content).toBe('hi');
+    expect(messages[2].content).toEqual([
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+      { type: 'text', text: 'what does this say?' },
+    ]);
+  });
+
+  it('Anthropic: no pictures keeps the prompt a plain string', async () => {
+    let messages: Anthropic.Beta.BetaMessageParam[] = [];
+    const fakeClient = {
+      beta: { messages: {
+        create: async (req: { messages: Anthropic.Beta.BetaMessageParam[] }) => {
+          messages = [...req.messages];
+          return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] };
+        },
+      } },
+    } as unknown as Anthropic;
+    await runAgentLoop({
+      provider: new AnthropicProvider({ client: fakeClient }),
+      tools: [],
+      system: 's',
+      prompt: 'hello',
+      images: [],
+      dispatch: async (c) => ({ id: c.id, content: '', isError: false }),
+    });
+    expect(messages[0].content).toBe('hello');
+  });
+
+  it('OpenAI-compatible: data-URI image parts before the text', async () => {
+    let sent: { role: string; content?: unknown }[] = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sent = (JSON.parse(String(init.body)) as { messages: { role: string; content?: unknown }[] }).messages;
+      return new Response(
+        JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    await runAgentLoop({
+      provider: new OpenAICompatProvider({ baseUrl: 'http://localhost:1234/v1', model: 'local', fetchImpl }),
+      tools: [],
+      system: 's',
+      prompt: 'what does this say?',
+      images,
+      dispatch: async (c) => ({ id: c.id, content: '', isError: false }),
+    });
+    expect(sent[1].content).toEqual([
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } },
+      { type: 'text', text: 'what does this say?' },
+    ]);
+  });
+});
+
 describe('sequential dispatch', () => {
   it('runs a turn\'s tool calls one after another in emitted order', async () => {
     let turn = 0;

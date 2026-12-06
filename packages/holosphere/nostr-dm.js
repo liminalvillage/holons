@@ -5,6 +5,12 @@
 // the active relay set. The relay sees only a kind-1059 wrap addressed to the
 // recipient, signed by a throwaway key; sender, content and timing are
 // hidden inside. Used by hosts for notifications. nostr-tools is loaded lazily (optional dep).
+//
+// What rides inside the wrap is a kind-14 chat message unless the caller names
+// another `kind`. A chat app shows the member every kind-14 it unwraps, so
+// what is not for reading (a key grant, privacy.js) travels as its own kind
+// in the same envelope: NIP-59 wraps any event, and a client skips the kinds
+// it does not know.
 
 import { hexToBytes } from '@noble/hashes/utils';
 import { finalizeEvent, generateSecretKey, getEventHash, verifyEvent } from 'nostr-tools/pure';
@@ -20,6 +26,18 @@ function nip17() {
   if (!nip17Ready) nip17Ready = import('nostr-tools/nip17');
   return nip17Ready;
 }
+let nip59Ready = null;
+function nip59() {
+  if (!nip59Ready) nip59Ready = import('nostr-tools/nip59');
+  return nip59Ready;
+}
+
+/** The rumor's tags: the caller's own first, then who it is for and its subject. */
+const rumorTags = (recipientPubkey, subject, tags) => [
+  ...(Array.isArray(tags) ? tags : []),
+  ['p', recipientPubkey],
+  ...(subject ? [['subject', subject]] : []),
+];
 
 // hexToBytes, not Buffer: this file ships in the browser bundle.
 const toBytes = (k) => (typeof k === 'string' ? hexToBytes(k) : k);
@@ -35,11 +53,11 @@ const randomNow = () => Math.round(nowSec() - Math.random() * TWO_DAYS);
  * signs the seal; the kind-1059 wrap is signed here by a throwaway key, as
  * NIP-59 says. The same shape as nostr-tools' `nip17.wrapEvent`.
  */
-async function wrapWithSigner(signer, recipientPubkey, content, subject) {
+async function wrapWithSigner(signer, recipientPubkey, content, subject, kind = DM_KIND, tags = []) {
   const rumor = {
     created_at: Math.ceil(Date.now() / 1000),
-    kind: DM_KIND,
-    tags: [['p', recipientPubkey], ...(subject ? [['subject', subject]] : [])],
+    kind,
+    tags: rumorTags(recipientPubkey, subject, tags),
     content,
     pubkey: signer.pubkey,
   };
@@ -79,18 +97,25 @@ async function unwrap(decrypt, wrap) {
 /**
  * Wrap `content` for `recipientPubkey`. Returns the signed kind-1059 event.
  * `senderPrivateKey` is a secret key, or a remote signer (remote-signer.js).
+ * `kind` is the kind of the event inside (a chat message by default) and
+ * `tags` its own tags, ahead of the `p` and `subject` every one carries.
  */
-export async function wrapDirectMessage({ senderPrivateKey, recipientPubkey, content, subject }) {
-  if (isRemoteSigner(senderPrivateKey)) return wrapWithSigner(senderPrivateKey, recipientPubkey, content, subject);
-  const { wrapEvent } = await nip17();
-  return wrapEvent(toBytes(senderPrivateKey), { publicKey: recipientPubkey }, content, subject);
+export async function wrapDirectMessage({ senderPrivateKey, recipientPubkey, content, subject, kind = DM_KIND, tags = [] }) {
+  if (isRemoteSigner(senderPrivateKey)) return wrapWithSigner(senderPrivateKey, recipientPubkey, content, subject, kind, tags);
+  if (kind === DM_KIND && !tags?.length) {
+    const { wrapEvent } = await nip17();
+    return wrapEvent(toBytes(senderPrivateKey), { publicKey: recipientPubkey }, content, subject);
+  }
+  const { wrapEvent } = await nip59();
+  return wrapEvent({ kind, content, tags: rumorTags(recipientPubkey, subject, tags) }, toBytes(senderPrivateKey), recipientPubkey);
 }
 
 /**
- * Unwrap a kind-1059 addressed to us → { content, sender, createdAt, subject, rumor } or null.
- * `recipientPrivateKey` is a secret key, or a remote signer.
+ * Unwrap a kind-1059 addressed to us → { content, sender, createdAt, subject, kind, rumor } or null.
+ * `recipientPrivateKey` is a secret key, or a remote signer. `kinds` are the
+ * kinds of inner event the caller reads: chat messages alone by default.
  */
-export async function unwrapDirectMessage(wrap, recipientPrivateKey) {
+export async function unwrapDirectMessage(wrap, recipientPrivateKey, { kinds = [DM_KIND] } = {}) {
   try {
     let decrypt;
     if (isRemoteSigner(recipientPrivateKey)) {
@@ -100,18 +125,18 @@ export async function unwrapDirectMessage(wrap, recipientPrivateKey) {
       decrypt = (peer, ciphertext) => nip44.decrypt(ciphertext, nip44.utils.getConversationKey(sk, peer));
     }
     const rumor = await unwrap(decrypt, wrap);
-    if (!rumor || rumor.kind !== DM_KIND) return null;
+    if (!rumor || !kinds.includes(rumor.kind)) return null;
     const subject = (rumor.tags || []).find((t) => t[0] === 'subject')?.[1];
-    return { content: rumor.content, sender: rumor.pubkey, createdAt: rumor.created_at, subject, rumor };
+    return { content: rumor.content, sender: rumor.pubkey, createdAt: rumor.created_at, subject, kind: rumor.kind, rumor };
   } catch {
     return null;
   }
 }
 
 /** Send a DM through the sphere's active relay set. Resolves false without relays. */
-export async function sendDirectMessage(holo, { privateKey, recipientPubkey, content, subject }) {
+export async function sendDirectMessage(holo, { privateKey, recipientPubkey, content, subject, kind, tags }) {
   if (!holo?.nostrRelays?.().length) return false;
-  const wrap = await wrapDirectMessage({ senderPrivateKey: privateKey, recipientPubkey, content, subject });
+  const wrap = await wrapDirectMessage({ senderPrivateKey: privateKey, recipientPubkey, content, subject, kind, tags });
   holo.publishNostrEvents(wrap);
   return true;
 }
@@ -119,9 +144,11 @@ export async function sendDirectMessage(holo, { privateKey, recipientPubkey, con
 /**
  * Live-subscribe to DMs addressed to `privateKey`'s pubkey (a secret key or
  * a remote signer). `onMessage`
- * receives { content, sender, createdAt, subject, wrapId }. Returns close().
+ * receives { content, sender, createdAt, subject, kind, wrapId }. `kinds`
+ * are the kinds of inner event delivered (chat messages alone by default).
+ * Returns close().
  */
-export function subscribeDirectMessages(holo, privateKey, onMessage, { sinceSec = 7 * 24 * 3600 } = {}) {
+export function subscribeDirectMessages(holo, privateKey, onMessage, { sinceSec = 7 * 24 * 3600, kinds } = {}) {
   if (!holo?.nostrRelays?.().length) return () => {};
   const pubkey = isRemoteSigner(privateKey) ? privateKey.pubkey : getPublicKey(toBytes(privateKey));
   const seen = new Set();
@@ -130,7 +157,7 @@ export function subscribeDirectMessages(holo, privateKey, onMessage, { sinceSec 
     if (!wrap?.id || seen.has(wrap.id)) return;
     seen.add(wrap.id);
     if (seen.size > 5000) seen.delete(seen.values().next().value);
-    unwrapDirectMessage(wrap, privateKey).then((m) => { if (m) onMessage({ ...m, wrapId: wrap.id }); }).catch(() => {});
+    unwrapDirectMessage(wrap, privateKey, kinds ? { kinds } : undefined).then((m) => { if (m) onMessage({ ...m, wrapId: wrap.id }); }).catch(() => {});
   });
 }
 

@@ -20,10 +20,12 @@ import {
   runAgentLoop,
   type HistoryMessage,
   type LLMProvider,
+  type PromptImage,
 } from '@holons/ai-ui';
 import type { ChatReply } from './media/reply.js';
 import { questKind } from '@holons/core/tasks';
 import { TurnMedia } from './media/turnMedia.js';
+import { MAX_VISION_IMAGES } from './media/vision.js';
 import { resolveReplyImage, type MediaFetchOptions } from './media/resolve.js';
 import { cardPage, questCardElement, themeCss } from './render/questCard.js';
 import { screenshotCard } from './render/screenshot.js';
@@ -75,7 +77,11 @@ export function systemPrompt(
       : '') +
     'When the member sent a ' +
     'photo, its hosted URL is in the context: use it as the picture field when ' +
-    'they ask to add it to something. Never paste picture URLs into the text.'
+    'they ask to add it to something. When the photo itself is shown to you, ' +
+    'read it: writing on a card or a board is text to file (tag_add) or tasks ' +
+    'to create, things on a shelf are items to add, a receipt is an expense; ' +
+    'say what you read and keep the photo on the record. ' +
+    'Never paste picture URLs into the text.'
   );
 }
 
@@ -84,7 +90,11 @@ export const SYSTEM_PROMPT = systemPrompt('WhatsApp');
 
 /** A photo that came with the message. */
 export type InboundPicture =
-  | { url: string }
+  | {
+      url: string;
+      /** The same photo for the model to look at (see media/vision.ts). */
+      image?: PromptImage;
+    }
   /** Received but could not be stored (why, in plain words). */
   | { failed: string };
 
@@ -127,6 +137,13 @@ export interface ReplyInput {
   quoted?: QuotedContext;
   /** Re-check, before any write, that the sender is still in the group. */
   stillMember?: () => Promise<boolean>;
+  /**
+   * Send the speaker a private one-time link code — `person` links their
+   * chat account to their Telegram account, `group` links this group's holon
+   * to a group on another app (offered to the model as a tool; the code
+   * itself never reaches the model). Returns what to tell the member.
+   */
+  linkCode?: (scope: 'person' | 'group') => Promise<string>;
 }
 
 export interface SandboxAgentDeps {
@@ -216,7 +233,7 @@ export class SandboxAgent {
     for (const p of input.pictures ?? []) {
       lines.push(
         'url' in p
-          ? `The member attached a photo, uploaded at ${p.url} (use this URL as the picture field to add it to a record).`
+          ? `The member attached a photo${p.image ? ' (shown above: read it when the request is about what is on it)' : ''}, uploaded at ${p.url} (use this URL as the picture field to add it to a record).`
           : `The member attached a photo but it could not be stored (${p.failed}); tell them if they wanted it saved.`
       );
     }
@@ -247,6 +264,7 @@ export class SandboxAgent {
           }
         : {}),
       ...(input.stillMember ? { stillMember: input.stillMember } : {}),
+      ...(input.linkCode ? { linkCode: input.linkCode } : {}),
       renderQr: this.deps.renderQr,
       onToolCall: (name, outcome) =>
         this.deps.log?.debug('tool', { name, outcome }),
@@ -258,6 +276,11 @@ export class SandboxAgent {
       input.text ||
       (input.pictures?.length ? '(sent a photo without a message)' : '');
 
+    // The member's photos, for the model to look at (this turn only).
+    const seen = (input.pictures ?? [])
+      .flatMap(p => ('url' in p && p.image ? [p.image] : []))
+      .slice(0, MAX_VISION_IMAGES);
+
     const run = async (prompt: string, past: HistoryMessage[]) => {
       const texts: string[] = [];
       const result = await runAgentLoop({
@@ -267,6 +290,7 @@ export class SandboxAgent {
         system: this.system,
         prompt,
         history: past,
+        ...(seen.length ? { images: seen } : {}),
         maxIterations: 8,
         sequential: true,
         onText: t => {

@@ -79,10 +79,13 @@ gets one short answer, then
 - an operator DMs the bot `groups`, then `create <n>` or `link <n> <holon id>`
   (or sends `/create` in the group);
 - a group admin who is an admin of an existing holon sends `/link <holon id>`;
-- **same community on WhatsApp?** An admin of the WhatsApp group sends
+- **same community on WhatsApp or Telegram?** An admin of that group sends
   `/linkcode` there and gets a one-time code privately; a Signal group admin
   sends `/linkcode <code>` here. Both groups then share one holon. Run both
   bots with the same `HOLOSPHERE_NSEC` so either can seat members.
+- **one person on Signal and Telegram?** `/linkcode` in a private chat with
+  the bot (or `/linkcode me` in a group) gives a personal code to send the
+  Telegram bot privately as `/linkcode <code>`.
 
 Members are then seated (group admins as holon admins). Mention the bot —
 `@Holons add a task to fix the gate` — or reply to one of its messages; reply

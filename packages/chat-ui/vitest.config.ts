@@ -10,6 +10,11 @@ const pkgs = fileURLToPath(new URL('..', import.meta.url));
 export default defineConfig({
   resolve: {
     alias: [
+      // The published JSON contracts are files, not domains.
+      {
+        find: /^@holons\/core\/schemas\/(.*)$/,
+        replacement: `${pkgs}core/schemas/$1`,
+      },
       {
         find: /^@holons\/core\/(.*)$/,
         replacement: `${pkgs}core/src/$1/index.ts`,

@@ -12,6 +12,30 @@ const member = { id: 'me', isAdmin: false };
 const admin = { id: 'boss', isAdmin: true };
 
 describe('actor attribution', () => {
+  it('a member books and edits a profile only as themself', () => {
+    const borrow = tool('library_borrow', ['itemId', 'borrower']);
+    expect(attributeToolCall(borrow, { itemId: 'i', borrower: JSON.stringify({ id: 'other' }) }, member).ok).toBe(false);
+    expect(attributeToolCall(borrow, { itemId: 'i', borrower: JSON.stringify({ id: 'me', returnBy: '2026-01-01' }) }, member).ok).toBe(true);
+    expect(attributeToolCall(borrow, { itemId: 'i' }, member).ok).toBe(true);
+    expect(attributeToolCall(borrow, { itemId: 'i', borrower: JSON.stringify({ id: 'other' }) }, admin).ok).toBe(true);
+
+    const save = tool('user_profile_save', ['profile']);
+    expect(attributeToolCall(save, { profile: JSON.stringify({ id: 'other', first_name: 'X' }) }, member).ok).toBe(false);
+    expect(attributeToolCall(save, { profile: JSON.stringify({ id: 'me', first_name: 'X' }) }, member).ok).toBe(true);
+    expect(attributeToolCall(save, { profile: JSON.stringify({ id: 'other' }) }, admin).ok).toBe(true);
+
+    const leave = tool('user_remove', ['userId', 'isAdmin']);
+    expect(attributeToolCall(leave, { userId: 'other' }, member).ok).toBe(false);
+    expect(attributeToolCall(leave, {}, member)).toEqual({ ok: true, input: { userId: 'me' } });
+
+    for (const name of ['user_values_add', 'user_needs_add']) {
+      const t = tool(name, ['userId', 'values', 'needs']);
+      expect(attributeToolCall(t, { userId: 'other' }, member).ok).toBe(false);
+      expect(attributeToolCall(t, {}, member)).toEqual({ ok: true, input: { userId: 'me' } });
+      expect(attributeToolCall(t, { userId: 'other' }, admin).ok).toBe(true);
+    }
+  });
+
   const complete = tool('task_complete', ['taskId', 'completerId', 'isAdmin']);
 
   it('fills the acting member where the tool would fall back to a default', () => {

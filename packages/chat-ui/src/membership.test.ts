@@ -3,7 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { chatMemberSubject, createSecretCustody } from '@holons/core/auth';
 import { makeChatBinding } from '@holons/core/sandbox';
+import { signerFromSecretKey } from '@holons/core/holosphere';
+import type { ProfileMeta } from '@holons/core/identity';
 import { MembershipSync, type MembershipOps } from './membership.js';
+import { loadChatConfig } from './runtime/chatConfig.js';
 
 const SECRET = 'test-derivation-secret';
 const custody = createSecretCustody({ secret: SECRET });
@@ -75,6 +78,8 @@ describe('membership sync', () => {
     expect(f.profiles.get(key('222@lid'))).toEqual({
       id: key('222@lid'),
       first_name: 'Bo',
+      nameSource: 'chat',
+      chatName: 'Bo',
     });
   });
 
@@ -181,5 +186,148 @@ describe('moving members from their phone-number key to their LID key', () => {
     }).syncGroup(created, [adaBoth]);
     expect(f.removed).toEqual([pnKey]);
     expect(f.syncs.at(-1)?.desired.has(pnKey)).toBe(false);
+  });
+});
+
+describe('member names and photos', () => {
+  const signerOf = (id: string) =>
+    signerFromSecretKey(
+      custody.deriveKeySync!(chatMemberSubject('whatsapp', id)).privateKey
+    );
+  const PIC = 'https://blossom.example/ada.jpg';
+
+  function withRelay(f: ReturnType<typeof fakeOps>) {
+    const relay = new Map<string, ProfileMeta>();
+    const published: Array<{ pubkey: string; kind: number; content: string }> =
+      [];
+    let queries = 0;
+    f.ops.fetchProfiles = async pks => {
+      queries += 1;
+      return new Map(
+        pks.filter(pk => relay.has(pk)).map(pk => [pk, relay.get(pk)!])
+      );
+    };
+    f.ops.publishEvent = ev => {
+      const e = ev as { pubkey: string; kind: number; content: string };
+      published.push(e);
+      relay.set(e.pubkey, {
+        pubkey: e.pubkey,
+        createdAt: 1,
+        raw: JSON.parse(e.content),
+      });
+    };
+    return { relay, published, queries: () => queries };
+  }
+
+  it('writes first and last name and publishes the kind 0 signed by the member', async () => {
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    const r = withRelay(f);
+    const sync = new MembershipSync(f.ops, key, undefined, {
+      signerOf,
+      profilePicture: async id => (id === '111@lid' ? PIC : null),
+    });
+    await sync.syncGroup(created, [{ ...ada, name: 'Ada Lovelace' }, bo]);
+    expect(f.profiles.get(key('111@lid'))).toMatchObject({
+      first_name: 'Ada',
+      last_name: 'Lovelace',
+      nameSource: 'chat',
+      picture: PIC,
+    });
+    expect(r.published).toHaveLength(2);
+    const adaEvent = r.published.find(e => e.pubkey === key('111@lid'))!;
+    expect(adaEvent.kind).toBe(0);
+    expect(JSON.parse(adaEvent.content)).toEqual({
+      name: 'Ada Lovelace',
+      display_name: 'Ada Lovelace',
+      picture: PIC,
+    });
+  });
+
+  it('follows a chat rename, but never a name the member set', async () => {
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    withRelay(f);
+    f.profiles.set(key('222@lid'), {
+      id: key('222@lid'),
+      first_name: 'Roberto',
+    });
+    const sync = new MembershipSync(f.ops, key, undefined, { signerOf });
+    await sync.syncGroup(created, [ada, bo]);
+    await sync.syncGroup(created, [{ ...ada, name: 'Ada King' }, bo]);
+    expect(f.profiles.get(key('111@lid'))).toMatchObject({
+      first_name: 'Ada',
+      last_name: 'King',
+    });
+    expect(f.profiles.get(key('222@lid'))).toEqual({
+      id: key('222@lid'),
+      first_name: 'Roberto',
+    });
+  });
+
+  it('publishes once until something changes or the recheck is due', async () => {
+    let t = 1_000_000;
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    const r = withRelay(f);
+    const sync = new MembershipSync(f.ops, key, undefined, {
+      signerOf,
+      now: () => t,
+      profileRecheckMs: 1000,
+    });
+    await sync.syncGroup(created, [ada]);
+    await sync.syncGroup(created, [ada]);
+    expect(r.published).toHaveLength(1);
+    expect(r.queries()).toBe(1);
+    t += 2000; // due again: the relays are asked, they already say it
+    await sync.syncGroup(created, [ada]);
+    expect(r.queries()).toBe(2);
+    expect(r.published).toHaveLength(1);
+    await sync.syncGroup(created, [{ ...ada, name: 'Ada K' }]);
+    expect(r.published).toHaveLength(2);
+  });
+
+  it('can be switched off, and runs without photos or a signer', async () => {
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    const r = withRelay(f);
+    await new MembershipSync(f.ops, key, undefined, {
+      signerOf,
+      publishProfiles: false,
+    }).syncGroup(created, [ada]);
+    await new MembershipSync(f.ops, key).syncGroup(created, [bo]);
+    expect(r.published).toHaveLength(0);
+    expect(f.profiles.get(key('222@lid'))).toMatchObject({ first_name: 'Bo' });
+  });
+
+  it('refreshProfiles re-runs a synced group only once the recheck is due, without waiting', async () => {
+    let t = 0;
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    const r = withRelay(f);
+    const pics: string[] = [];
+    const sync = new MembershipSync(f.ops, key, undefined, {
+      signerOf,
+      now: () => t,
+      profileRecheckMs: 1000,
+      profilePicture: async id => {
+        pics.push(id);
+        return undefined;
+      },
+    });
+    sync.refreshProfiles(created.chatId, [ada]); // never synced: nothing
+    expect(pics).toHaveLength(0);
+    await sync.syncGroup(created, [ada]);
+    sync.refreshProfiles(created.chatId, [ada]); // too soon
+    expect(pics).toHaveLength(1);
+    t = 5000;
+    sync.refreshProfiles(created.chatId, [ada]);
+    await sync.syncProfiles(created, [ada]); // joins the running refresh
+    expect(pics).toHaveLength(2);
+    expect(r.published).toHaveLength(1);
+  });
+});
+
+describe('CHAT_PUBLISH_PROFILES', () => {
+  it('is on by default and can be switched off', () => {
+    expect(loadChatConfig({}).publishProfiles).toBe(true);
+    expect(
+      loadChatConfig({ CHAT_PUBLISH_PROFILES: 'false' }).publishProfiles
+    ).toBe(false);
   });
 });

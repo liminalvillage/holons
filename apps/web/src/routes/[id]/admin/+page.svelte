@@ -25,5 +25,5 @@
 {/key}
 
 <style>
-  .reports-wrap { max-width: 64rem; margin: 0 auto; padding: 0 1rem 1rem; }
+  .reports-wrap { max-width: 52rem; margin: 0 auto; padding: 0 1.5rem 5rem; }
 </style>

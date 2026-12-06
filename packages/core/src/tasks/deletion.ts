@@ -33,6 +33,24 @@ export interface DeleteCascadeOptions {
 	readForwardsTimeoutMs?: number;
 }
 
+/**
+ * May this member delete the quest? Its initiator may, and so may an admin of
+ * the holon (the caller resolves admin-ness; this rule only reads it). Same
+ * rule as the Telegram card's cancel button. Ids compare as strings: records
+ * written by Telegram carry numeric ids.
+ */
+export function canDeleteTask(
+	quest: { initiator?: { id?: unknown } | null } | null | undefined,
+	actorId: string | number | null | undefined,
+	options: { isAdmin?: boolean } = {}
+): boolean {
+	if (!quest) return false;
+	if (options.isAdmin === true) return true;
+	const initiator = quest.initiator?.id;
+	if (initiator == null || actorId == null || String(actorId) === '') return false;
+	return String(initiator) === String(actorId);
+}
+
 export async function deleteTaskWithCascade(
 	holosphere: HoloSphere,
 	holonId: string,

@@ -1287,7 +1287,7 @@
 		{holonName}
 		holonId={holonID}
 		showLensFilters
-		title={filterType === 'event' ? 'Events' : filterType === 'task' ? 'Tasks' : 'Tasks & Quests'}
+		title={filterType === 'event' ? 'Events' : filterType === 'task' ? 'Tasks' : 'Tasks'}
 		icon={filterType === 'event' ? CalendarIcon : CheckSquare}
 	/>
 

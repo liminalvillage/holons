@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
 import { createHoloSphere } from '../holosphere/factory.js';
-import { actorsFromMembersLog, bootstrapActors, nextMembersAt, readMembersLog, resolveAcceptedActors, seatAuthors, syncMembersLog } from './membership.js';
+import { actorsFromMembersLog, bootstrapActors, isAmbassadorOf, nextMembersAt, readMembersLog, resolveAcceptedActors, seatAuthors, seatMembers, syncMembersLog } from './membership.js';
 import { membershipOp, shuffled, testKey } from './testing.js';
 
 const T0 = 1_760_000_000;
@@ -211,5 +211,23 @@ describe('the chained log', () => {
     expect(actors.voids!(bob.pk, T0 + 50, 'b'.repeat(64), 'settings')).toBe(true);
     expect(actors.voids!(bob.pk, T0 + 50, seenRecord, 'settings')).toBe(false);
     expect(actors.voids!(bob.pk, T0 + 150, 'b'.repeat(64), 'settings')).toBe(false);
+  });
+});
+
+describe('seatMembers (a link code seating an account)', () => {
+  it('adds only, keeps roles, and never founds an unfounded holon', async () => {
+    const hs = createHoloSphere({ appName: 'members-seat-test', privateKey: bytesToHex(holon.sk), store: { adapter: 'memory' } });
+    // Unfounded: no genesis is planted, nothing seated.
+    expect(await seatMembers(hs, 'h-unfounded', [alice.pk])).toEqual([]);
+    expect((await hs.getMembers('h-unfounded')).size).toBe(0);
+    expect(await isAmbassadorOf(hs, 'h-unfounded')).toBe(false);
+
+    const H = 'h-seat';
+    await syncMembersLog(hs, H, new Map([[bob.pk, 'admin']]));
+    expect(await isAmbassadorOf(hs, H)).toBe(true);
+    expect(await seatMembers(hs, H, [alice.pk, bob.pk])).toEqual([alice.pk, bob.pk]);
+    // bob stays an admin: seating is never a demotion
+    expect(await hs.getMembers(H)).toEqual(new Map([[holon.pk, 'admin'], [bob.pk, 'admin'], [alice.pk, 'member']]));
+    await hs.close();
   });
 });

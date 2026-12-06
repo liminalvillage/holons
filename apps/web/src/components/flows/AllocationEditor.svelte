@@ -912,8 +912,8 @@
   }
 
   .ring-picker button.on {
-    background: #0f766e;
-    color: #f0fdfa;
+    background: var(--color-accent);
+    color: #fff;
   }
 
   .split {
@@ -949,8 +949,8 @@
   }
 
   .mode button.on {
-    background: #0f766e;
-    color: #f0fdfa;
+    background: var(--color-accent);
+    color: #fff;
   }
 
   .split .muted {
@@ -1096,8 +1096,8 @@
   }
 
   .btn.primary {
-    background: #0f766e;
-    color: #f0fdfa;
+    background: var(--color-accent);
+    color: #fff;
   }
 
   .btn:disabled {

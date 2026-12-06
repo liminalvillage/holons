@@ -710,7 +710,7 @@
 	.init-error__retry {
 		width: 100%;
 		padding: 0.875rem 1rem;
-		background: #2aabee;
+		background: var(--color-accent);
 		border: none;
 		border-radius: 0.5rem;
 		color: #fff;
@@ -719,6 +719,6 @@
 		cursor: pointer;
 	}
 	.init-error__retry:hover {
-		background: #1d97d8;
+		background: var(--color-accent-hover);
 	}
 </style>

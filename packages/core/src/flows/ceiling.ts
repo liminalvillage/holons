@@ -55,6 +55,11 @@ export interface ClaimCeilingInput {
    * the value cannot be drawn twice.
    */
   held?: readonly string[] | null;
+  /**
+   * Access opened by directed mints (`FoldedMints.granted`): party → unit →
+   * amount, added on top of any share. It is how a voucher holder holds.
+   */
+  granted?: Record<string, Record<string, number>> | null;
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -80,7 +85,7 @@ export function partyShares(shares: AllocationResult): Map<string, number> {
 export function claimCeilings(input: ClaimCeilingInput): ClaimCeilings {
   const out: ClaimCeilings = {};
   const parties = partyShares(input.shares);
-  if (parties.size === 0) return out;
+  if (parties.size === 0) return withGranted(out, input.granted);
   // The usage only carries the log's draws when it was built from a fold.
   const logged = input.usage && input.usage.claimsSource !== 'expenses' ? input.claims : null;
   const held = new Set((input.held ?? []).map(unitKey));
@@ -100,6 +105,24 @@ export function claimCeilings(input: ClaimCeilingInput): ClaimCeilings {
       const outsideSpent = Math.max(0, life.spent - log.settled);
       const outsideClaimed = Math.max(0, life.claimed - log.claimed);
       (out[party] ??= {})[key] = round(right - outsideSpent - outsideClaimed);
+    }
+  }
+  return withGranted(out, input.granted);
+}
+
+/** Add directed-mint access on top of a ceilings table (a new table; inputs untouched). */
+export function withGranted(
+  ceilings: ClaimCeilings,
+  granted: Record<string, Record<string, number>> | null | undefined,
+): ClaimCeilings {
+  const out: ClaimCeilings = Object.fromEntries(Object.entries(ceilings).map(([p, row]) => [p, { ...row }]));
+  for (const [party, row] of Object.entries(granted ?? {})) {
+    for (const [unitRaw, amount] of Object.entries(row ?? {})) {
+      const n = Number(amount);
+      if (!Number.isFinite(n) || n <= 0) continue;
+      const key = unitKey(unitRaw);
+      const line = (out[party] ??= {});
+      line[key] = round((line[key] ?? 0) + n);
     }
   }
   return out;

@@ -14,6 +14,8 @@
   import type { HoloSphere } from "holosphere";
   import { nameMap, resolvedName } from "$lib/stores/nameResolver";
   import { applyHolonEdition } from "$lib/stores/edition";
+  import TitleBar from "../shared/TitleBar.svelte";
+  import PillSwitch from "../flows/PillSwitch.svelte";
   import {
     acceptRedemptions,
     buildTeamTree,
@@ -240,6 +242,7 @@
 </script>
 
 <div class="admin">
+  <TitleBar title="Admin" />
   {#if loading}
     <p class="muted">Loading…</p>
   {:else if !org}
@@ -255,9 +258,9 @@
       </form>
     </section>
   {:else}
-    <header class="head">
+    <header class="head card">
       <div>
-        <h1>{org.name}</h1>
+        <h2>{org.name}</h2>
         <p class="muted">/{org.slug} · plan {org.plan} · your role: <strong>{rank ?? "none"}</strong></p>
       </div>
       {#if steward}
@@ -269,9 +272,7 @@
     </header>
 
     <nav class="tabs" aria-label="Admin sections">
-      {#each TABS as t (t.id)}
-        <button class:active={tab === t.id} aria-pressed={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
-      {/each}
+      <PillSwitch options={TABS} value={tab} onChange={(id) => (tab = id as Tab)} label="Admin sections" stretch />
     </nav>
 
     {#if tenant?.disclosure}
@@ -419,29 +420,34 @@
 </div>
 
 <style>
-  .admin { max-width: 64rem; margin: 0 auto; padding: 1rem; color: #e5e7eb; display: grid; gap: 1rem; }
+  /* Same recipe as the other boards (Stock, Shared Purchases, Vouchers):
+     one column, the shared header, cards on the theme's tokens. */
+  .admin { max-width: 52rem; margin: 0 auto; padding: 1.2rem 1.5rem 1rem; color: var(--color-text-primary); display: grid; gap: 1rem; }
   .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; align-items: end; }
-  h1 { font-size: 1.5rem; font-weight: 700; }
-  h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 0.5rem; }
-  .muted { color: #9ca3af; font-size: 0.875rem; }
-  .card { background: #1f2937; border-radius: 0.75rem; padding: 1rem; overflow-x: auto; }
-  .tabs { display: flex; gap: 0.25rem; flex-wrap: wrap; }
-  .tabs button { padding: 0.5rem 1rem; border-radius: 999px; background: #374151; min-height: 44px; }
-  .tabs button.active { background: #4f46e5; color: #fff; }
+  h2 { font-size: 1.15rem; font-weight: 600; margin: 0 0 0.5rem; }
+  .head h2 { margin: 0; }
+  .muted { color: var(--color-text-secondary); opacity: 0.8; font-size: 0.875rem; }
+  .card { background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-xl, 0.75rem); padding: 1rem 1.1rem; overflow-x: auto; }
+  .tabs { position: sticky; top: 0; z-index: 10; padding: 0.35rem 0; background: var(--color-bg-primary); }
   .row, .link { display: flex; gap: 0.5rem; flex-wrap: wrap; }
   .grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
-  input, select { background: #111827; border: 1px solid #374151; border-radius: 0.5rem; padding: 0.5rem; color: inherit; min-height: 44px; }
+  input, select { background: var(--color-bg-primary); border: 1px solid var(--color-border-light); border-radius: var(--radius-lg, 0.5rem); padding: 0.45rem 0.65rem; color: inherit; min-height: 44px; }
+  input:focus, select:focus { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .row input { flex: 1 1 12rem; }
   .link input { flex: 1; min-width: 12rem; }
-  button { background: #4f46e5; color: #fff; border-radius: 0.5rem; padding: 0.5rem 1rem; min-height: 44px; }
-  button:disabled { opacity: 0.5; }
-  button.ghost { background: transparent; border: 1px solid #4b5563; color: #e5e7eb; }
+  button { background: var(--color-accent); color: #fff; border-radius: var(--radius-lg, 0.5rem); padding: 0.45rem 0.95rem; min-height: 44px; font-weight: 600; font-size: 0.9rem; }
+  button:hover:not(:disabled) { background: var(--color-accent-hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.ghost { background: transparent; border: 1px solid var(--color-border-light); color: var(--color-text-primary); }
+  button.ghost:hover:not(:disabled) { background: var(--color-bg-tertiary); }
   table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-  th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid #374151; vertical-align: middle; }
+  th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
+  th { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-muted); }
   .tree { display: grid; gap: 0.5rem; }
   .tree li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding-left: calc(var(--depth) * 1.5rem); }
   .team-name { font-weight: 600; }
   .modules { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
   .modules label { display: flex; gap: 0.5rem; align-items: center; min-height: 44px; }
-  .error { color: #fca5a5; }
-  .notice { color: #86efac; }
+  .error { color: var(--color-error); }
+  .notice { color: var(--color-success); }
 </style>

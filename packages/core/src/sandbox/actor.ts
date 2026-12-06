@@ -37,8 +37,8 @@ interface ActorRule {
 }
 
 /**
- * Completion, approval, voting, claiming and booking actions whose acting
- * person a caller can name. Reads (a balance, a score) and records that name
+ * Completion, approval, voting, claiming, booking and own-profile actions
+ * whose acting person a caller can name. Reads (a balance, a score) and records that name
  * other people as their subject (an expense split, a task's participants)
  * are deliberately absent.
  */
@@ -50,6 +50,10 @@ const ACTOR_RULES: readonly ActorRule[] = [
   { tool: /^calendar_rsvp_toggle$/, field: 'userId', kind: 'id', fill: true },
   { tool: /^role_toggle_participant$/, field: 'participant', kind: 'json' },
   { tool: /^(library_borrow|library_return|library_set_value|library_item_add)$/, field: 'actor', kind: 'json' },
+  { tool: /^library_borrow$/, field: 'borrower', kind: 'json' },
+  { tool: /^user_profile_save$/, field: 'profile', kind: 'json' },
+  { tool: /^user_(values|needs)_add$/, field: 'userId', kind: 'id', fill: true },
+  { tool: /^user_remove$/, field: 'userId', kind: 'id', fill: true },
   { tool: /^library_return$/, field: 'onBehalf', kind: 'switch' },
   { tool: /^stock_(item_upsert|record|reorder_to_shopping|transfer)$/, field: 'actor', kind: 'json' },
 ];

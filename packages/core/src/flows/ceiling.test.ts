@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { bootstrapActors } from '../protocol/membership.js';
 import { signedEntry, testKey } from '../protocol/testing.js';
 import { allocate } from './allocation.js';
-import { ceilingOf, claimCeilings, claimHeadroom, fitsHeadroom, partyShares } from './ceiling.js';
+import { ceilingOf, claimCeilings, claimHeadroom, fitsHeadroom, partyShares, withGranted } from './ceiling.js';
 import { buildClaim, buildClaimVerdict, buildPayout, buildTransfer, foldClaims } from './claims.js';
 import { buildFundUsage, fundAccount, movedOf } from './usage.js';
 
@@ -93,6 +93,20 @@ describe('claimCeilings', () => {
     expect(capped.claims.map((c) => c.status)).toEqual(['over', 'approved']);
     const second = claimCeilings({ shares, pots: { L: 200 }, usage: usageOf(capped), claims: capped });
     expect(second).toEqual(first);
+  });
+});
+
+describe('withGranted (directed mints)', () => {
+  it('adds a holder\'s granted access on top, normalising the unit, without touching the input', () => {
+    const base = { ada: { L: 10 } };
+    const out = withGranted(base, { ada: { l: 5, meal: 3 }, bob: { MEAL: 2, X: 0 } });
+    expect(out).toEqual({ ada: { L: 15, MEAL: 3 }, bob: { MEAL: 2 } });
+    expect(base).toEqual({ ada: { L: 10 } });
+  });
+
+  it('claimCeilings carries granted access even with no seats at all', () => {
+    const shares = { config: { interiorPercent: 0, steepness: 0, nzones: 0 }, unit: '', total: null, interior: [], exterior: [] } as never;
+    expect(claimCeilings({ shares, pots: {}, usage: null, claims: null, granted: { '7': { MEAL: 4 } } })).toEqual({ '7': { MEAL: 4 } });
   });
 });
 

@@ -114,7 +114,7 @@
     background: var(--color-bg-secondary);
     border: 1px solid var(--color-border);
     border-bottom: none;
-    border-radius: 22px 22px 0 0;
+    border-radius: var(--radius-2xl, 1rem) var(--radius-2xl, 1rem) 0 0;
     box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.45);
     padding: 0.5rem 1.1rem calc(1rem + env(safe-area-inset-bottom));
     animation: sheet-rise 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
@@ -139,7 +139,11 @@
     place-items: center;
     font-size: 1rem;
     color: var(--color-text-secondary);
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--color-bg-tertiary);
+  }
+
+  .x:hover {
+    color: var(--color-text-primary);
   }
 
   .x:active {
@@ -167,32 +171,63 @@
     padding-top: 0.9rem;
   }
 
+  /* Footer buttons use the dashboard's button shape (not kiosk pills), so a
+     sheet's Save/Cancel look like every other Save/Cancel. */
   .actions :global(button) {
     flex: 1 1 0;
-    min-height: 3rem;
-    border-radius: 999px;
+    min-height: 2.75rem;
+    border-radius: var(--radius-lg, 0.5rem);
+    border: 1px solid transparent;
     font-weight: 600;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
     touch-action: manipulation;
   }
 
   .actions :global(.primary) {
-    background: var(--flow-accent, #0f766e);
-    color: #f0fdfa;
+    background: var(--color-accent);
+    color: #fff;
   }
 
-  .actions :global(.primary:disabled) {
-    opacity: 0.45;
+  .actions :global(.primary:hover:not(:disabled)) {
+    background: var(--color-accent-hover);
+  }
+
+  .actions :global(button:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .actions :global(.ghost) {
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--color-text-secondary);
+    background: transparent;
+    border-color: var(--color-border-light);
+    color: var(--color-text-primary);
+  }
+
+  .actions :global(.ghost:hover:not(:disabled)) {
+    background: var(--color-bg-tertiary);
   }
 
   .actions :global(.danger) {
-    background: rgba(239, 68, 68, 0.14);
-    color: #fca5a5;
+    background: transparent;
+    border-color: var(--color-error);
+    color: var(--color-error);
+  }
+
+  /* Placeholders read as hints, not as typed values; no spinners on numbers. */
+  .body :global(::placeholder) {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+
+  .body :global(input[type="number"]) {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  .body :global(input[type="number"]::-webkit-inner-spin-button),
+  .body :global(input[type="number"]::-webkit-outer-spin-button) {
+    -webkit-appearance: none;
+    margin: 0;
   }
 
   @media (min-width: 640px) {
@@ -203,7 +238,7 @@
     .sheet {
       width: min(30rem, 100%);
       max-height: 86dvh;
-      border-radius: 22px;
+      border-radius: var(--radius-2xl, 1rem);
       border-bottom: 1px solid var(--color-border);
       padding-bottom: 1.1rem;
       animation: sheet-pop 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;

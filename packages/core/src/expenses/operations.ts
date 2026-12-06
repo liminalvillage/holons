@@ -90,3 +90,28 @@ export function removeParticipant(expense: Expense, userId: AgentId): Expense {
 export function splitAmongAll(expense: Expense, userIds: AgentId[]): Expense {
   return { ...expense, splitWith: [...userIds] };
 }
+
+/** One edit to who shares a saved expense (the Telegram Split / Split All / toggle buttons, `/add`, `/remove`). */
+export type SplitChange =
+  | { op: 'add' | 'remove' | 'toggle'; userId: AgentId }
+  | { op: 'all'; members: AgentId[] };
+
+/**
+ * Apply one {@link SplitChange}. Only `splitWith` changes; every other field
+ * (`created`, amount, payer…) is kept. `all` spells out the given members,
+ * as the bot's "Split All" does with the holon's users.
+ */
+export function changeSplit(expense: Expense, change: SplitChange): Expense {
+  switch (change.op) {
+    case 'add':
+      return addParticipant(expense, change.userId);
+    case 'remove':
+      return removeParticipant(expense, change.userId);
+    case 'toggle':
+      return toggleParticipant(expense, change.userId);
+    case 'all':
+      return splitAmongAll(expense, change.members);
+    default:
+      throw new Error(`unknown split op "${(change as { op?: unknown }).op}"`);
+  }
+}

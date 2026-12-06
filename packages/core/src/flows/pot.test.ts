@@ -7,7 +7,7 @@ import { defaultPotUnit, hasPot, potBalance, potTotal, potUnits } from './pot.js
 import type { FundUsage } from './usage.js';
 
 const mints = (byUnit: Record<string, number>): FoldedMints =>
-  ({ mints: [], accepted: [], byUnit, pendingByUnit: {}, source: 'bootstrap', policy: {} as never, epochs: [] }) as FoldedMints;
+  ({ mints: [], accepted: [], byUnit, granted: {}, pendingByUnit: {}, source: 'bootstrap', policy: {} as never, epochs: [] }) as FoldedMints;
 
 describe('potUnits', () => {
   it('the collective first, then minted units by size, then what only reaches from upstream', () => {

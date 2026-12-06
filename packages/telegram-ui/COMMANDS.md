@@ -52,7 +52,12 @@ service secret can sign as it. `/key` is the way to hold a key of your own.
 - `/key` - Shows your public key (npub) and the keys linked to you, with buttons to export the secret key and to link one you hold
 - `/key link <npub|hex>` - Links a key after you prove you hold it: post the one-time code the bot gives you as a note from that key, then tap ✅ Verify
 - `/key unlink <npub|hex>` - Unlinks a key
+- `/linkcode` - Gives you a one-time personal code: send it to the WhatsApp (or Signal) bot in a private chat as `/linkcode <code>` to link that account to you
+- `/linkcode <code>` - Links your WhatsApp (or Signal) account to you: send `/linkcode` to that bot in a private chat (or `/linkcode me` in a group there), it gives you a one-time code privately, send it here. Works once, for 15 minutes; a key already linked to someone else is refused. Unlink it with `/key`
 Linked keys are published in the kind-31926 attestation for `telegram:<your id>`, so a signup from any of them counts as you on every board (bot, kiosk, Elinor).
+
+## Same community on WhatsApp or Signal (group admins)
+- `/linkcode` (in the group) - Gives a group admin a one-time code, privately: a group admin of the WhatsApp or Signal group mentions that bot with `/linkcode <code>`, and that group then shares this group's holon. A Telegram group's holon is fixed, so a code is never used in a Telegram group
 
 ## A group that became a supergroup (admins)
 Telegram gives a group a new id when it is upgraded to a supergroup (making it public is enough). The bot carries the holon over to the new id by itself at that moment. For a group that was upgraded before the bot could do this:

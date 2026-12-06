@@ -32,7 +32,7 @@
 // last-writer-wins and fires the local subscribers.
 //
 // Event scheme (nostr-events.js / signing.js):
-//   tags [["h", holon], ["l", lens], ["d", "holon/lens/id"], ["n", appname]]
+//   tags [["d", "holon/lens/id"], ["h", holon], ["l", lens], ["n", appname]]
 // The `n` (namespace) tag scopes events to one app namespace so `Holons` and
 // `HolonsDebug` can share a relay; globals (holon == null) use the `_g`
 // sentinel in `h`.
@@ -74,8 +74,14 @@ const EVENTS_NS = '_events';
  *  whatever is local. The catch-up keeps running in the background. */
 const DEFAULT_SYNC_TIMEOUT_MS = 5000;
 
-/** Page size for the cold backfill — strfry's default `maxFilterLimit`. */
+/** Page size for the cold backfill — strfry's default `maxFilterLimit`. A
+ *  relay that names a smaller cap (NIP-11 `limitation.max_limit`) is paged at
+ *  its own: see `pageCap`. */
 const DEFAULT_PAGE_SIZE = 500;
+
+/** How long a relay that did not answer for its NIP-11 document is paged at
+ *  our own size before it is asked again. */
+const LIMIT_CAP_RETRY_MS = 10 * 60 * 1000;
 
 /** A pair pulled this recently is answered from the store without a query:
  *  a command handler reads the same lens several times in a row. */
@@ -96,6 +102,10 @@ const DEFAULT_MAX_FILTER_LIST = 100;
  *  hide an event (re-applying a seen event is a no-op). */
 const CATCHUP_OVERLAP_SEC = 900;
 
+/** How long what a key holds for a one-per-key kind (its profile) is taken
+ *  as read before a projection over it asks the relays again. */
+const CURRENT_TTL_MS = 5 * 60 * 1000;
+
 /** Backoff for reopening the live REQ the relay hard-closed. */
 const REOPEN_BACKOFF_MS = [3000, 10000, 30000, 60000];
 
@@ -111,6 +121,13 @@ const OUTBOX_RETRY_MS = [5000, 15000, 60000, 300000];
  *  or a newer claim — an OK=true duplicate counts as acknowledged). Anything
  *  else — connection failure, rate limit, an unexplained refusal — is retried. */
 const TERMINAL_VERDICT = /^(invalid|blocked|pow|restricted|duplicate|replaced):/i;
+
+/** `restricted:` is a verdict on the KEY, not on the event: this key is not
+ *  let in (NIP-01). On a relay we authenticate to that is a membership still
+ *  to come — an invite not redeemed yet, an admin who has not approved the
+ *  key (a belfry's community relay answers this until they do) — so the
+ *  event is held and resent, not dropped. Anywhere else it stays final. */
+const NOT_LET_IN = /^restricted:/i;
 
 /** NIP-42 client authentication event kind. */
 export const AUTH_KIND = 22242;
@@ -411,6 +428,7 @@ export function createRelayTransport(holo, {
    * or the wait ran out (its `querySync` cannot tell), and "nothing arrived"
    * then means "nobody answered", not "there is nothing". A query that took
    * the whole wait counts as unanswered: some relay ran into the timeout.
+   * `eose` is the weaker claim: at least one relay answered.
    */
   function queryDetailed(filter) {
     return withSlot(async () => {
@@ -426,7 +444,7 @@ export function createRelayTransport(holo, {
           onevent(event) { events.push(event); },
           onclose(reasons) {
             const eose = (reasons || []).some((r) => String(r) === EOSE_CLOSE_REASON);
-            resolve({ events, answered: eose && Date.now() - started < syncTimeoutMs });
+            resolve({ events, eose, answered: eose && Date.now() - started < syncTimeoutMs });
           },
         });
       });
@@ -435,6 +453,38 @@ export function createRelayTransport(holo, {
 
   /** One bounded relay query through the budget: the events. */
   const query = (filter) => queryDetailed(filter).then((r) => r.events);
+
+  // What a key has NOW for a kind that is one event per key (kind 0), for a
+  // projection that must be signed over it (projections.js `over`). Kept for
+  // a few minutes, and kept current by what the live REQ and our own
+  // publishes show, so a burst of profile writes is one query.
+  const currents = new Map(); // `${kind}|${pubkey}` → { at, event | null }
+  async function currentOf(kind, author) {
+    const key = `${kind}|${author}`;
+    const hit = currents.get(key);
+    if (hit && Date.now() - hit.at < CURRENT_TTL_MS) return { answered: true, event: hit.event };
+    const { events, eose } = await queryDetailed({ kinds: [kind], authors: [author], limit: 1 });
+    if (!eose && !events.length) return hit ? { answered: true, event: hit.event } : { answered: false, event: null };
+    let newest = hit?.event || null;
+    for (const e of events) {
+      if (e?.kind !== kind || e.pubkey !== author || !verifyEvent(e)) continue;
+      if (!newest || e.created_at > newest.created_at) newest = e;
+    }
+    currents.set(key, { at: Date.now(), event: newest });
+    if (currents.size > 5000) currents.delete(currents.keys().next().value);
+    return { answered: true, event: newest };
+  }
+  /**
+   * An event of a tracked (kind, key) went by: it is what the key has now.
+   * One off the wire is checked first — its fields end up in an event we
+   * sign (a forged `lud16` would be ours to answer for).
+   */
+  function noteCurrent(event, own = false) {
+    const c = currents.size ? currents.get(`${event.kind}|${event.pubkey}`) : null;
+    if (!c || (c.event && event.created_at <= c.event.created_at)) return;
+    if (!own && !verifyEvent(event)) return;
+    c.event = event;
+  }
 
   const reverse = reverseSync && projector.enabled
     ? createReverseSync(holo, { query, relays, projector, pubkey: () => pubkey, trustedAuthors, lookbackSec: reverseLookbackSec, freshnessMs, verbose })
@@ -452,8 +502,9 @@ export function createRelayTransport(holo, {
   // `owed` (event id → relays that have not answered for good) lives in
   // memory only: an outbox reopened after a restart owes every relay again,
   // and a relay that already holds the event answers `duplicate`, which
-  // counts as taken.
-  const outbox = { timer: null, attempts: 0, flushing: null, inflight: new Set(), owed: new Map() };
+  // counts as taken. `shut` names the relays that answered `restricted:` to
+  // this key (see NOT_LET_IN), so the warning is given once a relay.
+  const outbox = { timer: null, attempts: 0, flushing: null, inflight: new Set(), owed: new Map(), shut: new Set() };
 
   function owedBy(event) {
     let set = outbox.owed.get(event.id);
@@ -478,7 +529,7 @@ export function createRelayTransport(holo, {
    * (relays a resend pass already found down). Each relay that says OK, or
    * gives a verdict that will not change on retry, is settled; one that is
    * unreachable, times out or refuses for a passing reason stays owed and
-   * joins `skip`. Resolves to how many relays acknowledged on this attempt;
+   * joins `skip`; one that does not let this key in yet stays owed. Resolves to how many relays acknowledged on this attempt;
    * the event leaves the outbox once no relay owes it.
    */
   async function send(event, skip = null) {
@@ -504,6 +555,16 @@ export function createRelayTransport(holo, {
         if (x.status === 'fulfilled' && !UNREACHABLE.test(reason)) {
           acked++;
           owed.delete(relay);
+          if (outbox.shut.delete(relay)) console.warn(`[nostr-transport] ${relay} lets this key in now: held writes are going out`);
+        } else if (NOT_LET_IN.test(reason) && authsTo(relay)) {
+          // Held, and NOT added to `skip`: some relays say `restricted:` of
+          // one event (a group we are not in), and skipping the relay for the
+          // pass would then keep every later event from it for good.
+          if (!outbox.shut.has(relay)) {
+            outbox.shut.add(relay);
+            console.warn(`[nostr-transport] ${relay} does not let this key in yet (${reason}): writes are held and resent`);
+          }
+          vlog('publish held for', relay, event.id, reason);
         } else if (TERMINAL_VERDICT.test(reason) || reason === 'duplicate url') {
           refusals.push(`${relay}: ${reason}`);
           owed.delete(relay);
@@ -616,7 +677,10 @@ export function createRelayTransport(holo, {
       // reverse-sync.js, and a write that folds such an edit in must not
       // re-project it (`skipProjections`).
       if (skipProjections || !addressed) return;
-      for (const p of projector.eventsForWrite(holon, lens, addressed)) publishEvent(p);
+      const send = (events) => { for (const p of events) { noteCurrent(p, true); publishEvent(p); } };
+      const projected = projector.projectWrite(holon, lens, addressed, currentOf);
+      if (Array.isArray(projected)) send(projected);
+      else projected.then(send).catch((e) => vlog('projection failed:', e?.message));
     } catch (e) {
       // Oversized events fail the put; the relay would drop them silently.
       if (e?.name === 'EventTooLargeError') throw e;
@@ -701,9 +765,40 @@ export function createRelayTransport(holo, {
 
   // ---- pull ------------------------------------------------------------------
 
+  const limitCaps = new Map(); // relay URL → { known, at, cap: Promise<number | null> }
   /**
-   * Paginated backfill of a wire the store has never synced. Returns the
-   * newest created_at seen.
+   * The most events a relay returns for one filter (NIP-11
+   * `limitation.max_limit`), or null when it names none. A relay clamps a
+   * larger `limit` to it WITHOUT saying so, and answers a filter with no
+   * `limit` with the same number, newest first (rnostr: 300 on a belfry's
+   * community relay). A walk that asked for more would read a clamped page
+   * as the end of history.
+   */
+  function relayLimitCap(url) {
+    const hit = limitCaps.get(url);
+    if (hit && (hit.known || Date.now() - hit.at < LIMIT_CAP_RETRY_MS)) return hit.cap;
+    const entry = { known: false, at: Date.now(), cap: null };
+    entry.cap = relayInfo(url).then((doc) => {
+      if (doc) entry.known = true;
+      const n = Number(doc?.limitation?.max_limit);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    }, () => null);
+    limitCaps.set(url, entry);
+    return entry.cap;
+  }
+
+  /** The page every relay of the set fills: ours, cut to the smallest cap a relay names. */
+  async function pageCap() {
+    let size = pageSize;
+    for (const cap of await Promise.all(relays.map(relayLimitCap))) if (cap && cap < size) size = cap;
+    return size;
+  }
+
+  /**
+   * Paginated backfill of a wire the store has never synced (or, with
+   * `since` in the filter and `from` as the first `until`, of the part of a
+   * catch-up window one answer could not hold). Returns the newest
+   * created_at seen.
    *
    * NIP-01 pages by `until` alone, at one-second resolution. A burst of
    * writes in the same second can fill a whole page, and `until = oldest`
@@ -712,8 +807,9 @@ export function createRelayTransport(holo, {
    * moves to `oldest - 1`: strictly older, every time. A second holding more
    * events than the relay's page cap is the one thing this cannot see.
    */
-  async function backfill(filter) {
-    let until;
+  async function backfill(filter, from) {
+    const size = await pageCap();
+    let until = from;
     let newest = 0;
     let complete = true;   // every page was answered by a relay
     const fetchPage = async (q) => {
@@ -730,12 +826,12 @@ export function createRelayTransport(holo, {
       return oldest;
     };
     for (let page = 0; page < MAX_BACKFILL_PAGES; page++) {
-      const q = { ...filter, limit: pageSize };
+      const q = { ...filter, limit: size };
       if (until !== undefined) q.until = until;
       const events = await fetchPage(q);
       if (!events.length) break;
       const oldest = take(events);
-      if (events.length < pageSize) break; // the end of history
+      if (events.length < size) break; // the end of history
       // No `limit`: the relay answers with as much of that second as it will
       // give (strfry: its `maxFilterLimit`), which `limit` would only cut.
       take(await fetchPage({ ...filter, since: oldest, until: oldest }));
@@ -747,12 +843,27 @@ export function createRelayTransport(holo, {
     return { newest, complete };
   }
 
-  /** Fetch what was published since a cursor. Returns the newest created_at seen. */
+  /**
+   * Fetch what was published since a cursor. Returns the newest created_at seen.
+   *
+   * The query carries no `limit`, and a relay answers it with at most its own
+   * cap, newest first. An answer that fills a page may therefore have left
+   * the older part of the window behind — and the cursor is about to move
+   * past it. So a full answer is followed by a walk from its oldest event
+   * down to `since`.
+   */
   async function catchUp(filter, since) {
+    const size = await pageCap();
     const { events, answered } = await queryDetailed({ ...filter, since });
     let newest = 0;
+    let oldest = Infinity;
     for (const e of events) {
+      if (e.created_at < oldest) oldest = e.created_at;
       if (accounted(ingest(e)) && e.created_at > newest) newest = e.created_at;
+    }
+    if (answered && events.length >= size) {
+      const walked = await backfill({ ...filter, since }, oldest);
+      return { newest: Math.max(newest, walked.newest), complete: walked.complete };
     }
     return { newest, complete: answered };
   }
@@ -925,6 +1036,7 @@ export function createRelayTransport(holo, {
 
   function dispatch(evt) {
     if (closed || !evt) return;
+    if (currents.size) noteCurrent(evt);
     for (const r of raws) {
       let hit = false;
       try { hit = matchFilter(r.filter, evt); } catch { hit = false; }

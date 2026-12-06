@@ -426,7 +426,15 @@ export async function put(holoInstance, holon, lens, data, password = null, opti
         let sealedContent = typeof options._sealedContent === 'string' ? options._sealedContent : null;
         if (!sealedContent && holoInstance._privacy && !isGlobal && dataToStore._deleted !== true
             && await holoInstance._privacy.shouldSeal(wireHolon, targetLens, String(targetKey))) {
-            sealedContent = JSON.stringify(await holoInstance._privacy.seal(wireHolon, targetLens, dataToStore));
+            // Sealed under a key this identity does not hold: where the deployment
+            // seals by default, its hook may re-key a holon this identity may seal
+            // (core ensureHolonSealed); otherwise seal() says whom to ask.
+            const privacy = holoInstance._privacy;
+            const scope = privacy.scopeOf(wireHolon, targetLens, String(targetKey));
+            if (scope && !privacy.holdsKey(scope) && !options.local && privacy.requiresSeal(wireHolon, targetLens)) {
+                await privacy.autoSeal(wireHolon);
+            }
+            sealedContent = JSON.stringify(await privacy.seal(wireHolon, targetLens, dataToStore));
         }
         // Sealed by default (an organisation edition): a privatizable write
         // that found no scope to seal it under first asks the deployment's

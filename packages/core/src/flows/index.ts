@@ -193,7 +193,17 @@ export {
   type InboundRight,
 } from './usage.js';
 
-export { SYNODIC_MONTH_DAYS, lunationAt, type Lunation } from './lunation.js';
+export {
+  LUNAR_DAY_PROMPTS,
+  LUNAR_PHASE_NAMES,
+  SYNODIC_MONTH_DAYS,
+  lunarDayPrompt,
+  lunarPositionAt,
+  lunationAt,
+  type LunarPhaseName,
+  type LunarPosition,
+  type Lunation,
+} from './lunation.js';
 
 export {
   COLLECTIVE_OVERVIEW_QUERY,
@@ -279,6 +289,7 @@ export {
   buildMint,
   foldMints,
   foldMintsFromLenses,
+  grantedTo,
   isMint,
   mintedTotal,
   mintedUnits,
@@ -313,6 +324,7 @@ export {
   claimHeadroom,
   fitsHeadroom,
   partyShares,
+  withGranted,
   type ClaimCeilingInput,
   type ClaimCeilings,
 } from './ceiling.js';

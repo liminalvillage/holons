@@ -1658,7 +1658,7 @@
 
 <div class="space-y-4">
     {#if !embedded}
-        <TitleBar {holonName} holonId={$ID} showLensFilters title={customTitle ?? 'Calendar'} />
+        <TitleBar {holonName} holonId={$ID} showLensFilters title={customTitle ?? 'Schedule'} />
 
         <FeatureToolbar
             onAdd={readOnly ? null : addNewEvent}

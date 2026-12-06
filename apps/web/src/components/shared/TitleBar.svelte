@@ -1,64 +1,72 @@
 <script lang="ts">
+	// The one page header every dashboard page uses: a small link back to the
+	// space's Home, the page title, one line on what the page is for, and the
+	// page's actions on the right. Older pages had a thin breadcrumb strip and
+	// newer boards their own big heading; both now render this.
 	import { words } from '$lib/vocabulary';
 	import { createEventDispatcher, type ComponentType } from 'svelte';
 	import { ArrowLeft, Globe, Eye } from 'svelte-feathers';
+	import { page } from '$app/stores';
 	import ToggleChip from './ToggleChip.svelte';
 	import { showFederated, showHolograms } from '$lib/stores/lensFilters';
+	import { ID } from '../../dashboard/store';
+	import { nameMap, resolveName, resolvedName } from '$lib/stores/nameResolver';
+	import { vocab } from '$lib/stores/edition';
+	import { moduleMeta } from '$lib/home/modules';
 
-	// Props
 	export let title: string = '';
+	/** The space's display name; resolved from the id when left out. */
 	export let holonName: string = '';
-	/** Optional holon id; surfaced as a tooltip on the holon name so the
-	 *  breadcrumb stays clean (`HolonName / Tasks`) but the id is still
-	 *  one hover away. */
+	/** The space's id; defaults to the one in the URL. */
 	export let holonId: string | null | undefined = '';
+	/** One line under the title; defaults to the module's own description. */
+	export let description: string | null = null;
 	export let showBack: boolean = false;
 	export let compact: boolean = false;
+	/** Accepted for older call sites; the header no longer draws an icon. */
 	export let icon: ComponentType | null = null;
-	/** Lens views opt in to render the global federation/hologram toggles.
-	 *  Pages that don't fetch lens data (Settings, DB, etc.) leave it false. */
+	$: void icon;
+	/** Lens views opt in to render the global federation/hologram toggles. */
 	export let showLensFilters: boolean = false;
 
 	const dispatch = createEventDispatcher();
 
 	function handleBack() {
 		dispatch('back');
-		// Default behavior: go back in history
-		if (typeof window !== 'undefined') {
-			window.history.back();
-		}
+		if (typeof window !== 'undefined') window.history.back();
 	}
 
-	// Tooltip on the holon name surfaces the full id without cluttering
-	// the breadcrumb. Falls back to just the name if no id was supplied.
-	$: holonNameTitle = holonName && holonId ? `${holonName} (${holonId})` : holonName;
+	$: space = holonId || $page.params.id || $ID || '';
+	$: if (space && !holonName) resolveName(space);
+	// Some callers pass a stand-in ('Loading...', the page's own title) while the
+	// name resolves; read it from the resolver instead.
+	$: given = holonName && holonName !== 'Loading...' && holonName !== title ? holonName : '';
+	$: spaceName = given || (space ? resolvedName(space, $nameMap) : '');
+	$: segment = $page.url.pathname.split('/').filter(Boolean)[1] ?? '';
+	$: blurb = description ?? (segment ? $vocab(moduleMeta('/' + segment).blurb) : '');
 </script>
 
-<header class="title-bar" class:title-bar--compact={compact}>
-	{#if showBack}
-		<button class="title-bar__back" on:click={handleBack} aria-label="Go back">
-			<ArrowLeft size="18" />
-		</button>
-	{/if}
-
-	<div class="title-bar__content">
-		{#if icon}
-			<span class="title-bar__icon">
-				<svelte:component this={icon} size="16" />
-			</span>
+<header class="page-header" class:page-header--compact={compact}>
+	<div class="page-header__main">
+		{#if showBack}
+			<button class="page-header__back" on:click={handleBack} aria-label="Go back">
+				<ArrowLeft size="18" />
+			</button>
 		{/if}
-		{#if holonName}
-			<span class="title-bar__holon-name" title={holonNameTitle}>{holonName}</span>
-		{/if}
-		{#if holonName && title}
-			<span class="title-bar__separator">/</span>
-		{/if}
-		{#if title}
-			<span class="title-bar__page-title">{title}</span>
-		{/if}
+		<div class="page-header__titles">
+			{#if spaceName && space}
+				<a class="page-header__space" href={`/${space}`} title={`${spaceName} (${space})`}>{spaceName}</a>
+			{/if}
+			{#if title}
+				<h1 class="page-header__title">{$vocab(title)}</h1>
+			{/if}
+			{#if blurb}
+				<p class="page-header__sub">{blurb}</p>
+			{/if}
+		</div>
 	</div>
 
-	<div class="title-bar__actions">
+	<div class="page-header__actions">
 		{#if showLensFilters}
 			<ToggleChip
 				checked={$showHolograms}
@@ -80,126 +88,119 @@
 </header>
 
 <style>
-	/* Use CSS custom properties from design system */
-	.title-bar {
+	.page-header {
 		display: flex;
-		align-items: center;
-		gap: var(--spacing-3, 0.75rem);
-		height: var(--titlebar-height, 36px);
-		padding: 0 var(--spacing-4, 1rem);
-		background: var(--color-bg-secondary, var(--color-bg-secondary));
-		border-bottom: 1px solid var(--color-border, var(--color-bg-tertiary));
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 0.75rem 1rem;
+		padding: 0.25rem 0.25rem 1rem;
 		flex-shrink: 0;
 	}
 
-	.title-bar--compact {
-		height: var(--titlebar-height-compact, 32px);
-		padding: 0 var(--spacing-3, 0.75rem);
+	.page-header__main {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.5rem;
+		min-width: 0;
+		flex: 1 1 20rem;
 	}
 
-	.title-bar__back {
+	.page-header__titles {
+		min-width: 0;
+	}
+
+	.page-header__back {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 28px;
-		height: 28px;
+		width: 2rem;
+		height: 2rem;
+		margin-top: 1.1rem;
 		border-radius: var(--radius-md, 0.375rem);
 		background: transparent;
 		border: none;
-		color: var(--color-text-secondary, var(--color-text-secondary));
+		color: var(--color-text-secondary);
 		cursor: pointer;
-		transition: background-color 150ms ease, color 150ms ease;
 	}
 
-	.title-bar__back:hover {
-		background: var(--color-bg-tertiary, var(--color-bg-tertiary));
-		color: var(--color-text-primary, #ffffff);
+	.page-header__back:hover {
+		background: var(--color-bg-tertiary);
+		color: var(--color-text-primary);
 	}
 
-	.title-bar__content {
-		display: flex;
-		align-items: center;
-		gap: var(--spacing-2, 0.5rem);
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-	}
-
-	.title-bar__icon {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: var(--color-accent-light, var(--color-accent-light));
-		flex-shrink: 0;
-	}
-
-	.title-bar__holon-name {
-		font-size: var(--font-size-sm, 0.875rem);
-		font-weight: var(--font-weight-semibold, 600);
-		color: var(--color-accent-light, var(--color-accent-light));
+	.page-header__space {
+		display: inline-block;
+		max-width: 100%;
+		margin-bottom: 0.125rem;
+		font-size: 0.75rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--color-accent-light);
+		text-decoration: none;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		vertical-align: bottom;
 	}
 
-	.title-bar__separator {
-		color: var(--color-text-muted, var(--color-text-muted));
-		font-size: var(--font-size-sm, 0.875rem);
+	.page-header__space:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 
-	.title-bar__page-title {
-		font-size: var(--font-size-sm, 0.875rem);
-		font-weight: var(--font-weight-medium, 500);
-		color: var(--color-text-primary, #ffffff);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+	.page-header__space:focus-visible,
+	.page-header__back:focus-visible {
+		outline: 2px solid var(--color-accent-light);
+		outline-offset: 2px;
+		border-radius: var(--radius-sm, 0.25rem);
 	}
 
-	.title-bar__actions {
+	.page-header__title {
+		margin: 0;
+		font-size: 1.45rem;
+		font-weight: 600;
+		line-height: 1.25;
+		color: var(--color-text-primary);
+	}
+
+	.page-header__sub {
+		margin: 0.15rem 0 0;
+		font-size: 0.875rem;
+		line-height: 1.45;
+		color: var(--color-text-secondary);
+		opacity: 0.8;
+	}
+
+	.page-header--compact .page-header__title {
+		font-size: 1.15rem;
+	}
+
+	.page-header__actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--spacing-1, 0.25rem);
+		gap: 0.5rem;
 		margin-left: auto;
-		flex-shrink: 0;
 	}
 
-	/* Compact toggle chips inside the title bar so two of them plus the
-	   breadcrumb fit on a single line. The global .toggle-chip has wider
-	   padding for stand-alone use; tighten it here. */
-	.title-bar__actions :global(.toggle-chip) {
+	.page-header__actions :global(.toggle-chip) {
 		padding: 0.25rem 0.5rem;
 		gap: 0.3rem;
 	}
 
-	/* Responsive adjustments */
-	@media (max-width: 768px) {
-		.title-bar {
-			height: var(--titlebar-height-compact, 32px);
-			padding: 0 var(--spacing-3, 0.75rem);
-			gap: var(--spacing-2, 0.5rem);
+	@media (max-width: 640px) {
+		.page-header {
+			padding-bottom: 0.75rem;
 		}
 
-		.title-bar__holon-name,
-		.title-bar__page-title {
-			font-size: var(--font-size-xs, 0.75rem);
+		.page-header__title {
+			font-size: 1.25rem;
 		}
 
-		/* Drop the labels: the icon + dot color carry the meaning, and the
-		   tooltip-style title attribute on the chip provides the full text
-		   on hover. Saves ~9rem horizontally for two chips. */
-		.title-bar__actions :global(.toggle-chip__label) {
+		/* Chips keep their icon + dot; the full text is in the tooltip. */
+		.page-header__actions :global(.toggle-chip__label) {
 			display: none;
-		}
-
-		.title-bar__actions :global(.toggle-chip) {
-			padding: 0.25rem 0.45rem;
-		}
-	}
-
-	@media (max-width: 480px) {
-		.title-bar__actions {
-			gap: 0.2rem;
 		}
 	}
 </style>

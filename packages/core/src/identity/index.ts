@@ -110,5 +110,19 @@ export {
   type ProfileMeta,
   type ProfileQueryHost,
 } from './profiles.js';
+export {
+  CHAT_NAME_SOURCE,
+  CHAT_PROFILE_RECHECK_MS,
+  chatNameParts,
+  chatProfileContent,
+  chatProfileDue,
+  chatProfileEvent,
+  chatProfileFingerprint,
+  planChatProfile,
+  type ChatNameParts,
+  type ChatProfileContent,
+  type ChatProfileInput,
+  type ChatProfilePlan,
+} from './chatProfile.js';
 export { publishProfile, type ProfilePatch, type ProfilePublishHost, type PublishProfileOptions } from './publish.js';
 export { createNameResolver, type NameResolver, type NameResolverOptions, type ResolverHost } from './resolver.js';

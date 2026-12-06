@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { deleteTaskWithCascade, readForwardSouls } from './deletion.js';
+import { canDeleteTask, deleteTaskWithCascade, readForwardSouls } from './deletion.js';
 import type { HoloSphere } from 'holosphere';
 
 interface MockOpts {
@@ -163,5 +163,25 @@ describe('deleteTaskWithCascade', () => {
 		expect(out.forwardsFound).toBe(3);
 		expect(out.forwardsDeleted).toBe(1);
 		expect(out.forwardsFailed).toBe(2);
+	});
+});
+
+describe('canDeleteTask', () => {
+	it('lets the initiator delete, matching numeric and string ids', () => {
+		expect(canDeleteTask({ initiator: { id: 42 } }, '42')).toBe(true);
+		expect(canDeleteTask({ initiator: { id: 'abc' } }, 'abc')).toBe(true);
+	});
+
+	it('lets an admin delete anyone\'s quest', () => {
+		expect(canDeleteTask({ initiator: { id: 'marco' } }, 'anna', { isAdmin: true })).toBe(true);
+		expect(canDeleteTask({}, 'anna', { isAdmin: true })).toBe(true);
+	});
+
+	it('refuses everyone else, a quest without initiator, and a missing quest', () => {
+		expect(canDeleteTask({ initiator: { id: 'marco' } }, 'anna')).toBe(false);
+		expect(canDeleteTask({ initiator: { id: 'marco' } }, 'anna', { isAdmin: false })).toBe(false);
+		expect(canDeleteTask({}, 'anna')).toBe(false);
+		expect(canDeleteTask({ initiator: { id: 'marco' } }, '')).toBe(false);
+		expect(canDeleteTask(null, 'marco', { isAdmin: true })).toBe(false);
 	});
 });

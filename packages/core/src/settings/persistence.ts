@@ -214,3 +214,32 @@ export async function saveSettings(
 ): Promise<void> {
   await holosphere.put(String(holonId), 'settings', settings);
 }
+
+/**
+ * Change some top-level fields of a holon's settings document and keep the
+ * rest. Shallow: a given key replaces that key's whole value; a key set to
+ * `null` is removed. `id` and `_`-prefixed metadata cannot be patched. The
+ * stored document is read as `readHolonSettings` finds it (its field clock
+ * rides along, so a removed key reads as removed) and written back under the
+ * holon's own key. Returns the document as written.
+ */
+export async function patchSettings(
+  holosphere: HoloSphere,
+  holonId: string,
+  patch: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new Error('patchSettings: patch must be an object');
+  }
+  const id = String(holonId);
+  const existing = ((await readHolonSettings(holosphere, id)) ?? {}) as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...existing };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'id' || key.startsWith('_')) continue;
+    if (value === null) delete next[key];
+    else if (value !== undefined) next[key] = value;
+  }
+  next.id = id;
+  await saveSettings(holosphere, id, next);
+  return next;
+}

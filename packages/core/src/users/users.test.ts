@@ -13,6 +13,7 @@ import {
   addUserNeeds,
   joinHolon,
   leaveHolon,
+  removeUserProfile,
   type TelegramUserLike,
   type UserDB,
   type UserProfile,
@@ -195,5 +196,35 @@ describe('getUsers', () => {
     await getUserProfile(db, { id: 2, username: 'bob' }, 'h1');
     const all = await getUsers(db, 'h1');
     expect(all.length).toBe(2);
+  });
+});
+
+describe('removeUserProfile', () => {
+  const seed = async () => {
+    const db = makeFakeDB();
+    await db.put('h', 'users', { id: 'a', username: 'ann' });
+    await db.put('h', 'users', { id: 'b', username: 'bob' });
+    await db.put('h', 'users', { id: 'c', username: 'cat' });
+    await db.put('h', 'settings', { id: 'h', admin: '@cat' });
+    return db;
+  };
+
+  it('lets a member remove their own profile', async () => {
+    const db = await seed();
+    expect(await removeUserProfile(db, 'h', 'a', { actorId: 'a' })).toEqual({ ok: true, removed: 'a', self: true });
+    expect(await db.get('h', 'users', 'a')).toBeNull();
+  });
+
+  it("refuses a member removing someone else's profile", async () => {
+    const db = await seed();
+    expect(await removeUserProfile(db, 'h', 'b', { actorId: 'a' })).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await db.get('h', 'users', 'b')).not.toBeNull();
+  });
+
+  it('lets an admin remove someone else, never the ambassador', async () => {
+    const db = await seed();
+    expect(await removeUserProfile(db, 'h', 'b', { actorId: 'a', isAdmin: true })).toMatchObject({ ok: true, self: false });
+    expect(await removeUserProfile(db, 'h', 'c', { actorId: 'a', isAdmin: true })).toEqual({ ok: false, reason: 'ambassador' });
+    expect(await removeUserProfile(db, 'h', 'zz', { actorId: 'a', isAdmin: true })).toEqual({ ok: false, reason: 'not_found' });
   });
 });

@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GroupHistories,
   HolosphereChatBindings,
-  HolosphereLinkCodes,
   MembershipSync,
   type ChatReply,
   type HostOutcome,
@@ -373,6 +372,62 @@ describe('WhatsAppUI — direct messages', () => {
     await t.ui.handleMessage(dm(`${OPERATOR_PN}@s.whatsapp.net`, 'hi'));
     expect(t.sent[0].text).toMatch(/groups/);
   });
+
+  it('a phone-only private chat links the LID key, or makes no code', async () => {
+    const store = memoryStore();
+    const mapped = setup({
+      extra: {
+        linkCodes: store,
+        linkSecret: 'secret',
+        lidForPhone: async () => '555@lid',
+      },
+    });
+    await mapped.ui.handleMessage(
+      dm('393339999999@s.whatsapp.net', '/linkcode')
+    );
+    const stored = [...store.data.values()].flatMap(m => [...m.values()]);
+    expect(stored).toEqual([
+      expect.objectContaining({ issuedBy: memberKey('555@lid') }),
+    ]);
+
+    const empty = memoryStore();
+    const unmapped = setup({
+      extra: {
+        linkCodes: empty,
+        linkSecret: 'secret',
+        lidForPhone: async () => null,
+      },
+    });
+    await unmapped.ui.handleMessage(
+      dm('393339999999@s.whatsapp.net', '/linkcode')
+    );
+    expect(unmapped.sent[0].text).toMatch(/group we share/);
+    expect(empty.data.size).toBe(0);
+  });
+
+  it('answers /linkcode from anyone — and nothing else', async () => {
+    const store = memoryStore();
+    const t = setup({ extra: { linkCodes: store, linkSecret: 'secret' } });
+    await t.ui.handleMessage(
+      dm('555@lid', '/linkcode', '393339999999@s.whatsapp.net')
+    );
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].jid).toBe('555@lid');
+    expect(t.sent[0].text).toMatch(/\/linkcode [A-Z2-9]{4}-[A-Z2-9]{4}/);
+    // the code is the LID's key (as in groups), and no phone number is stored
+    const stored = [...store.data.values()].flatMap(m => [...m.values()]);
+    expect(stored).toEqual([
+      expect.objectContaining({
+        scope: 'person',
+        issuedBy: memberKey('555@lid'),
+      }),
+    ]);
+    expect(JSON.stringify(stored)).not.toMatch(/393339999999|555@lid/);
+    // anything else from a stranger is still ignored
+    await t.ui.handleMessage(dm('555@lid', 'groups'));
+    expect(t.sent).toHaveLength(1);
+    expect(t.agent.reply).not.toHaveBeenCalled();
+  });
 });
 
 describe('WhatsAppUI — pictures', () => {
@@ -485,7 +540,10 @@ describe('WhatsAppUI — pictures', () => {
         },
       },
     });
-    expect(t.replies[0].pictures).toEqual([{ url: PIC }]);
+    // Hosted to keep, and handed to the agent to look at.
+    expect(t.replies[0].pictures).toEqual([
+      { url: PIC, image: { mediaType: 'image/jpeg', data: '/9j/4AAQAQI=' } },
+    ]);
   });
 
   it('tells the agent when a photo could not be stored', async () => {
@@ -530,7 +588,7 @@ describe('WhatsAppUI — safety follow-ups', () => {
         [adaKey, 'admin'],
       ]),
       extra: {
-        linkCodes: new HolosphereLinkCodes(memoryStore()),
+        linkCodes: memoryStore(),
         linkSecret: 'secret',
       },
     });
@@ -693,5 +751,87 @@ describe('WhatsAppUI — replies to voice notes, texts and task cards', () => {
     expect(t.replies[1].quoted).toEqual({ taskId: 't42' });
     expect(t.replies[1].pictures).toBeUndefined();
     expect(hostImage).not.toHaveBeenCalled();
+  });
+});
+
+describe('WhatsAppUI — posting unprompted (sendToGroup)', () => {
+  const G3 = '120363000000000003@g.us';
+  function withBot() {
+    const t = setup();
+    t.groups.set(
+      G3,
+      group(G3, 'Con il bot', [
+        [ADA, true],
+        [BOT_LID, false],
+      ])
+    );
+    return t;
+  }
+
+  it('posts text into a group the bot is in, quoting nothing', async () => {
+    const t = withBot();
+    expect(await t.ui.sendToGroup(G3, { text: '⏰ hi', images: [] })).toBe(
+      true
+    );
+    expect(t.sent).toEqual([{ jid: G3, text: '⏰ hi' }]);
+  });
+
+  it('sends pictures through the reply path', async () => {
+    const t = withBot();
+    expect(
+      await t.ui.sendToGroup(G3, {
+        text: 'board',
+        images: [{ kind: 'bytes', bytes: PNG_BYTES, type: 'image/png' }],
+      })
+    ).toBe(true);
+    expect(t.sent[0].image).toBeDefined();
+    expect(t.sent[0].caption).toBe('board');
+  });
+
+  it('refuses a group the bot is not in, an unknown group, and a direct chat', async () => {
+    const t = withBot();
+    expect(await t.ui.sendToGroup(G1, { text: 'x', images: [] })).toBe(false);
+    expect(
+      await t.ui.sendToGroup('120363000000000099@g.us', {
+        text: 'x',
+        images: [],
+      })
+    ).toBe(false);
+    expect(
+      await t.ui.sendToGroup('111@s.whatsapp.net', { text: 'x', images: [] })
+    ).toBe(false);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('a reply to a "starting now" post is about that task', async () => {
+    const t = withBot();
+    await t.ui.sendToGroup(G3, {
+      text: '▶️ Task starting now: *Fix the gate* (09:00)',
+      images: [],
+      cardOf: 't7',
+    });
+    await t.ui.handleMessage({
+      key: { remoteJid: G3, participant: ADA, id: 'r9' },
+      message: {
+        extendedTextMessage: {
+          text: 'done',
+          contextInfo: {
+            participant: `${BOT_PN}@s.whatsapp.net`,
+            stanzaId: 'out1',
+            quotedMessage: { conversation: '▶️ Task starting now' },
+          },
+        },
+      },
+    });
+    expect(t.replies[0].quoted).toEqual({ taskId: 't7' });
+  });
+
+  it('returns false when the socket refuses', async () => {
+    const t = withBot();
+    const ui = t.ui as unknown as { sock: SocketLike };
+    ui.sock.sendMessage = async () => {
+      throw new Error('offline');
+    };
+    expect(await t.ui.sendToGroup(G3, { text: 'x', images: [] })).toBe(false);
   });
 });

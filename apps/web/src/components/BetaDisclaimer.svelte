@@ -40,22 +40,26 @@
 {/if}
 
 <style>
+	/* A quiet notice in the app's own palette, not a warning stripe: it is
+	   information, and it should not out-shout the page under it. */
 	.beta-disclaimer {
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
 		padding: 0.5rem 1rem;
-		background: linear-gradient(90deg, #7c2d12 0%, #b45309 100%); /* orange-900 → amber-700 */
-		color: #fff7ed; /* orange-50 */
+		background: var(--color-accent-subtle);
+		color: var(--color-text-secondary);
 		font-size: 0.8125rem;
 		line-height: 1.3;
-		border-bottom: 1px solid #92400e; /* amber-800 */
+		border-bottom: 1px solid var(--color-border);
 	}
 
 	.beta-disclaimer__badge {
 		flex-shrink: 0;
 		padding: 0.125rem 0.5rem;
-		background: rgba(0, 0, 0, 0.25);
+		background: var(--color-accent-subtle);
+		color: var(--color-accent-light);
+		border: 1px solid var(--color-accent);
 		border-radius: 9999px;
 		font-size: 0.6875rem;
 		font-weight: 700;
@@ -70,18 +74,19 @@
 	.beta-disclaimer__dismiss {
 		flex-shrink: 0;
 		padding: 0.25rem 0.75rem;
-		background: rgba(255, 255, 255, 0.15);
-		color: #fff7ed;
-		border: 1px solid rgba(255, 255, 255, 0.25);
+		background: transparent;
+		color: var(--color-text-primary);
+		border: 1px solid var(--color-border-light);
 		border-radius: 0.375rem;
 		font-size: 0.75rem;
 		font-weight: 600;
 		cursor: pointer;
-		transition: background 0.15s ease;
+		transition: background 0.15s ease, border-color 0.15s ease;
 	}
 
 	.beta-disclaimer__dismiss:hover {
-		background: rgba(255, 255, 255, 0.25);
+		background: var(--color-bg-tertiary);
+		border-color: var(--color-accent);
 	}
 
 	@media (max-width: 640px) {

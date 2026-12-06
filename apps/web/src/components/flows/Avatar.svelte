@@ -52,7 +52,7 @@
   }
 
   .avatar.holon {
-    background: rgba(15, 118, 110, 0.25);
+    background: var(--color-accent-subtle);
     color: #5eead4;
     font-size: calc(var(--size) * 0.55);
   }

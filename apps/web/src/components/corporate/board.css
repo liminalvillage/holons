@@ -1,0 +1,342 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Shared look of the company boards (Shared purchases, Vouchers): the Stock
+ * board's recipe — one column, cards, sheets — scoped under .corp-board.
+ */
+.corp-board {
+  /* The app's own accent (Settings → Accent), not a board colour of its own. */
+  --corp-accent: var(--color-accent);
+  --corp-accent-soft: var(--color-accent-subtle);
+  padding: 0.9rem 1rem calc(5rem + env(safe-area-inset-bottom));
+  max-width: 52rem;
+  margin: 0 auto;
+  color: var(--color-text-primary);
+}
+@media (min-width: 640px) {
+  .corp-board {
+    padding: 1.2rem 1.5rem 5rem;
+  }
+}
+.corp-board h1 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+.corp-board h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.corp-board h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.corp-board .sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+.corp-board .tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin: 0 -0.25rem 1rem;
+  padding: 0.35rem 0.25rem;
+  background: var(--color-bg-primary);
+}
+.corp-board .empty {
+  margin: 0;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-size: 0.92rem;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl, 0.75rem);
+}
+.corp-board .section-label {
+  margin: 1.2rem 0 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.corp-board .cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+.corp-board .card {
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.25));
+  border-radius: var(--radius-xl, 0.75rem);
+  padding: 0.85rem 0.95rem;
+  background: var(--color-bg-secondary, transparent);
+}
+.corp-board .card-head {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.corp-board .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+.corp-board .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--corp-accent-soft);
+  color: var(--color-accent-light);
+}
+.corp-board .chip.warn {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+.corp-board .chip.muted {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-muted);
+}
+.corp-board .chip.bad {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+.corp-board .big {
+  font-size: 1.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.corp-board .num {
+  font-variant-numeric: tabular-nums;
+}
+.corp-board .stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.7rem 0 0.2rem;
+}
+.corp-board .stat {
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-lg, 0.5rem);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+}
+.corp-board .stat .k {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.corp-board .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+  align-items: center;
+}
+.corp-board * + .cards {
+  margin-top: 0.75rem;
+}
+.corp-board .owner-actions {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-border);
+}
+.corp-board .spacer {
+  flex: 1 1 auto;
+}
+.corp-board .ladder-legend {
+  margin: 0.8rem 0 0;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+.corp-board .inline {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.corp-sheet .field > input,
+.corp-sheet .field > select,
+.corp-sheet .field > textarea {
+  width: 100%;
+  min-width: 0;
+}
+.corp-board input,
+.corp-board select,
+.corp-sheet input,
+.corp-sheet select,
+.corp-sheet textarea {
+  min-height: 44px;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-lg, 0.5rem);
+  border: 1px solid var(--color-border-light);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: 0.95rem;
+}
+.corp-board input.qty {
+  width: 6.5rem;
+}
+.corp-board button,
+.corp-sheet button {
+  min-height: 44px;
+  padding: 0.45rem 0.95rem;
+  border-radius: var(--radius-lg, 0.5rem);
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.corp-board button:disabled,
+.corp-sheet button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.corp-board .primary,
+.corp-sheet .primary {
+  background: var(--corp-accent);
+  color: #fff;
+}
+.corp-board .primary:hover:not(:disabled),
+.corp-sheet .primary:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+.corp-board .ghost,
+.corp-sheet .ghost {
+  background: transparent;
+  color: var(--color-text-primary);
+  border-color: var(--color-border-light);
+}
+.corp-board .ghost:hover:not(:disabled),
+.corp-sheet .ghost:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+}
+.corp-board .danger:hover:not(:disabled),
+.corp-sheet .danger:hover:not(:disabled) {
+  background: var(--color-error-bg);
+}
+.corp-sheet .tier-row .ghost {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 44px;
+}
+.corp-board .danger,
+.corp-sheet .danger {
+  background: transparent;
+  color: var(--color-error);
+  border-color: var(--color-error);
+}
+.corp-board .error,
+.corp-sheet .error {
+  color: var(--color-error);
+  font-size: 0.85rem;
+  margin: 0.4rem 0 0;
+}
+.corp-board .note {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  margin: 0.6rem 0 0;
+}
+.corp-board table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+}
+.corp-board th,
+.corp-board td {
+  text-align: left;
+  padding: 0.35rem 0.3rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.corp-board td.r,
+.corp-board th.r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* Tier ladder: pooled quantity against the price breaks. */
+.corp-board .ladder {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-bg-tertiary);
+  margin: 1.9rem 0.5rem 1.7rem;
+}
+.corp-board .ladder .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--corp-accent);
+  transition: width 0.4s ease;
+}
+.corp-board .ladder .mark {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 18px;
+  background: var(--color-text-muted);
+}
+.corp-board .ladder .mark span {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.68rem;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+.corp-board .ladder .mark .q {
+  top: -1.15rem;
+}
+.corp-board .ladder .mark .p {
+  top: 1.25rem;
+}
+.corp-board .ladder .mark.hit {
+  background: var(--corp-accent);
+}
+.corp-board .ladder .mark.hit span {
+  color: var(--corp-accent);
+  font-weight: 700;
+}
+.corp-sheet .field {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.7rem;
+}
+.corp-sheet .field .k {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.corp-sheet .grid2 {
+  display: grid;
+  /* minmax(0,…) so a long <select> option cannot widen its column. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.6rem;
+}
+.corp-sheet .tier-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.45rem;
+  margin-bottom: 0.4rem;
+  align-items: center;
+}
+.corp-sheet .sub {
+  margin: 0 0 0.7rem;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
