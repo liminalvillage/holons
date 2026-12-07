@@ -1,6 +1,6 @@
 {
   "name": "@holons/core",
-  "version": "3.0.0-alpha.1",
+  "version": "3.0.0-alpha.2",
   "type": "module",
   "description": "Holons domain logic over HoloSphere — tasks, flows, federation, membership and the rest, the same meaning on every interface. UI-agnostic.",
   "author": "Roberto Valenti",
