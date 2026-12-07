@@ -616,6 +616,15 @@ export function holonSigner() {
     : null;
 }
 
+/**
+ * The holon key's secret (hex), for the in-process Holons tools the
+ * assistant runs (AIChat.ts) — the same key the bot writes with. Null before
+ * the instance exists.
+ */
+export function holonSecretKey() {
+  return projectionHost.privateKey ?? null;
+}
+
 /** Test seam: point the projection host at a fake instance (and, optionally, a trust cache). */
 export function setProjectionHostForTests(instance, trust = null) {
   projectionHost.instance = instance;

@@ -28,6 +28,7 @@ import { createShiftIdentityWire, createShiftWire } from '../shifts/wire.js';
 import { PROTOCOL_LENSES } from '../protocol/events.js';
 import { FLOW_CLAIMS_LENS } from '../flows/claims.js';
 import { FLOW_MINTS_LENS } from '../flows/mints.js';
+import { PREMIUM_LENS } from '../premium/grants.js';
 import { FLOW_RIGHTS_LENS } from '../flows/rights-log.js';
 import { GOVERNANCE_VOTES_LENS } from '../governance/votes.js';
 import type { ProjectionHook } from '../nostr/types.js';
@@ -50,6 +51,7 @@ export const APPEND_LENSES: readonly string[] = [
   FLOW_MINTS_LENS,
   FLOW_RIGHTS_LENS,
   GOVERNANCE_VOTES_LENS,
+  PREMIUM_LENS,
 ];
 
 /** Where the local store persists (see holosphere/STORE.md). */

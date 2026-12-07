@@ -24,10 +24,12 @@ import {
   ProactiveRunner,
   coreProactiveOps,
   type ChatKeys,
+  type PremiumGate,
   type ToolSource,
 } from '@holons/chat-ui';
 import {
   createBotHoloSphere,
+  createBotPremiumGate,
   type BotHoloSphere,
 } from '@holons/chat-ui/runtime';
 import { createHolon } from '@holons/core/holons';
@@ -170,6 +172,17 @@ export class WhatsAppBot {
         }),
       { dependencies: ['tools', 'histories'] }
     );
+    c.register(
+      'premium',
+      ({ holosphere }) =>
+        createBotPremiumGate({
+          hs: (holosphere as BotHoloSphere).hs,
+          chat: config.chat,
+          dashboardUrl: config.dashboardUrl,
+          log,
+        }),
+      { dependencies: ['holosphere'] }
+    );
     c.register('transcriber', () =>
       createTranscriber(config.stt, process.env.OPENAI_API_KEY, {
         ffmpeg: config.chat.ffmpeg,
@@ -202,6 +215,7 @@ export class WhatsAppBot {
           histories: deps.histories as GroupHistories,
           membership: deps.membership as MembershipSync,
           agent: deps.agent as SandboxAgent,
+          premium: deps.premium as PremiumGate,
           transcriber: deps.transcriber as Awaited<
             ReturnType<typeof createTranscriber>
           >,
@@ -240,6 +254,7 @@ export class WhatsAppBot {
           'histories',
           'membership',
           'agent',
+          'premium',
           'transcriber',
         ],
       }

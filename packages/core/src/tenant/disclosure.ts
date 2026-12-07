@@ -30,7 +30,7 @@ export const SHARED_TIER_PLAIN_LENSES: readonly string[] = Object.freeze([
   // never private (privacy/types NEVER_PRIVATE_LENSES)
   'settings', '_vault', '_members', '_check', 'users', 'federation', 'holons_registry', 'schemas', 'hubclaims', 'inviteredemptions', 'genes',
   // append-only logs (holosphere/factory APPEND_LENSES)
-  '_policy', '_checkpoints', 'flow_claims', 'flow_mints', 'flow_rights', 'governance_votes',
+  '_policy', '_checkpoints', 'flow_claims', 'flow_mints', 'flow_rights', 'governance_votes', 'premium_grants',
 ]);
 
 const CHANNEL_WORDS = { federation: 'federation', h3: 'scalespace', projections: 'public projections' } as const;
@@ -61,7 +61,7 @@ export function sharedTierDisclosure(tenant: TenantProfile): TierDisclosure | nu
       'Lenses that cannot be sealed because membership and authority are checked from them: settings (including the organization record and the team tree: names, descriptions, leads), members (the roster and roles), key vault (wrapped keys only), member profiles (names, avatars) and the protocol logs.',
       'The global holon registry: the name and purpose of the organization and of each team, in a public index anyone can list.',
       'Invite redemptions: the key of each person who accepted an invite and the name they chose (never the invite email or token).',
-      'Append-only logs: fund allocation claims, mints and rights, and governance votes, if those modules are used.',
+      'Append-only logs: fund allocation claims, mints and rights, and governance votes, if those modules are used; and AI premium grants (which holon has premium until when, and how it was paid — never card or account details).',
       'Protocol events published directly: group state and its name, join requests, and the recipient of direct messages.',
       'Traffic patterns: event sizes, timing and which keys connect.',
       ...(tenant.publication.federation

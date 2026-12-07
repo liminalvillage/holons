@@ -63,6 +63,13 @@ export {
 } from './chatSandbox.js';
 export { isDirectMessageAllowed, shouldRespondInGroup } from './gating.js';
 export {
+  createPremiumGate,
+  premiumLinks,
+  premiumStartParam,
+  type PremiumGate,
+  type PremiumGateOptions,
+} from './premium.js';
+export {
   MembershipSync,
   coreMembershipOps,
   type MembershipOps,

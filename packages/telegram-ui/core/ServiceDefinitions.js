@@ -32,6 +32,8 @@ import HolonDna from '../src/HolonDna.js';
 import FederationRequests from '../src/FederationRequests.js';
 import AppsPin from '../src/AppsPin.js';
 import Succession from '../src/Succession.js';
+import Premium from '../src/Premium.js';
+import AIChat from '../src/AIChat.js';
 import { linkHolons, unlinkHolons } from '../src/federationLinks.js';
 import { invalidateLinkedKeys } from '../src/createHoloSphere.js';
 import Roles from '../src/Roles.js';
@@ -314,6 +316,26 @@ export const serviceDefinitions = {
     },
     singleton: true,
     dependencies: ['telebot', 'database', 'signalManager'],
+  },
+
+  // AI premium (src/Premium.ts): /premium, Telegram Stars subscriptions,
+  // and the gate the assistant asks (AI_PREMIUM). Early, so the payment
+  // messages are seen before any text handler.
+  premium: {
+    factory: async ({ telebot, database }) =>
+      new Premium(telebot, database).init(),
+    singleton: true,
+    dependencies: ['telebot', 'database'],
+  },
+
+  // The assistant on demand (src/AIChat.ts): mention the bot in a group, or
+  // reply to it, and ask in plain words — the WhatsApp/Signal agent. Early,
+  // so a mention reaches it before modules that swallow every text.
+  aiChat: {
+    factory: async ({ telebot, database, premium }) =>
+      new AIChat(telebot, database, premium).init(),
+    singleton: true,
+    dependencies: ['telebot', 'database', 'premium'],
   },
 
   // UI (needs to be initialized early for other services)
@@ -706,6 +728,9 @@ export const postInitHooks = {
     }
     if (typeof settings.setHolonDnaInstance === 'function') {
       settings.setHolonDnaInstance(await container.get('holonDna'));
+    }
+    if (typeof settings.setPremiumInstance === 'function') {
+      settings.setPremiumInstance(await container.get('premium'));
     }
   },
 };

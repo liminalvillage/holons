@@ -18,7 +18,10 @@ import {
   type Log,
   type ToolSource,
 } from '@holons/chat-ui';
-import { createBotHoloSphere } from '@holons/chat-ui/runtime';
+import {
+  createBotHoloSphere,
+  createBotPremiumGate,
+} from '@holons/chat-ui/runtime';
 import { createHolon } from '@holons/core/holons';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { resolveMediaServers } from '@holons/core/media';
@@ -114,6 +117,12 @@ export class SignalBot {
         autoAttachPictures: config.chat.autoAttachPictures,
         boards: config.chat.boards,
         media: { servers },
+        log,
+      }),
+      premium: await createBotPremiumGate({
+        hs: bot.hs,
+        chat: config.chat,
+        dashboardUrl: config.dashboardUrl,
         log,
       }),
       createHolon: async name =>

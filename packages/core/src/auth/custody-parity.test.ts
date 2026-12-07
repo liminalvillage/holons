@@ -153,7 +153,7 @@ describe('service subjects', () => {
     expect(custodialDerivationMessage({ provider: 'service', subject: 'shift-coordinator' })).toBe(
       'holons-identity-v1:service:shift-coordinator',
     );
-    expect([...SERVICE_KEY_NAMES].sort()).toEqual(['identity-provider', 'shift-coordinator']);
+    expect([...SERVICE_KEY_NAMES].sort()).toEqual(['billing', 'identity-provider', 'shift-coordinator']);
   });
 
   it('accept only the named service keys', () => {

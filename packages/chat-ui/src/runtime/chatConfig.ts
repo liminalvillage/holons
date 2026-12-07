@@ -12,6 +12,7 @@ import {
   LINK_CODE_TTL_MS,
   type AutoFoundPolicy,
 } from '@holons/core/sandbox';
+import { premiumMode, type PremiumMode } from '@holons/core/premium';
 import { HISTORY_TTL_MS, MAX_HISTORY_MESSAGES } from '../history.js';
 
 function flag(raw: string | undefined, fallback: boolean): boolean {
@@ -82,6 +83,15 @@ export interface ChatConfig {
    * (their `users` record and their own kind 0). Default on.
    */
   readonly publishProfiles: boolean;
+  /**
+   * AI_PREMIUM: 'required' = plain-language turns need the holon to have AI
+   * premium (`@holons/core/premium`); off (default) = every bound group.
+   */
+  readonly premium: PremiumMode;
+  /** PREMIUM_PRICE_TEXT: the price as people read it ("250 Stars or €5 a month"). */
+  readonly premiumPrice: string | null;
+  /** PREMIUM_WEB_URL: the web app whose `/<holon>/premium` page takes cards (default: the dashboard). */
+  readonly premiumWebUrl: string | null;
 }
 
 export function loadChatConfig(
@@ -115,5 +125,8 @@ export function loadChatConfig(
     reminderGraceMs: num(env.CHAT_REMINDER_GRACE_HOURS, 24, 0) * 3600000,
     telegramBot: env.CHAT_TELEGRAM_BOT?.trim().replace(/^@/, '') || null,
     publishProfiles: flag(env.CHAT_PUBLISH_PROFILES, true),
+    premium: premiumMode(env.AI_PREMIUM),
+    premiumPrice: env.PREMIUM_PRICE_TEXT?.trim() || null,
+    premiumWebUrl: env.PREMIUM_WEB_URL?.trim() || null,
   };
 }

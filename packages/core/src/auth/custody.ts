@@ -36,6 +36,7 @@ import {
   IDENTITY_DERIVATION_PREFIX,
   IDENTITY_PROVIDER_CONTEXT,
   SHIFT_COORDINATOR_CONTEXT,
+  BILLING_CONTEXT,
   SIGNAL_MEMBER_CONTEXT,
   WHATSAPP_MEMBER_CONTEXT,
   type DerivedNostrKey,
@@ -62,18 +63,19 @@ export interface CustodialSubject {
 
 /**
  * Deployment-level keys the same custody key produces: the identity provider
- * (author of kind-31926 attestations) and the shift coordinator (author of
- * kind-31923 occurrences).
+ * (author of kind-31926 attestations), the shift coordinator (author of
+ * kind-31923 occurrences) and billing (author of AI premium grants).
  */
-export type ServiceKeyName = 'identity-provider' | 'shift-coordinator';
+export type ServiceKeyName = 'identity-provider' | 'shift-coordinator' | 'billing';
 
 // FROZEN contexts, shared with derive.ts so both spellings stay one string.
 const SERVICE_KEY_CONTEXTS: ReadonlyMap<string, string> = new Map<ServiceKeyName, string>([
   ['identity-provider', IDENTITY_PROVIDER_CONTEXT],
   ['shift-coordinator', SHIFT_COORDINATOR_CONTEXT],
+  ['billing', BILLING_CONTEXT],
 ]);
 
-export const SERVICE_KEY_NAMES: readonly ServiceKeyName[] = ['identity-provider', 'shift-coordinator'];
+export const SERVICE_KEY_NAMES: readonly ServiceKeyName[] = ['identity-provider', 'shift-coordinator', 'billing'];
 
 /**
  * A service key as a derivation subject. Deliberately NOT a

@@ -11,6 +11,7 @@ export { getOrCreateKey, loadKey, saveKey } from './keyStorage.js';
 export { createLog } from './logger.js';
 export { errorMessage, setupGlobalErrorHandlers } from './errorHandler.js';
 export { loadChatConfig, parseIdList, type ChatConfig } from './chatConfig.js';
+export { createBotPremiumGate } from './premium.js';
 
 /** Read a boolean env flag (`0/false/no/off` = false; empty = fallback). */
 export function envFlag(raw: string | undefined, fallback: boolean): boolean {

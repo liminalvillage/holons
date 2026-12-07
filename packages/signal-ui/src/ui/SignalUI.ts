@@ -46,6 +46,7 @@ import {
   type Log,
   type MediaFetchOptions,
   type MembershipSync,
+  type PremiumGate,
   type ReplyInput,
   type Transcriber,
 } from '@holons/chat-ui';
@@ -100,6 +101,8 @@ export interface SignalUIDeps {
   histories: GroupHistories;
   membership: MembershipSync;
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
+  /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
+  premium?: PremiumGate;
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
   /** Host a received photo (Blossom); off when absent. */
@@ -147,6 +150,7 @@ export class SignalUI {
       histories: deps.histories,
       membership: deps.membership,
       agent: deps.agent,
+      ...(deps.premium ? { premium: deps.premium } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });

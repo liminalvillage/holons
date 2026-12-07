@@ -197,6 +197,8 @@ export default class Settings {
     this.keys = null;
     this.joinRequests = null;
     this.holonDna = null;
+    /** AI premium, for `/start premium_<holon>` (set by the container). */
+    this.premium = null;
 
     this._settingsCache = new Map();
     this._cacheTTL = 60 * 1000;
@@ -323,6 +325,15 @@ export default class Settings {
         }
         if (onboard && chatType === 'private' && this.joinRequests) {
           await this.joinRequests.askFromTelegram(ctx, onboard[1]);
+          return;
+        }
+        if (
+          payload &&
+          payload.startsWith('premium_') &&
+          chatType === 'private' &&
+          this.premium
+        ) {
+          await this.premium.startDeepLink(ctx, payload.slice('premium_'.length));
           return;
         }
         if (payload && payload.startsWith('join_') && chatType === 'private') {
@@ -2836,6 +2847,11 @@ export default class Settings {
   /** The DNA service walks `/start onboard_<holon>[_<hash16>]` deep links. */
   setHolonDnaInstance(holonDna) {
     this.holonDna = holonDna;
+  }
+
+  /** AI premium answers `/start premium_<holon>` (the WhatsApp/Signal bots' Subscribe link). */
+  setPremiumInstance(premium) {
+    this.premium = premium;
   }
 
   setHolonsInstance(holonsInstance) {

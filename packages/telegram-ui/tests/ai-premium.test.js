@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The assistant on demand (src/AIChat.ts) and AI premium on Telegram
+// (src/Premium.ts): who is addressed, the premium gate before any AI turn,
+// and a Stars payment becoming a billing-key grant.
+
+import { describe, it, expect, vi } from 'vitest';
+import { createSecretCustody } from '@holons/core/auth';
+import { createHoloSphere } from '@holons/core/holosphere';
+import {
+  billingSigner,
+  createPremiumChecker,
+  starsPayload,
+  readPremium,
+} from '@holons/core/premium';
+import {
+  isAddressedToBot,
+  isCommandText,
+  textWithoutBotMention,
+} from '../src/aiAddressing.ts';
+import AIChat from '../src/AIChat.ts';
+import Premium from '../src/Premium.ts';
+
+const BOT = { id: 999, username: 'HolonsBot' };
+const GROUP = -100123;
+
+const mention = (text, extra = {}) => ({
+  text,
+  entities: [{ type: 'mention', offset: text.indexOf('@'), length: 10 }],
+  from: { id: 7, first_name: 'Ada' },
+  ...extra,
+});
+
+describe('addressing', () => {
+  it('a mention or a reply to the bot addresses it; commands never do', () => {
+    expect(isAddressedToBot(mention('@HolonsBot add a task'), BOT)).toBe(true);
+    expect(isAddressedToBot(mention('@holonsbot add a task'), BOT)).toBe(true);
+    expect(
+      isAddressedToBot(
+        {
+          text: 'and milk',
+          reply_to_message: { from: { id: 999 } },
+          from: { id: 7 },
+        },
+        BOT
+      )
+    ).toBe(true);
+    expect(isAddressedToBot({ text: 'hello all', from: { id: 7 } }, BOT)).toBe(
+      false
+    );
+    expect(
+      isAddressedToBot(
+        {
+          text: '@OtherBot hi',
+          entities: [{ type: 'mention', offset: 0, length: 9 }],
+          from: { id: 7 },
+        },
+        BOT
+      )
+    ).toBe(false);
+    expect(isAddressedToBot(mention('/task @HolonsBot fix'), BOT)).toBe(false);
+    expect(
+      isAddressedToBot(
+        mention('@HolonsBot hi', { from: { id: 5, is_bot: true } }),
+        BOT
+      )
+    ).toBe(false);
+    expect(
+      isAddressedToBot(
+        {
+          text: 'Holons do this',
+          entities: [
+            { type: 'text_mention', offset: 0, length: 6, user: { id: 999 } },
+          ],
+          from: { id: 7 },
+        },
+        BOT
+      )
+    ).toBe(true);
+  });
+
+  it('strips the mention', () => {
+    expect(textWithoutBotMention(mention('@HolonsBot, add a task'), BOT)).toBe(
+      'add a task'
+    );
+    expect(
+      textWithoutBotMention(mention('please @HolonsBot add milk'), BOT)
+    ).toBe('please add milk');
+    expect(isCommandText('/premium@HolonsBot')).toBe(true);
+    expect(isCommandText('/ not a command')).toBe(false);
+  });
+});
+
+function fakeBot() {
+  const handlers = { command: {}, on: {} };
+  const telegram = {
+    callApi: vi.fn(async () => 'https://t.me/$invoice'),
+    sendMessage: vi.fn(async () => ({})),
+    getChatMember: vi.fn(async () => ({ status: 'member' })),
+  };
+  return {
+    telegram,
+    handlers,
+    command: (name, fn) => (handlers.command[name] = fn),
+    on: (ev, fn) => (handlers.on[ev] = handlers.on[ev] ?? []).push(fn),
+  };
+}
+
+function groupCtx(bot, text, extra = {}) {
+  return {
+    chat: { id: GROUP, type: 'supergroup', title: 'Orto' },
+    from: { id: 7, first_name: 'Ada' },
+    botInfo: BOT,
+    message: { message_id: 55, ...mention(text), ...extra },
+    telegram: bot.telegram,
+    reply: vi.fn(async () => ({})),
+    replyWithPhoto: vi.fn(async () => ({})),
+    replyWithMediaGroup: vi.fn(async () => ({})),
+    sendChatAction: vi.fn(async () => true),
+  };
+}
+
+async function setup({ mode = 'required' } = {}) {
+  const hs = createHoloSphere({
+    appName: 'tg-premium-test',
+    store: { adapter: 'memory' },
+  });
+  const signer = await billingSigner(
+    createSecretCustody({ secret: 'tg-premium-secret' })
+  );
+  const bot = fakeBot();
+  const premium = await new Premium(bot, hs, {
+    env: {
+      AI_PREMIUM: mode,
+      PREMIUM_STARS: '300',
+      DASHBOARD_ADDRESS: 'https://dash.example',
+    },
+    signer,
+    authorities: [signer.pubkey],
+    checker: createPremiumChecker(hs, {
+      mode,
+      authorities: [signer.pubkey],
+      ttlMs: 0,
+    }),
+  }).init();
+  const agent = {
+    reply: vi.fn(async input => ({ text: `done: ${input.text}`, images: [] })),
+  };
+  const ai = await new AIChat(bot, hs, premium, {
+    agent,
+    memberPubkey: id => `pub-${id}`,
+  }).init();
+  return { hs, signer, bot, premium, ai, agent };
+}
+
+describe('AIChat', () => {
+  it('without premium it offers the Stars subscription instead of the agent (once per window)', async () => {
+    const t = await setup();
+    const ctx = groupCtx(t.bot, '@HolonsBot add a task');
+    expect(t.ai.isForMe(ctx)).toBe(true);
+    await t.ai.handle(ctx);
+    expect(t.agent.reply).not.toHaveBeenCalled();
+    expect(ctx.reply).toHaveBeenCalledTimes(1);
+    const [text, extra] = ctx.reply.mock.calls[0];
+    expect(text).toContain('AI premium (300 Stars a month)');
+    const urls = extra.reply_markup.inline_keyboard.flat().map(b => b.url);
+    expect(urls).toEqual([
+      'https://t.me/$invoice',
+      `https://dash.example/${GROUP}/premium`,
+    ]);
+    const invoice = t.bot.telegram.callApi.mock.calls[0];
+    expect(invoice[0]).toBe('createInvoiceLink');
+    expect(invoice[1]).toMatchObject({
+      currency: 'XTR',
+      payload: starsPayload(String(GROUP)),
+      subscription_period: 2592000,
+      prices: [{ amount: 300 }],
+    });
+    const again = groupCtx(t.bot, '@HolonsBot add a task');
+    await t.ai.handle(again);
+    expect(again.reply).not.toHaveBeenCalled();
+  });
+
+  it('with premium it runs the agent as the sender, pinned to the group', async () => {
+    const t = await setup();
+    await t.premium.gate.grant(String(GROUP), 30, 'operator:test');
+    const ctx = groupCtx(t.bot, '@HolonsBot add a task to fix the gate');
+    await t.ai.handle(ctx);
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    expect(t.agent.reply.mock.calls[0][0]).toMatchObject({
+      chatId: String(GROUP),
+      holonId: String(GROUP),
+      holonName: 'Orto',
+      actor: { id: 'pub-7', name: 'Ada', isAdmin: false },
+      text: 'add a task to fix the gate',
+    });
+    expect(ctx.reply).toHaveBeenCalledWith(
+      'done: add a task to fix the gate',
+      expect.objectContaining({ reply_to_message_id: 55 })
+    );
+  });
+
+  it('with AI_PREMIUM off every group gets the agent', async () => {
+    const t = await setup({ mode: 'off' });
+    await t.ai.handle(groupCtx(t.bot, '@HolonsBot hi there'));
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores private chats, scenes and plain group chatter', async () => {
+    const t = await setup();
+    expect(
+      t.ai.isForMe({
+        ...groupCtx(t.bot, '@HolonsBot hi'),
+        chat: { id: 7, type: 'private' },
+      })
+    ).toBe(false);
+    expect(
+      t.ai.isForMe({
+        ...groupCtx(t.bot, '@HolonsBot hi'),
+        scene: { current: { id: 'x' } },
+      })
+    ).toBe(false);
+    expect(
+      t.ai.isForMe(groupCtx(t.bot, 'no mention here', { entities: [] }))
+    ).toBe(false);
+  });
+});
+
+describe('Premium (Stars)', () => {
+  it('accepts only our invoices at pre-checkout', async () => {
+    const t = await setup();
+    const [handler] = t.bot.handlers.on.pre_checkout_query;
+    const ok = {
+      preCheckoutQuery: {
+        currency: 'XTR',
+        invoice_payload: starsPayload('-1'),
+      },
+      answerPreCheckoutQuery: vi.fn(async () => true),
+    };
+    await handler(ok);
+    expect(ok.answerPreCheckoutQuery).toHaveBeenCalledWith(true, undefined);
+    const bad = {
+      preCheckoutQuery: { currency: 'XTR', invoice_payload: 'other' },
+      answerPreCheckoutQuery: vi.fn(async () => true),
+    };
+    await handler(bad);
+    expect(bad.answerPreCheckoutQuery.mock.calls[0][0]).toBe(false);
+  });
+
+  it('a successful payment grants the holon, once per charge, and tells the group', async () => {
+    const t = await setup();
+    const [onMessage] = t.bot.handlers.on.message;
+    const paid = () => ({
+      chat: { id: 7, type: 'private' },
+      from: { id: 7, first_name: 'Ada' },
+      reply: vi.fn(async () => ({})),
+      message: {
+        successful_payment: {
+          currency: 'XTR',
+          total_amount: 300,
+          invoice_payload: starsPayload(String(GROUP)),
+          telegram_payment_charge_id: 'charge-1',
+          subscription_expiration_date:
+            Math.floor(Date.now() / 1000) + 30 * 86400,
+          is_recurring: true,
+        },
+      },
+    });
+    const first = paid();
+    await onMessage(first, async () => {});
+    expect(first.reply.mock.calls[0][0]).toContain('AI premium is on until');
+    expect(t.bot.telegram.sendMessage).toHaveBeenCalledWith(
+      String(GROUP),
+      expect.stringContaining('Ada subscribed this group')
+    );
+    const status = await readPremium(t.hs, String(GROUP), [t.signer.pubkey]);
+    expect(status.active).toBe(true);
+    expect(status.grants).toHaveLength(1);
+    // Telegram re-sends the update: still one grant.
+    await onMessage(paid(), async () => {});
+    expect(
+      (await readPremium(t.hs, String(GROUP), [t.signer.pubkey])).grants
+    ).toHaveLength(1);
+    expect(await t.premium.gate.allowed(String(GROUP))).toBe(true);
+  });
+
+  it('other messages pass through', async () => {
+    const t = await setup();
+    const [onMessage] = t.bot.handlers.on.message;
+    const next = vi.fn(async () => {});
+    await onMessage({ message: { text: 'hi' } }, next);
+    expect(next).toHaveBeenCalled();
+  });
+});

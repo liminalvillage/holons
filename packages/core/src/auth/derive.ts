@@ -128,6 +128,15 @@ export function deriveShiftCoordinatorKey(derivationSecret: string): DerivedNost
 }
 
 /**
+ * Context for the service-level billing key — the author of AI premium
+ * grants (`@holons/core/premium`). Every server holding the custody key (the
+ * bots, the web server's Stripe webhook) derives the same key, so a grant
+ * written by one is honoured by all, and a holon ambassador cannot write
+ * one. Frozen: changing it voids every grant ever written.
+ */
+export const BILLING_CONTEXT = 'service:billing';
+
+/**
  * Context prefix for WhatsApp member keys (`custodialDerivationMessage`,
  * provider `whatsapp`). Frozen: changing it rotates the key of every member
  * a WhatsApp group ever seated.

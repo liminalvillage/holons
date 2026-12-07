@@ -44,6 +44,7 @@ import {
   type MediaFetchOptions,
   type MembershipSync,
   type QuotedContext,
+  type PremiumGate,
   type ReplyInput,
   type Transcriber,
 } from '@holons/chat-ui';
@@ -135,6 +136,8 @@ export interface WhatsAppUIDeps {
   histories: GroupHistories;
   membership: MembershipSync;
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
+  /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
+  premium?: PremiumGate;
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
@@ -178,6 +181,7 @@ export class WhatsAppUI {
       histories: deps.histories,
       membership: deps.membership,
       agent: deps.agent,
+      ...(deps.premium ? { premium: deps.premium } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });

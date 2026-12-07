@@ -22,6 +22,10 @@
  * - voice notes transcribed (or the member asked for text), photos hosted
  * - the agent turn as the sender, pinned to the bound holon, with a
  *   membership re-check before any write
+ * - AI premium (`@holons/core/premium`, gate in ./premium.ts): plain-language
+ *   turns need the holon to have premium when the deployment asks for it
+ *   (AI_PREMIUM=required); commands stay free; `/premium` says where to
+ *   subscribe; operators comp or revoke from their DMs
  * - the operator DM surface: list groups, found or link a holon for one
  *
  * Transports keep what is theirs: ids, gating (what "addressed" means),
@@ -57,6 +61,7 @@ import type { ChatBindingStore } from './bindings.js';
 import type { GroupHistories } from './history.js';
 import { textReply, type ChatReply } from './media/reply.js';
 import type { MembershipSync } from './membership.js';
+import type { PremiumGate } from './premium.js';
 import type { Log, SandboxActor } from './types.js';
 
 /** A group the bot is in, as the operator surface lists it. */
@@ -100,6 +105,8 @@ export interface ChatSandboxDeps {
   ) => Promise<boolean>;
   /** The groups the bot is in (for the operator surface). */
   listChats?: () => Promise<KnownChat[]>;
+  /** AI premium; absent = every bound group gets plain-language turns. */
+  premium?: PremiumGate;
   now?: () => number;
   log?: Log;
 }
@@ -145,6 +152,9 @@ export function isLinkCodeCommand(text: string): boolean {
   return /^[/!]linkcode(?:\s|$)/i.test(String(text ?? '').trim());
 }
 
+/** A group without premium hears the offer at most once per window. */
+const PREMIUM_OFFER_WINDOW_MS = 10 * 60 * 1000;
+
 function idsOf(p: ChatParticipant): string[] {
   return [p.id, ...(p.aliases ?? [])];
 }
@@ -154,6 +164,8 @@ export class ChatSandbox {
   private readonly creating = new Map<string, Promise<ChatBinding | null>>();
   /** Unbound groups already told how to get linked (once per process). */
   private readonly toldUnbound = new Set<string>();
+  /** When each group was last told about premium (one offer per window). */
+  private readonly offered = new Map<string, number>();
   private readonly b: (s: string) => string;
   private readonly policy: AutoFoundPolicy;
   private readonly now: () => number;
@@ -233,7 +245,10 @@ export class ChatSandbox {
       'Send a photo with your request (or reply to one) to add it to something.\n' +
       `Commands: ${b('/holon')} shows this group's holon · ${b('/link <holon id>')} binds the group to an existing holon (group admin who is also an admin of that holon) · ` +
       `${b('/linkcode')} gives a one-time code to link this holon's group on another app, ${b('/linkcode <code>')} uses it there (group admin) · ` +
-      `${b('/linkcode me')} sends you a private code that links your ${this.deps.surface} account to your Telegram account, so both count as you.`
+      `${b('/linkcode me')} sends you a private code that links your ${this.deps.surface} account to your Telegram account, so both count as you` +
+      (this.deps.premium
+        ? ` · ${b('/premium')} shows this group's AI premium and where to subscribe.`
+        : '.')
     );
   }
 
@@ -269,6 +284,18 @@ export class ChatSandbox {
       return textReply(this.unboundText());
     }
     this.syncOnce(binding, turn.participants);
+
+    // Premium before any paid work (speech to text, the model).
+    if (
+      this.deps.premium &&
+      !(await this.deps.premium.allowed(binding.holonId))
+    ) {
+      const last = this.offered.get(turn.chatId);
+      if (last !== undefined && this.now() - last < PREMIUM_OFFER_WINDOW_MS)
+        return null;
+      this.offered.set(turn.chatId, this.now());
+      return textReply(this.deps.premium.offer(binding.holonId));
+    }
 
     const audio = turn.audio ? await turn.audio() : [];
     let text = turn.text;
@@ -332,6 +359,13 @@ export class ChatSandbox {
         : 'This group is not bound to a holon yet.';
     }
     if (name === 'link') return this.link(turn, arg);
+    if (name === 'premium') {
+      const binding = await this.deps.bindings.get(turn.chatId);
+      if (!binding) return this.unboundText();
+      if (!this.deps.premium)
+        return 'AI premium is not required here: mention me and ask in plain words.';
+      return this.deps.premium.describe(binding.holonId);
+    }
     if (name === 'linkcode') {
       if (!arg) return this.issueGroupCode(turn);
       if (/^me$/i.test(arg))
@@ -745,6 +779,41 @@ export class ChatSandbox {
       );
       return `Groups (${lines.length}):\n${lines.join('\n')}\nUse ${this.b('create <n>')} or ${this.b('link <n> <holon id>')}.`;
     }
+    if (cmd === 'premium' || cmd === 'unpremium') {
+      const premium = this.deps.premium;
+      if (!premium?.grant || !premium.revoke)
+        return 'Premium cannot be granted from this bot (no billing key: NOSTR_DERIVATION_SECRET).';
+      const chats = await this.chats();
+      const n = Number(rest[0]);
+      const chat = Number.isInteger(n) && n >= 1 ? chats[n - 1] : undefined;
+      if (!chat?.binding)
+        return `Which linked group? Send ${this.b('groups')} for the numbers.`;
+      const holonId = chat.binding.holonId;
+      if (cmd === 'unpremium') {
+        const ended = await premium.revoke(
+          holonId,
+          `operator:${this.deps.provider}`
+        );
+        return ended
+          ? `Ended AI premium for ${chat.chatName || 'that group'}.`
+          : `${chat.chatName || 'That group'} had no premium to end.`;
+      }
+      const arg = (rest[1] ?? 'forever').toLowerCase();
+      const days = arg === 'forever' ? null : Number(arg);
+      if (
+        days !== null &&
+        !(Number.isInteger(days) && days > 0 && days <= 3650)
+      )
+        return `Days must be a whole number (1–3650) or ${this.b('forever')}.`;
+      const status = await premium.grant(
+        holonId,
+        days,
+        `operator:${this.deps.provider}`
+      );
+      return status.active
+        ? `${chat.chatName || 'That group'} has AI premium ${status.until ? `until ${new Date(status.until).toISOString().slice(0, 10)}` : 'with no end date'}.`
+        : 'Granted, but I cannot read it back yet. Check again in a minute.';
+    }
     if (cmd === 'create' || cmd === 'link') {
       const chats = await this.chats();
       const n = Number(rest[0]);
@@ -772,7 +841,10 @@ export class ChatSandbox {
     }
     return (
       `Holons bot admin. Commands: ${this.b('groups')} — groups and their holons · ` +
-      `${this.b('create <n>')} — found a holon for group n · ${this.b('link <n> <holon id>')} — bind group n to an existing holon.`
+      `${this.b('create <n>')} — found a holon for group n · ${this.b('link <n> <holon id>')} — bind group n to an existing holon` +
+      (this.deps.premium?.grant
+        ? ` · ${this.b('premium <n> [days|forever]')} — comp AI premium · ${this.b('unpremium <n>')} — end it.`
+        : '.')
     );
   }
 }

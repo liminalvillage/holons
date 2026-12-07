@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./testing": "./src/testing.ts",
     "./runtime": "./src/runtime/index.ts",
-    "./questCard": "./src/render/questCard.ts"
+    "./questCard": "./src/render/questCard.ts",
+    "./premium": "./src/premium.ts"
   },
   "scripts": {
     "typecheck": "tsc -p . --noEmit",
