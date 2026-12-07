@@ -78,11 +78,18 @@ async function catchUp(hs: HoloSphere): Promise<void> {
   }
 }
 
-/** A quest becomes a VEVENT only once it is scheduled. */
+/**
+ * A quest becomes a VEVENT only once it is scheduled. An event shared from
+ * someone's own calendar (a `calendarLink` object on it) is left out, so a
+ * calendar that subscribes to the feed never gets its own events back twice.
+ */
 function toEvents(quests: unknown[]): HolonEvent[] {
   return (quests ?? [])
     .filter((q): q is Record<string, any> => !!q && typeof q === "object")
     .filter((q) => !!q.when)
+    .filter(
+      (q) => !(typeof q.calendarLink === "object" && q.calendarLink !== null),
+    )
     .map((q) => ({
       id: String(q.id ?? q.title ?? ""),
       title: String(q.title ?? "Untitled"),
