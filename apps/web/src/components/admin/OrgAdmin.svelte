@@ -84,6 +84,26 @@
     }
   }
 
+  // The disclosure sits behind an info button in the header; it closes on
+  // Escape or a press outside it.
+  let relayOpen = $state(false);
+  let relayEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    if (!relayOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (relayEl && !relayEl.contains(e.target as Node)) relayOpen = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") relayOpen = false;
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  });
+
   let org = $state<Organization | null>(null);
   let rank = $state<RbacRole | null>(null);
   let members = $state<OrgMember[]>([]);
@@ -261,7 +281,38 @@
     <header class="head card">
       <div>
         <h2>{org.name}</h2>
-        <p class="muted">/{org.slug} · plan {org.plan} · your role: <strong>{rank ?? "none"}</strong></p>
+        <div class="muted meta">
+          /{org.slug} · plan {org.plan} · your role: <strong>{rank ?? "none"}</strong>
+          {#if tenant?.disclosure}
+            <span class="relay" bind:this={relayEl}>
+              ·
+              <button
+                type="button"
+                class="relay-btn"
+                aria-expanded={relayOpen}
+                aria-controls="relay-info"
+                onclick={() => (relayOpen = !relayOpen)}
+              >
+                Shared relay
+                <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                  <circle cx="10" cy="10" r="8.25" fill="none" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M10 9v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  <circle cx="10" cy="6.2" r="1" fill="currentColor" />
+                </svg>
+              </button>
+              {#if relayOpen}
+                <div id="relay-info" class="relay-pop" role="region" aria-label="Shared relay: what is encrypted, what is public">
+                  <h3>Shared relay: what is encrypted, what is public</h3>
+                  <p>{tenant.disclosure.summary}</p>
+                  <h4>Encrypted</h4>
+                  <ul>{#each tenant.disclosure.encrypted as line (line)}<li>{line}</li>{/each}</ul>
+                  <h4>Visible on the shared relay</h4>
+                  <ul>{#each tenant.disclosure.visible as line (line)}<li>{line}</li>{/each}</ul>
+                </div>
+              {/if}
+            </span>
+          {/if}
+        </div>
       </div>
       {#if steward}
         <form class="row" onsubmit={(e) => { e.preventDefault(); rename(); }}>
@@ -274,17 +325,6 @@
     <nav class="tabs" aria-label="Admin sections">
       <PillSwitch options={TABS} value={tab} onChange={(id) => (tab = id as Tab)} label="Admin sections" stretch />
     </nav>
-
-    {#if tenant?.disclosure}
-      <section class="card disclosure" aria-label="Shared relay disclosure">
-        <h2>Shared relay: what is encrypted, what is public</h2>
-        <p class="muted">{tenant.disclosure.summary}</p>
-        <h3>Encrypted</h3>
-        <ul>{#each tenant.disclosure.encrypted as line (line)}<li>{line}</li>{/each}</ul>
-        <h3>Visible on the shared relay</h3>
-        <ul>{#each tenant.disclosure.visible as line (line)}<li>{line}</li>{/each}</ul>
-      </section>
-    {/if}
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if notice}<p class="notice" role="status">{notice}</p>{/if}
@@ -448,6 +488,17 @@
   .team-name { font-weight: 600; }
   .modules { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
   .modules label { display: flex; gap: 0.5rem; align-items: center; min-height: 44px; }
+  .head { overflow: visible; position: relative; z-index: 20; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+  .relay { position: relative; display: inline-flex; align-items: center; gap: 0.25rem; }
+  .relay-btn { display: inline-flex; align-items: center; gap: 0.3rem; background: transparent; color: var(--color-text-secondary); border: 1px solid var(--color-border-light); border-radius: 999px; padding: 0.15rem 0.6rem; min-height: 32px; font-size: 0.8rem; font-weight: 500; }
+  .relay-btn:hover:not(:disabled), .relay-btn[aria-expanded="true"] { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
+  .relay-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .relay-pop { position: absolute; top: calc(100% + 0.4rem); left: 0; width: min(28rem, calc(100vw - 2rem)); max-height: 70vh; overflow-y: auto; background: var(--color-bg-primary); border: 1px solid var(--color-border); border-radius: var(--radius-xl, 0.75rem); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); padding: 0.9rem 1rem; color: var(--color-text-primary); font-size: 0.85rem; opacity: 1; text-align: left; }
+  .relay-pop h3 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.4rem; }
+  .relay-pop h4 { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-muted); margin: 0.75rem 0 0.3rem; }
+  .relay-pop p { margin: 0; color: var(--color-text-secondary); }
+  .relay-pop ul { list-style: disc; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
   .error { color: var(--color-error); }
   .notice { color: var(--color-success); }
 </style>
