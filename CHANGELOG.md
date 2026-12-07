@@ -9,6 +9,13 @@ their `package.json`.
 
 ## [Unreleased]
 
+### Fixed
+
+- core/nostr: events shared into a holon from a personal calendar (`calendarLink`)
+  are kept off NIP-52 and out of the public ICS feeds.
+- core/rea: a sealed card's privacy is judged where the write lands, so its
+  plain text never reaches the ledger.
+
 ### Business edition
 
 - Delivery pipeline: committed `pnpm-lock.yaml`, blocking CI (typecheck, test,

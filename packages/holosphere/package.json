@@ -1,6 +1,6 @@
 {
   "name": "holosphere",
-  "version": "3.0.0-alpha.1",
+  "version": "3.0.0-alpha.2",
   "description": "Holonic Geospatial Communication Infrastructure — signed Nostr events on relays, mirrored into a local event-sourced store",
   "main": "holosphere.js",
   "module": "holosphere.js",
