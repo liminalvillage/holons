@@ -35,7 +35,7 @@ import { nostrUtils } from './nostr-utils-shim.js';
 import { subscriptions, buildLensPath } from './subscriptions-shim.js';
 import { registry } from './registry-shim.js';
 
-const HOLOSPHERE_VERSION = '3.0.0-alpha.1';
+const HOLOSPHERE_VERSION = '3.0.0-alpha.2';
 const version = HOLOSPHERE_VERSION;
 
 const HOLONS_REGISTRY_TABLE = 'holons_registry';

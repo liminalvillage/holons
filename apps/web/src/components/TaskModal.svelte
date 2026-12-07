@@ -1993,6 +1993,12 @@
                         {:else}
                             <p class="text-gray-500 text-xs">Not scheduled</p>
                     {/if}
+                    {#if typeof quest?.calendarLink === "object" && quest.calendarLink !== null}
+                        <!-- Shared from the organiser's own calendar (KronOS): that
+                             calendar moves it, so an edit here may be overwritten
+                             when the meeting moves. Editing stays open. -->
+                        <p class="text-gray-500 text-xs mt-2">Time follows the organiser's calendar</p>
+                    {/if}
                     </div>
                 </div>
 

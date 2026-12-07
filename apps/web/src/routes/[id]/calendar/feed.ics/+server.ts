@@ -90,8 +90,17 @@ export const GET: RequestHandler = async ({ params }) => {
     // Fetch all quests/events from the holon
     const quests = await holo.getAll(holonId, "quests");
 
-    // Filter events that have a 'when' field (are scheduled)
-    const scheduledEvents = (quests || []).filter((quest: any) => quest.when);
+    // Filter events that have a 'when' field (are scheduled). An event
+    // shared from someone's own calendar (a `calendarLink` object on it) is
+    // left out, so a calendar that subscribes to the feed never gets its own
+    // events back twice.
+    const scheduledEvents = (quests || []).filter(
+      (quest: any) =>
+        quest.when &&
+        !(
+          typeof quest.calendarLink === "object" && quest.calendarLink !== null
+        ),
+    );
 
     // Generate the iCal feed
     const icalContent = generateICalFeed(scheduledEvents, holonName, holonId);

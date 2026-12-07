@@ -23,7 +23,9 @@
  *   - writes redirected by a hologram at the target are accounted where they
  *     land (the source holon), the same place the record itself goes;
  *   - private lenses (sealed content): `rea_events` is plaintext, so a
- *     sealed quest gets no ledger line (a sealed ledger is a follow-up).
+ *     sealed quest gets no ledger line (a sealed ledger is a follow-up) —
+ *     judged at the address the write lands on, so a write through a
+ *     hologram to a sealed card is skipped too.
  */
 
 import { economicEventProblems, normalizeReaEvent } from './valueflows.js';
@@ -195,6 +197,11 @@ export function attachLedger<T extends LedgerHost>(host: T, opts: AttachLedgerOp
       try {
         target = resolveWriteTarget(host, String(holon), lens, data, opts2);
         if (!LEDGER_LENSES.includes(target.lens) || !target.key) target = null;
+        // Judged where the write lands, not where it was made: a write
+        // through a hologram (the pointer the roster mirror leaves in each
+        // participant's own holon) to a sealed card must not account it in
+        // the clear in the card's holon.
+        else if (host.isPrivate?.(target.holon, target.lens, target.key) ?? false) target = null;
         else prev = localItem(host, target.holon, target.lens, target.key);
       } catch (err) {
         log('[ledger] could not resolve write target', err);

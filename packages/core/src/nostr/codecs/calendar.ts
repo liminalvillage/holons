@@ -51,7 +51,15 @@ export interface CalendarRecord {
   hex?: string;
   participants?: Participant[];
   appreciation?: Participant[];
+  /** Set by KronOS on an event shared from a person's own calendar; such a record is never projected. */
+  calendarLink?: unknown;
   [key: string]: unknown;
+}
+
+/** True for a quest shared from a person's own calendar (a `calendarLink` object on it). */
+export function isCalendarLinked(item: { calendarLink?: unknown } | null | undefined): boolean {
+  const link = item?.calendarLink;
+  return typeof link === 'object' && link !== null;
 }
 
 function participantId(p: Participant): string | number | undefined {
@@ -90,6 +98,9 @@ function projectCalendar(lens: string, holon: string, item: CalendarRecord, ctx:
 
 function projectCalendarPrimary(lens: string, holon: string, item: CalendarRecord, ctx: ProjectionCtx): Projected | null {
   if (item.id === undefined || item.id === null) return null;
+  // An event shared from someone's own calendar (KronOS sets `calendarLink`)
+  // stays inside the holon; it is not announced to every Nostr calendar.
+  if (isCalendarLinked(item)) return null;
   if (item.type === 'need') return classifiedCodec.project(holon, item, ctx);
   if (item.type === 'offer' || item.type === 'request') return classifiedCodec.project(holon, item, ctx);
   if (item.status === 'cancelled') return null;
