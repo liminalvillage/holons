@@ -166,6 +166,47 @@ describe('attachLedger', () => {
     expect((await ledger.getAll(H)).map((e) => e.id)).toEqual(['manual']);
   });
 
+  it('judges privacy where a write lands: through a hologram to a sealed card, no ledger', async () => {
+    // A participant's own holon holds the roster mirror's pointer to a card
+    // sealed in another holon. A write made through that pointer lands there,
+    // so it must not put the card's title in the clear in its rea_events.
+    const SEALED = '-100888';
+    const HOME = 'person-home';
+    const pointers = new Map<string, any>([[`${HOME}/quests/q1`, { id: 'q1', soul: `ledger-test/${SEALED}/quests/q1` }]]);
+    const writes: Array<{ holon: string; lens: string; data: any }> = [];
+    let sealed = true;
+    const host: any = {
+      put: async (holon: string, lens: string, data: any) => {
+        writes.push({ holon, lens, data });
+        return true;
+      },
+      delete: async () => true,
+      isHologram: (d: any) => !!d && typeof d.soul === 'string' && !('title' in d),
+      parseSoulPath: (soul: string) => {
+        const [, holon, lens, key] = soul.split('/');
+        return { holon, lens, key };
+      },
+      isPrivate: (holon: string, lens: string, item?: string | null) =>
+        sealed && holon === SEALED && lens === 'quests' && item === 'q1',
+      store: {
+        get: (holon: string, lens: string, id: string) => {
+          const item = pointers.get(`${holon}/${lens}/${id}`);
+          return item ? { item } : undefined;
+        },
+        list: () => [],
+      },
+    };
+    attachLedger(host);
+    await host.put(HOME, 'quests', { ...quest(), participants: [{ id: 9 }] });
+    expect(writes.filter((w) => w.lens === 'rea_events')).toEqual([]);
+    // The same write to a card that is not sealed is accounted where it lands.
+    sealed = false;
+    await host.put(HOME, 'quests', { ...quest(), participants: [{ id: 9 }] });
+    const ledger = writes.filter((w) => w.lens === 'rea_events');
+    expect(ledger.length).toBeGreaterThan(0);
+    expect(ledger.every((w) => w.holon === SEALED)).toBe(true);
+  });
+
   it('never blocks the primary write when the projection fails', async () => {
     const { hs } = fresh();
     const logs: string[] = [];
