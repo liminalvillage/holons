@@ -48,6 +48,16 @@ export {
   type CreateTeamInput,
   type TeamPatch,
 } from './teams.js';
+export {
+  DIVISION_LENSES,
+  createDivision,
+  divisionsAvailable,
+  organizationPath,
+  readDivisions,
+  readParentOrganization,
+  type CreateDivisionInput,
+  type Division,
+} from './divisions.js';
 export { grantableRoles, isSteward, mayGrant, mayInOrg, mayInTeam, orgSeatForTeamRole, teamRank } from './rbac.js';
 export { seatKey, seatsOf, unseatKey, whyNotSeat } from './seats.js';
 export { reseatRotatedKey, reseatRotatedKeyEverywhere, type ReseatResult } from './rotation.js';

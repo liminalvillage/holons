@@ -38,6 +38,22 @@ describe('sharedTierDisclosure is accurate', () => {
   });
 });
 
+describe('sharedTierDisclosure follows the publication policy', () => {
+  const shared = (publish?: string) =>
+    sharedTierDisclosure(resolveTenant({ env: { ...ORG, HOLONS_TENANT_RELAY: 'shared', HOLONS_PUBLISH: publish } }))!.visible.join(' ');
+  it('says every channel is off by default', () => {
+    const text = shared();
+    expect(text).toMatch(/through federation, scalespace and public projections \(they are off\)/);
+    expect(text).not.toMatch(/divisions/);
+  });
+  it('names connections between organizations once federation is on, and stops calling it off', () => {
+    const text = shared('federation');
+    expect(text).toMatch(/divisions and other connected organizations/);
+    expect(text).toMatch(/through scalespace and public projections \(they are off\)/);
+    expect(text).not.toMatch(/through federation/);
+  });
+});
+
 describe('tenantPublicInfo', () => {
   it('names the tier and carries the disclosure only when shared', () => {
     expect(tenantPublicInfo(resolveTenant({})).tier).toBe('community');

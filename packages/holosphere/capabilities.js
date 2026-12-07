@@ -159,6 +159,12 @@ export const CAPABILITIES = Object.freeze({
   'team.settings': 'manager',
   /** Creating, moving and archiving teams. */
   'org.teams': 'admin',
+  /**
+   * Creating a division (a federated organization under this one) and
+   * linking or unlinking it. The division runs itself: its own people,
+   * invites and modules are decided in its own `_members` log.
+   */
+  'org.divisions': 'admin',
   /** Sending and revoking invites (a manager invites into their own team). */
   'org.invites': 'admin',
   /** The organization record: name, slug, modules, defaults. */

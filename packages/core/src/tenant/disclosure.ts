@@ -33,6 +33,19 @@ export const SHARED_TIER_PLAIN_LENSES: readonly string[] = Object.freeze([
   '_policy', '_checkpoints', 'flow_claims', 'flow_mints', 'flow_rights', 'governance_votes',
 ]);
 
+const CHANNEL_WORDS = { federation: 'federation', h3: 'scalespace', projections: 'public projections' } as const;
+
+/** The closing sentence: which public fan-outs this deployment keeps off. */
+function publicationSentence(tenant: TenantProfile): string {
+  const off = (Object.keys(CHANNEL_WORDS) as (keyof typeof CHANNEL_WORDS)[])
+    .filter((ch) => !tenant.publication[ch])
+    .map((ch) => CHANNEL_WORDS[ch]);
+  const head = 'Anyone on the internet can connect to a shared relay and read this metadata.';
+  if (!off.length) return head;
+  const list = off.length === 1 ? off[0] : `${off.slice(0, -1).join(', ')} and ${off[off.length - 1]}`;
+  return `${head} Nothing is published to the wider Nostr network through ${list} (${off.length === 1 ? 'it is' : 'they are'} off) unless an admin enables ${off.length === 1 ? 'it' : 'them'}.`;
+}
+
 export function sharedTierDisclosure(tenant: TenantProfile): TierDisclosure | null {
   if (tenant.edition !== 'org' || tenant.relayMode !== 'shared') return null;
   return {
@@ -51,7 +64,10 @@ export function sharedTierDisclosure(tenant: TenantProfile): TierDisclosure | nu
       'Append-only logs: fund allocation claims, mints and rights, and governance votes, if those modules are used.',
       'Protocol events published directly: group state and its name, join requests, and the recipient of direct messages.',
       'Traffic patterns: event sizes, timing and which keys connect.',
-      'Anyone on the internet can connect to a shared relay and read this metadata. Nothing is published to the wider Nostr network (federation, scalespace and public projections are off) unless an admin enables it.',
+      ...(tenant.publication.federation
+        ? ['Connections between organizations (divisions and other connected organizations): which ones are linked and which kinds of records flow between them.']
+        : []),
+      publicationSentence(tenant),
     ],
     plainLenses: [...SHARED_TIER_PLAIN_LENSES],
   };

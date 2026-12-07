@@ -28,7 +28,7 @@ describe('the capability table', () => {
     expect(Object.keys(CAPABILITIES).sort()).toEqual(
       [
         'content', 'content.comment', 'dna', 'federation', 'library.manage', 'members',
-        'moderation', 'org.billing', 'org.invites', 'org.ownership', 'org.settings', 'org.teams',
+        'moderation', 'org.billing', 'org.divisions', 'org.invites', 'org.ownership', 'org.settings', 'org.teams',
         'policy', 'privacy.lock', 'privacy.override', 'read', 'settings.guarded',
         'team.members', 'team.settings',
       ],

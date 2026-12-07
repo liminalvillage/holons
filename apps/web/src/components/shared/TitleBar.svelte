@@ -77,9 +77,9 @@
 			/>
 			<ToggleChip
 				checked={$showFederated}
-				label="Federated"
+				label="Connected"
 				icon={Globe}
-				tooltip="Federated: also pull in items from the {words.holons} this one is federated with. Off by default — turn on to see the wider network's data alongside your own."
+				tooltip="Connected: also show items from this {words.holon}'s divisions and the other {words.holons} it is connected with. Off by default."
 				on:change={(e) => showFederated.set(e.detail)}
 			/>
 		{/if}

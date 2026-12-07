@@ -22,6 +22,7 @@ export const CAPABILITIES: Readonly<{
   'team.members': 'manager';
   'team.settings': 'manager';
   'org.teams': 'admin';
+  'org.divisions': 'admin';
   'org.invites': 'admin';
   'org.settings': 'admin';
   'org.billing': 'owner';

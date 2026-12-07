@@ -52,6 +52,12 @@ export interface Organization {
   plan: string;
   /** The primary owner's key (the billing contact); the `_members` log decides who else is an owner. */
   owner: string;
+  /**
+   * The organization this one is a division of. Only half of the link: a
+   * division counts once the parent's federation record names it too
+   * (`./divisions.ts`), so neither side can claim the other alone.
+   */
+  parentId?: string;
   settings: OrganizationSettings;
   /** Unix ms. */
   createdAt: number;

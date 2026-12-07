@@ -83,6 +83,7 @@ export function organizationOf(settings: unknown, holonId?: string): Organizatio
     edition: ORG_EDITION,
     plan: typeof r.plan === 'string' && r.plan.trim() ? r.plan.trim() : DEFAULT_PLAN,
     owner: typeof r.owner === 'string' ? r.owner.toLowerCase() : '',
+    ...(typeof r.parentId === 'string' && r.parentId.trim() && r.parentId.trim() !== id ? { parentId: r.parentId.trim() } : {}),
     settings: normalizeSettings(r.settings),
     createdAt: Number(r.createdAt) || 0,
     ...(Number(r.updatedAt) ? { updatedAt: Number(r.updatedAt) } : {}),
@@ -136,6 +137,8 @@ export interface CreateOrganizationInput {
   plan?: string;
   /** Module switches (`settings.features`) to start with; the edition's defaults otherwise. */
   features?: FeatureOverrides;
+  /** The organization this one is a division of (see `createDivision`, which also links the two). */
+  parentId?: string;
   /** Injectable for specs. */
   randomBytes?: RandomBytes;
   now?: () => number;
@@ -161,6 +164,7 @@ export async function createOrganization(hs: HoloSphere, input: CreateOrganizati
     edition: ORG_EDITION,
     plan: input.plan?.trim() || DEFAULT_PLAN,
     owner: anchor,
+    ...(input.parentId?.trim() ? { parentId: input.parentId.trim() } : {}),
     settings: { defaultInviteRole: 'member', inviteTtlDays: DEFAULT_INVITE_TTL_DAYS },
     createdAt: now,
   };

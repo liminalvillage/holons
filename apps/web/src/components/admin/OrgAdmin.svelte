@@ -16,6 +16,7 @@
   import { applyHolonEdition } from "$lib/stores/edition";
   import TitleBar from "../shared/TitleBar.svelte";
   import PillSwitch from "../flows/PillSwitch.svelte";
+  import Divisions from "../org/Divisions.svelte";
   import {
     acceptRedemptions,
     buildTeamTree,
@@ -57,10 +58,11 @@
 
   const holosphere = getContext("holosphere") as HoloSphere;
 
-  type Tab = "members" | "teams" | "invites" | "modules";
+  type Tab = "members" | "teams" | "divisions" | "invites" | "modules";
   const TABS: { id: Tab; label: string }[] = [
     { id: "members", label: "Members" },
     { id: "teams", label: "Teams" },
+    { id: "divisions", label: "Divisions" },
     { id: "invites", label: "Invites" },
     { id: "modules", label: "Modules" },
   ];
@@ -441,6 +443,8 @@
           </tbody>
         </table>
       </section>
+    {:else if tab === "divisions"}
+      <Divisions holonId={holonId} orgName={org.name} />
     {:else if tab === "modules"}
       <section class="card">
         <ul class="modules">

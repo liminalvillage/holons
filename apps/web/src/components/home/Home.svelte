@@ -9,7 +9,7 @@
   import { getContext } from "svelte";
   import { goto } from "$app/navigation";
   import type { HoloSphere } from "holosphere";
-  import { createOrganization, listInvites, listOrgMembers, readOrganization } from "@holons/core/org";
+  import { createOrganization, listInvites, listOrgMembers, organizationPath, readOrganization, type Organization } from "@holons/core/org";
   import { myHolons, rememberHolon, type RememberedHolon } from "@holons/core/holons";
   import { isEventQuest, isTaskQuest } from "@holons/core/tasks";
   import { data } from "../../dashboard/sidebar/data";
@@ -20,6 +20,7 @@
   import { readPurpose } from "$lib/dna/purpose";
   import { groupNav } from "$lib/home/modules";
   import { gettingStartedSteps, progress, type StartFacts } from "$lib/home/gettingStarted";
+  import Divisions from "../org/Divisions.svelte";
 
   interface Props {
     holonId: string;
@@ -33,6 +34,8 @@
   let facts = $state<StartFacts | null>(null);
   let purpose = $state("");
   let orgName = $state("");
+  // The organizations above this one when it is a division, top down.
+  let parents = $state<Organization[]>([]);
   let spaces = $state<RememberedHolon[]>([]);
 
   let newOrgName = $state("");
@@ -62,15 +65,17 @@
       readPurpose(holosphere, id),
       me ? myHolons(holosphere, me).catch(() => []) : Promise.resolve([]),
     ]);
-    const [members, invites] = org
+    const [members, invites, above] = org
       ? await Promise.all([
           listOrgMembers(holosphere, id).catch(() => []),
           listInvites(holosphere, id).catch(() => []),
+          organizationPath(holosphere, id).catch(() => []),
         ])
-      : [[], []];
+      : [[], [], []];
     if (id !== holonId) return; // switched spaces while loading
     const live = quests.filter((q) => q && !q._deleted);
     orgName = org?.name ?? "";
+    parents = above;
     purpose = about;
     spaces = mine;
     facts = {
@@ -111,7 +116,25 @@
 
 <div class="home">
   <header class="hero">
-    <p class="eyebrow">{isPersonal && !facts?.isOrg ? "Your personal space" : facts?.isOrg ? "Organization" : "Shared space"}</p>
+    {#if parents.length}
+      <nav class="crumbs" aria-label="Organization structure">
+        <ol>
+          {#each parents as p (p.id)}
+            <li><a href={`/${p.id}`}>{p.name}</a><span class="crumbs__sep" aria-hidden="true">/</span></li>
+          {/each}
+          <li aria-current="page">{name}</li>
+        </ol>
+      </nav>
+    {/if}
+    <p class="eyebrow">
+      {isPersonal && !facts?.isOrg
+        ? "Your personal space"
+        : parents.length
+          ? `Division of ${parents[parents.length - 1].name}`
+          : facts?.isOrg
+            ? "Organization"
+            : "Shared space"}
+    </p>
     <h1>{isPersonal && !facts?.isOrg ? "Welcome to Holons" : name}</h1>
     {#if purpose}
       <p class="lede">{purpose}</p>
@@ -187,6 +210,10 @@
     </section>
   {/if}
 
+  {#if facts?.isOrg && !loading}
+    <Divisions holonId={holonId} orgName={name} />
+  {/if}
+
   <section aria-labelledby="modules-title">
     <h2 id="modules-title" class="section-title">Everything in this space</h2>
     {#each groups as group (group.id)}
@@ -221,6 +248,44 @@
 
   .hero {
     padding: var(--spacing-2, 0.5rem) 0;
+  }
+  .crumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0 0 0.5rem;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+    color: var(--color-text-secondary);
+  }
+  .crumbs li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .crumbs a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--color-text-secondary);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .crumbs a:hover {
+    color: var(--color-text-primary);
+  }
+  .crumbs a:focus-visible {
+    outline: 2px solid var(--color-accent-light);
+    outline-offset: 2px;
+  }
+  .crumbs__sep {
+    color: var(--color-text-muted);
+  }
+  .crumbs [aria-current="page"] {
+    color: var(--color-text-primary);
+    font-weight: 500;
   }
   .eyebrow {
     margin: 0 0 0.25rem;
