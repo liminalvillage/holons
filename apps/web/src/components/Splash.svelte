@@ -146,10 +146,20 @@
 		// Signer custody (org edition): the key stays in the tenant NIP-46
 		// signer; connect this tab's client key before anything signs.
 		if (restored?.signer && restored.identity) {
-			try {
-				await authStore.adoptRemote(restored.identity);
-			} catch (err) {
-				console.error('Remote signer connection failed:', err);
+			// The session cookie is still good: a slow relay or a signer that
+			// is restarting is no reason to ask for a new sign-in link. Retry
+			// with backoff before giving up.
+			let connected = false;
+			for (let attempt = 0; attempt < 4 && !connected; attempt++) {
+				if (attempt) await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
+				try {
+					await authStore.adoptRemote(restored.identity);
+					connected = true;
+				} catch (err) {
+					console.error(`Remote signer connection failed (attempt ${attempt + 1}):`, err);
+				}
+			}
+			if (!connected) {
 				view = 'welcome';
 				return;
 			}

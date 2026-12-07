@@ -211,7 +211,7 @@ Tokens minted before these claims existed still work.
 | Policy | Idle (sliding) | Absolute |
 | --- | --- | --- |
 | community | 30 days | none (unchanged) |
-| org | 12 hours | 7 days |
+| org | 30 days | 90 days |
 
 To override: `AUTH_SESSION_IDLE_TTL_S` and `AUTH_SESSION_MAX_AGE_S` (0 means
 no cap).

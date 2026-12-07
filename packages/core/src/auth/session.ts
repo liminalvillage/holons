@@ -33,10 +33,15 @@ export const COMMUNITY_SESSION_POLICY: SessionPolicy = Object.freeze({
   absoluteTtlS: 0,
 });
 
-/** Business edition default: a work day idle, re-authenticate weekly. */
+/**
+ * Business edition default: stay signed in like the community edition (a
+ * 30-day sliding window, renewed on every visit), with one fresh sign-in
+ * every 90 days. A deployment that wants it tighter sets
+ * AUTH_SESSION_IDLE_TTL_S / AUTH_SESSION_MAX_AGE_S.
+ */
 export const BUSINESS_SESSION_POLICY: SessionPolicy = Object.freeze({
-  idleTtlS: 12 * 60 * 60,
-  absoluteTtlS: 7 * 24 * 60 * 60,
+  idleTtlS: 30 * 24 * 60 * 60,
+  absoluteTtlS: 90 * 24 * 60 * 60,
 });
 
 /** The claims revocation decisions read. Unix seconds throughout. */

@@ -11,7 +11,7 @@
 //                          @holons/core/auth session rules)
 //
 // Lifetimes come from the deployment AuthPolicy (community: 30-day sliding,
-// no cap — unchanged; business: 12 h idle, re-authenticate weekly). Every
+// no cap — unchanged; business: 30 days idle, re-authenticate every 90 days). Every
 // read goes through the revocation store, so logout (jti denylist) and
 // logout-everywhere (subject version bump) take effect on the next request.
 // Tokens minted before revocation existed have no jti/sv and stay valid.
