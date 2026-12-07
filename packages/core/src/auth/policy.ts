@@ -16,9 +16,18 @@ import type { EnvLike } from './custody.js';
 import { normalizeEmail, emailDomain } from './magic-link.js';
 import { BUSINESS_SESSION_POLICY, COMMUNITY_SESSION_POLICY, type SessionPolicy } from './session.js';
 
-export type LoginMethod = 'telegram' | 'email' | 'oidc' | 'passkey' | 'nostr' | 'ethereum';
+export type LoginMethod = 'telegram' | 'email' | 'oidc' | 'whatsapp' | 'signal' | 'passkey' | 'nostr' | 'ethereum';
 
-export const LOGIN_METHODS: readonly LoginMethod[] = ['telegram', 'email', 'oidc', 'passkey', 'nostr', 'ethereum'];
+export const LOGIN_METHODS: readonly LoginMethod[] = [
+  'telegram',
+  'email',
+  'oidc',
+  'whatsapp',
+  'signal',
+  'passkey',
+  'nostr',
+  'ethereum',
+];
 
 /** Methods where the user holds the key (the server never sees it). */
 export const SELF_CUSTODY_METHODS: readonly LoginMethod[] = ['passkey', 'nostr', 'ethereum'];
@@ -64,6 +73,9 @@ export function resolveAuthPolicy(input: AuthPolicyInput = {}): AuthPolicy {
     telegram: !org,
     email: true,
     oidc: true,
+    // Chat apps sign in through the deployment's bot, like Telegram: opt-in on org.
+    whatsapp: !org,
+    signal: !org,
     passkey: !org,
     nostr: !org,
     ethereum: !org,
@@ -107,7 +119,7 @@ function num(v: string | undefined): number | undefined {
  *   HOLONS_EDITION          community (default) | org — falls back to
  *                           VITE_HOLONS_EDITION so one variable sets both
  *                           the edition's UI and its auth policy
- *   AUTH_METHODS            explicit allow-list, e.g. "email,oidc,telegram"
+ *   AUTH_METHODS            explicit allow-list, e.g. "email,oidc,telegram,whatsapp"
  *   AUTH_CUSTODIAL_ONLY     true|false (org default true)
  *   AUTH_ALLOW_KEY_EXPORT   true|false (default = !custodialOnly)
  *   AUTH_EMAIL_DOMAINS      "acme.coop,acme.it"
@@ -170,16 +182,25 @@ export interface PublicAuthConfig {
 /**
  * Combine policy with what the server actually has configured.
  * `configured` lists server-side readiness (Telegram client id, an email
- * transport, ≥1 OIDC provider); self-custody methods need no server config.
+ * transport, ≥1 OIDC provider, a chat bot's number); self-custody methods
+ * need no server config.
  */
 export function publicAuthConfig(
   policy: AuthPolicy,
-  configured: { telegram: boolean; email: boolean; oidcProviders: { id: string; label: string }[] },
+  configured: {
+    telegram: boolean;
+    email: boolean;
+    oidcProviders: { id: string; label: string }[];
+    whatsapp?: boolean;
+    signal?: boolean;
+  },
 ): PublicAuthConfig {
   const ready: Record<LoginMethod, boolean> = {
     telegram: configured.telegram,
     email: configured.email,
     oidc: configured.oidcProviders.length > 0,
+    whatsapp: configured.whatsapp === true,
+    signal: configured.signal === true,
     passkey: true,
     nostr: true,
     ethereum: true,

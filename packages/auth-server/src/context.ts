@@ -15,12 +15,15 @@
 //   AUTH_OIDC_PROVIDERS, AUTH_OIDC_<ID>_*                  → core oidcProvidersFromEnv
 //   AUTH_SESSION_STORE_PATH      set → file revocation store, unset → memory
 //   TELEGRAM_OIDC_CLIENT_ID / _SECRET / _CALLBACK_ORIGIN
+//   WHATSAPP_LOGIN_NUMBER / SIGNAL_LOGIN_NUMBER  the chat bots' numbers
+//                                (set → sign-in with that app, ./chat-login.ts)
 //
 // Mail is the app's business (SMTP lives with its notifications): an app that
 // offers email sign-in passes its transport in.
 
 import {
   authPolicyFromEnv,
+  normalizeChatNumber,
   createCustodyKeys,
   createMemoryRevocationStore,
   createSignerControlClient,
@@ -74,6 +77,12 @@ export interface AuthContext {
      */
     callbackOrigin: string;
   };
+  /**
+   * Chat sign-in: the phone number of the deployment's bot on each app
+   * (digits, E.164 without +), null when that app is not offered. The bot
+   * must share this server's key custody — it vouches for the sender.
+   */
+  chatLogin: { whatsapp: string | null; signal: string | null };
   /** Misconfigurations worth logging once (never secrets). */
   warnings: string[];
 }
@@ -158,6 +167,13 @@ export function buildAuthContext(
   warnings.push(...oidc.errors);
   if (opts.email?.error) warnings.push(opts.email.error);
   const jwtSecret = (e.AUTH_JWT_SECRET || "").trim();
+  const chatNumber = (name: "WHATSAPP_LOGIN_NUMBER" | "SIGNAL_LOGIN_NUMBER") => {
+    const raw = (e[name] || "").trim();
+    if (!raw) return null;
+    const n = normalizeChatNumber(raw);
+    if (!n) warnings.push(`${name} is not a phone number; that sign-in is off`);
+    return n;
+  };
   return {
     jwtSecret,
     policy,
@@ -184,6 +200,10 @@ export function buildAuthContext(
         .trim()
         .replace(/\/$/, ""),
     },
+    chatLogin: {
+      whatsapp: chatNumber("WHATSAPP_LOGIN_NUMBER"),
+      signal: chatNumber("SIGNAL_LOGIN_NUMBER"),
+    },
     warnings,
   };
 }
@@ -196,6 +216,23 @@ export function custodyReady(ctx: AuthContext): boolean {
   return ctx.policy.keyCustody === "signer" ? !!ctx.signer : !!ctx.custody;
 }
 
+/**
+ * Can this server finish a chat sign-in on `app`? It needs the bot's number
+ * and DERIVED custody: the seal key the bot writes under, and the very
+ * member key the bot uses for the account (a signer would mint another).
+ */
+export function chatLoginReady(
+  ctx: AuthContext,
+  app: "whatsapp" | "signal",
+): boolean {
+  return (
+    !!ctx.chatLogin?.[app] &&
+    !!ctx.custody &&
+    ctx.policy.keyCustody === "derived" &&
+    !!ctx.jwtSecret
+  );
+}
+
 /** What the sign-in screen may know. */
 export function publicConfigOf(ctx: AuthContext): PublicAuthConfig {
   const custodial = custodyReady(ctx) && !!ctx.jwtSecret;
@@ -203,5 +240,7 @@ export function publicConfigOf(ctx: AuthContext): PublicAuthConfig {
     telegram: custodial && !!ctx.telegram.clientId,
     email: custodial && !!ctx.email,
     oidcProviders: custodial ? ctx.oidcProviders : [],
+    whatsapp: chatLoginReady(ctx, "whatsapp"),
+    signal: chatLoginReady(ctx, "signal"),
   });
 }

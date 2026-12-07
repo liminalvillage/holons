@@ -15,10 +15,12 @@ import {
   type ChatParticipant,
 } from '@holons/core/sandbox';
 import { getLinkedKeys } from '@holons/core/users';
+import { CHAT_LOGIN_LENS, chatLoginId, openChatLogin } from '@holons/core/auth';
 import type { ReplyInput } from './agent.js';
 import { HolosphereChatBindings } from './bindings.js';
 import {
   ChatSandbox,
+  isDirectCommand,
   isLinkCodeCommand,
   type GroupTurn,
 } from './chatSandbox.js';
@@ -34,11 +36,13 @@ const BOT = 'f'.repeat(64);
 const TG_ID = '77';
 const TG_KEY = 'e'.repeat(64);
 const NOW = 1_800_000_000_000;
+const SEAL = new Uint8Array(32).fill(7);
 
 function setup(
   over: {
     sendPrivate?: (p: ChatParticipant, text: string) => Promise<boolean>;
     linkCodes?: boolean;
+    login?: boolean;
     /** Seats in the Telegram person's holon (the bot is admin there by default). */
     personSeats?: Map<string, 'admin' | 'member'>;
   } = {}
@@ -96,6 +100,7 @@ function setup(
     createHolon: vi.fn(async () => 'holon_1'),
     ...(over.linkCodes === false ? {} : { linkCodes: store }),
     linkSecret: SECRET,
+    ...(over.login === false ? {} : { loginSealKey: SEAL }),
     telegramBot: '@HolonsBot',
     sendPrivate,
     now: () => NOW,
@@ -343,5 +348,90 @@ describe('link_code_create tool', () => {
       { name: LINK_CODE_TOOL.name, ok: true },
       { name: LINK_CODE_TOOL.name, ok: true },
     ]);
+  });
+});
+
+describe('login <code> in a private chat (sign in on the web)', () => {
+  const logins = (store: ReturnType<typeof memoryStore>) => [
+    ...(store.data
+      .get(`${LINK_CODES_NAMESPACE}/${CHAT_LOGIN_LENS}`)
+      ?.values() ?? []),
+  ];
+  const open = (raw: unknown, code: string) =>
+    openChatLogin(raw, {
+      id: chatLoginId(code, SECRET),
+      provider: 'whatsapp',
+      sealKey: SEAL,
+      now: NOW / 1000 + 1,
+    });
+
+  it('is a DM anyone may send', () => {
+    expect(isDirectCommand('login K7QM-3XRA')).toBe(true);
+    expect(isDirectCommand('/linkcode')).toBe(true);
+    expect(isDirectCommand('logins')).toBe(false);
+  });
+
+  it('confirms the code for this account, sealed: no phone number on the relays', async () => {
+    const t = setup();
+    const out = await t.sandbox.directMessage({
+      participant: BO,
+      text: 'login k7qm-3xra',
+    });
+    expect(out).toMatch(/go back to the sign-in page/);
+    const stored = logins(t.store);
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored[0])).not.toContain(BO.id);
+    expect(await open(stored[0], 'K7QM-3XRA')).toEqual({
+      ok: true,
+      grant: { provider: 'whatsapp', subject: BO.id },
+    });
+  });
+
+  it('carries the Telegram person a linked account belongs to', async () => {
+    const t = setup();
+    const { code, record } = issueLinkCode({
+      scope: 'person',
+      provider: 'telegram',
+      key: TG_KEY,
+      personalHolon: TG_ID,
+      secret: SECRET,
+      now: NOW,
+    });
+    await storeLinkCode(t.store as never, record);
+    await t.sandbox.directMessage({
+      participant: BO,
+      text: `/linkcode ${code}`,
+    });
+    await t.sandbox.directMessage({ participant: BO, text: 'login K7QM-3XRA' });
+    const v = await open(logins(t.store)[0], 'K7QM-3XRA');
+    expect(v.ok && v.grant.person).toBe(TG_ID);
+  });
+
+  it('asks for the code, limits attempts, and is off without a seal key', async () => {
+    const t = setup();
+    expect(
+      await t.sandbox.directMessage({ participant: BO, text: 'login' })
+    ).toMatch(/Send the code/);
+    for (let i = 0; i < 5; i++)
+      await t.sandbox.directMessage({
+        participant: BO,
+        text: 'login K7QM-3XRA',
+      });
+    expect(
+      await t.sandbox.directMessage({
+        participant: BO,
+        text: 'login K7QM-3XRA',
+      })
+    ).toMatch(/Too many/);
+    expect(logins(t.store)).toHaveLength(1); // same code, same record id
+
+    const off = setup({ login: false });
+    expect(
+      await off.sandbox.directMessage({
+        participant: BO,
+        text: 'login K7QM-3XRA',
+      })
+    ).toMatch(/not enabled/);
+    expect(logins(off.store)).toHaveLength(0);
   });
 });

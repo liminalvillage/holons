@@ -31,7 +31,7 @@ import {
   ChatSandbox,
   MAX_REPLY_IMAGES,
   isDirectMessageAllowed,
-  isLinkCodeCommand,
+  isDirectCommand,
   leavers,
   resolveReply,
   shouldRespondInGroup,
@@ -90,6 +90,8 @@ export interface SignalUIDeps {
   /** The Telegram bot's username, named in personal link-code instructions. */
   telegramBot?: string | null;
   linkSecret?: string | null;
+  /** Seals `login <code>` confirmations (sign in with this app on the web). */
+  loginSealKey?: Uint8Array | null;
   linkCodeTtlMs?: number;
   /** Max roster age before a write; older rosters are re-read (default 60 s). */
   memberRecheckMs?: number;
@@ -142,6 +144,7 @@ export class SignalUI {
         : { autoCreate: deps.autoCreate ?? false }),
       ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
       linkSecret: deps.linkSecret ?? null,
+      loginSealKey: deps.loginSealKey ?? null,
       ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
       telegramBot: deps.telegramBot ?? null,
       sendPrivate: (p, text) => this.sendPrivate(p, text),
@@ -380,8 +383,8 @@ export class SignalUI {
   // ── Direct messages ──────────────────────────────────────────────────
 
   private async handleDirectMessage(msg: SignalMessage): Promise<void> {
-    if (isLinkCodeCommand(msg.text)) {
-      // The one thing anyone may send privately; the ACI, as in groups.
+    if (isDirectCommand(msg.text)) {
+      // What anyone may send privately (/linkcode, login <code>); the ACI, as in groups.
       const out = await this.sandbox.directMessage({
         participant: { id: msg.sourceUuid },
         text: msg.text,

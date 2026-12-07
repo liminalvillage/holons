@@ -121,11 +121,26 @@ export function custodyProblem(ctx: AuthContext = authContext()): string {
 /** The key-based sign-ins the kiosk offers (the web app also has passkey). */
 export type KeyProvider = "nostr" | "ethereum";
 
-/** Who a kiosk session belongs to: a Telegram profile or a bare Nostr key. */
-export type KioskIdentity = Extract<
-  SessionIdentity,
-  { kind: "telegram" | "key" }
->;
+/** A chat-app sign-in (WhatsApp, Signal: /api/auth/chat). */
+export type ChatIdentity = Extract<SessionIdentity, { kind: "custodial" }> & {
+  provider: "whatsapp" | "signal";
+};
+
+/**
+ * Who a kiosk session belongs to: a Telegram profile, a bare Nostr key, or a
+ * chat-app account (its key derived here on every load, like Telegram's).
+ */
+export type KioskIdentity =
+  | Extract<SessionIdentity, { kind: "telegram" | "key" }>
+  | ChatIdentity;
+
+function isKioskIdentity(i: SessionIdentity): i is KioskIdentity {
+  return (
+    i.kind !== "custodial" ||
+    i.provider === "whatsapp" ||
+    i.provider === "signal"
+  );
+}
 
 /** A live kiosk session (signature, lifetime and revocation checked), or null. */
 export async function readKioskSession(
@@ -133,7 +148,7 @@ export async function readKioskSession(
   ctx: AuthContext = authContext(),
 ): Promise<{ identity: KioskIdentity; claims: SessionClaims } | null> {
   const session: VerifiedSession | null = await readSession(token, ctx.session);
-  if (!session || session.identity.kind === "custodial") return null;
+  if (!session || !isKioskIdentity(session.identity)) return null;
   return { identity: session.identity, claims: session.claims };
 }
 
@@ -212,6 +227,28 @@ export async function memberKeyFor(
     // The custody could not be reached (a KMS outage). The login still
     // works as a profile; say why there is no key rather than hide it.
     console.error("[kiosk auth] member key unavailable:", err);
+    return null;
+  }
+}
+
+/**
+ * The key a chat-app sign-in signs with: the member key the WhatsApp or
+ * Signal bot uses for that account in its groups (same custody, same
+ * derivation). Null without a custody.
+ */
+export async function chatKeyFor(
+  identity: ChatIdentity,
+  ctx: AuthContext = authContext(),
+): Promise<{ nostrPublicKey: string; nostrPrivateKey: string } | null> {
+  if (!ctx.custody) return null;
+  try {
+    const { publicKey, privateKey } = await ctx.custody.deriveKey({
+      provider: identity.provider,
+      subject: identity.subject,
+    });
+    return { nostrPublicKey: publicKey, nostrPrivateKey: privateKey };
+  } catch (err) {
+    console.error("[kiosk auth] chat key unavailable:", err);
     return null;
   }
 }

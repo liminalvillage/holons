@@ -43,7 +43,8 @@ import {
  *  id (= personal holon id) is the Nostr pubkey hex. */
 export interface KioskUser {
   id: number | string;
-  provider: "telegram" | "nostr" | "ethereum";
+  /** whatsapp / signal: a key user whose key the server re-derives each load. */
+  provider: "telegram" | "nostr" | "ethereum" | "whatsapp" | "signal";
   first_name: string;
   last_name?: string;
   username?: string;
@@ -80,7 +81,7 @@ function normalize(u: any): KioskUser | null {
 
 function keyUser(
   pubkey: string,
-  provider: "nostr" | "ethereum",
+  provider: "nostr" | "ethereum" | "whatsapp" | "signal",
   label?: string,
 ): KioskUser {
   return {
@@ -167,11 +168,12 @@ async function resolveSession(): Promise<void> {
         key ? keyUser(key.pubkey, key.provider) : normalize(user),
       );
       if (key) void hydrateKeyUser(key.pubkey);
-      // A Telegram login brings its derived key when the server has the
-      // secret: adopted in memory, so the person signs as the member the
-      // bot already linked to their chats — the same key as on the web.
-      // Nothing is persisted here; the cookie re-derives it on every load.
-      if (!key && typeof nostrPrivateKey === "string" && nostrPrivateKey) {
+      // A Telegram (or WhatsApp / Signal) login brings its derived key when
+      // the server has the secret: adopted in memory, so the person signs as
+      // the member the bot already linked to their chats — the same key as
+      // on the web. Nothing is persisted here; the cookie re-derives it on
+      // every load. A self-held key never comes back from the server.
+      if (typeof nostrPrivateKey === "string" && nostrPrivateKey) {
         const { adoptSessionKey } = await import("./sessionKey");
         await adoptSessionKey(nostrPrivateKey);
       }

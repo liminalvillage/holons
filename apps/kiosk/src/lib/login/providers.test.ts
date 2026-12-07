@@ -23,4 +23,11 @@ describe("VITE_KIOSK_LOGIN", () => {
     ]);
     expect(keyLoginOffered(parseLoginProviders("ethereum"))).toBe(true);
   });
+  it("names the chat apps, which are not key logins", () => {
+    expect(parseLoginProviders("whatsapp signal")).toEqual([
+      "whatsapp",
+      "signal",
+    ]);
+    expect(keyLoginOffered(parseLoginProviders("whatsapp,signal"))).toBe(false);
+  });
 });

@@ -14,6 +14,7 @@ import { log } from '../utils/logger.js';
 import { i18next } from './utilities.js';
 import { notifyNostr } from './createHoloSphere.js';
 import { fileBots, fileOwner } from './FileBots.js';
+import { mountApplications } from './ApplicationsIntake.js';
 
 /**
  * Express server for serving static files, avatars, and images.
@@ -94,6 +95,13 @@ class Server {
 
     // Setup refresh endpoints (holons → telegram message edits)
     this.setupRefreshEndpoints(app);
+
+    // A holon's forms, and applications to them kept sealed (ApplicationsIntake.js)
+    mountApplications(app, {
+      getDb: () => this.services.database,
+      telegram: this.bot?.telegram,
+      log,
+    });
 
     // Global error handler
     this.setupGlobalErrorHandler(app);

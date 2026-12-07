@@ -43,7 +43,7 @@ export function signerSubjectId(s: CustodialSubject): string {
 
 /** Inverse of `signerSubjectId`; null for anything that is not custodial. */
 export function parseSignerSubjectId(id: string): CustodialSubject | null {
-  const m = /^(telegram|email|oidc):(.+)$/.exec(String(id ?? ''));
+  const m = /^(telegram|email|oidc|whatsapp|signal):(.+)$/.exec(String(id ?? ''));
   return m ? { provider: m[1] as CustodialProvider, subject: m[2] } : null;
 }
 

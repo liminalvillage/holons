@@ -87,6 +87,7 @@ export class SignalBot {
       autoJoin: config.autoJoin,
       linkCodes: bot.hs,
       linkSecret: keys.linkSecret,
+      loginSealKey: keys.loginSealKey,
       linkCodeTtlMs: config.chat.linkCodeTtlMs,
       telegramBot: config.chat.telegramBot,
       memberRecheckMs: config.chat.memberRecheckMs,

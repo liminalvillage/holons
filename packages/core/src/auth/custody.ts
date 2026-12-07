@@ -44,10 +44,15 @@ import {
 
 const enc = new TextEncoder();
 
-/** Login providers whose key the server derives and holds (custodial). */
-export type CustodialProvider = 'telegram' | 'email' | 'oidc';
+/**
+ * Login providers whose key the server derives and holds (custodial). A chat
+ * app (`whatsapp`, `signal`) signs in through its bot (`chat-login.ts`): its
+ * subject is the chat account id, so the session's key IS the member key the
+ * bot derives for that account in its groups.
+ */
+export type CustodialProvider = 'telegram' | 'email' | 'oidc' | ChatSurface;
 
-export const CUSTODIAL_PROVIDERS: readonly CustodialProvider[] = ['telegram', 'email', 'oidc'];
+export const CUSTODIAL_PROVIDERS: readonly CustodialProvider[] = ['telegram', 'email', 'oidc', 'whatsapp', 'signal'];
 
 /** A verified login subject: what the provider vouched for. */
 export interface CustodialSubject {
@@ -56,7 +61,8 @@ export interface CustodialSubject {
    * Provider-stable subject:
    *  - telegram: the numeric Telegram user id,
    *  - email:    the normalized address (see `normalizeEmail`),
-   *  - oidc:     `oidcSubject(issuer, sub)`.
+   *  - oidc:     `oidcSubject(issuer, sub)`,
+   *  - whatsapp / signal: the chat account id (`chatMemberSubject`).
    */
   subject: string;
 }
@@ -88,9 +94,9 @@ export interface ServiceSubject {
 }
 
 /**
- * Chat transports whose group participants the server holds keys for. Not a
- * login provider: nobody signs in as a WhatsApp or Signal participant, so no
- * session or signer row names one.
+ * Chat transports whose group participants the server holds keys for. Also
+ * login providers (see `CustodialProvider`): signing in with a chat app
+ * lands on the very key the bot uses for that account.
  */
 export type ChatSurface = 'whatsapp' | 'signal';
 

@@ -44,6 +44,7 @@ export {
 
 export {
   buildAuthContext,
+  chatLoginReady,
   custodyReady,
   publicConfigOf,
   revocationStoreFromEnv,
@@ -67,6 +68,13 @@ export {
   openNativeHandoff,
   sealNativeHandoff,
 } from "./native.js";
+
+export {
+  chatSignInStatus,
+  startChatSignIn,
+  type ChatLoginFailure,
+  type ChatLoginReader,
+} from "./chat-login.js";
 
 export { isMediaRoute, mediaGrantFor, mediaUrlAuthorized } from "./media.js";
 

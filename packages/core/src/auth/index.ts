@@ -17,7 +17,7 @@
  * Note: `@holons/core/identity` is *name* resolution and unrelated to auth.
  */
 
-export type AuthProvider = 'telegram' | 'email' | 'oidc' | 'passkey' | 'nostr' | 'ethereum';
+export type AuthProvider = 'telegram' | 'email' | 'oidc' | 'whatsapp' | 'signal' | 'passkey' | 'nostr' | 'ethereum';
 
 export interface AuthIdentity {
   provider: AuthProvider;
@@ -25,7 +25,8 @@ export interface AuthIdentity {
   pubkey: string;
   /**
    * Provider-side subject: Telegram id, normalized email, `oidcSubject(iss, sub)`,
-   * `0x…` address, passkey credential id.
+   * chat account id (WhatsApp LID, Signal ACI), `0x…` address, passkey
+   * credential id.
    */
   subject?: string;
   /** Short human label for menus (e.g. `@handle`, `0x12…abcd`, `npub1…`). */
@@ -34,7 +35,8 @@ export interface AuthIdentity {
 
 /**
  * Holon id: a Telegram user keeps their numeric id (pre-existing data);
- * every other identity — email, OIDC and key-based — is its pubkey hex.
+ * every other identity — email, OIDC, chat apps and key-based — is its
+ * pubkey hex.
  */
 export function holonIdForIdentity(identity: AuthIdentity): string {
   return identity.provider === 'telegram' && identity.subject ? identity.subject : identity.pubkey;
@@ -107,6 +109,33 @@ export {
 export { createCustodyKeys, type CustodyKeys, type CustodyKeysOptions } from './custody-keys.js';
 
 export { chatLinkSecret, CHAT_LINK_CODE_CONTEXT } from './link-secret.js';
+
+export {
+  CHAT_LOGIN_LENS,
+  CHAT_LOGIN_SEAL_CONTEXT,
+  CHAT_LOGIN_TTL_S,
+  CHAT_LOGIN_CONFIRM_TTL_S,
+  isChatSurface,
+  newChatLoginCode,
+  chatLoginId,
+  chatLoginText,
+  parseChatLoginCommand,
+  normalizeChatNumber,
+  chatLoginUrl,
+  startChatLogin,
+  verifyChatLoginTicket,
+  chatLoginSealKey,
+  confirmChatLogin,
+  openChatLogin,
+  isChatLoginRecord,
+  storeChatLogin,
+  readChatLogin,
+  type ChatLoginTicket,
+  type ChatLoginTicketVerdict,
+  type ChatLoginGrant,
+  type ChatLoginRecord,
+  type ChatLoginOpenVerdict,
+} from './chat-login.js';
 
 export {
   COMMUNITY_SESSION_POLICY,

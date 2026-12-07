@@ -74,7 +74,10 @@ logs — see [`protocol.md`](./protocol.md)), `holons` (founding a holon from
 a screen, members by key — NIP-29 shaped), `linking` (tying a holon to a
 Telegram chat by challenge–response) and `onboarding` (claim tokens and
 Telegram deep links); the three are described in
-[`identity-linking.md`](./identity-linking.md). `ai` is the one Claude client
+[`identity-linking.md`](./identity-linking.md). `forms` is a holon's forms
+as data (questions, options, `showIf`, who is notified) and what a valid set
+of answers is; `applications` keeps submissions to them, only ever in the
+holon's sealed `applications` lens. `ai` is the one Claude client
 every text-AI surface uses, server-side only: `ANTHROPIC_API_KEY`,
 `HOLONS_AI_MODEL` (default `claude-opus-5-5`), effort per route, the refusal
 fallback, structured JSON output and one `AIError` a route maps to a status;

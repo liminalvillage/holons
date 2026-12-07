@@ -6,7 +6,8 @@
   // nsec or create one — the key is resolved client-side and adopted for the
   // session, see auth.ts `loginWithKey`); Telegram (full-page OIDC redirect,
   // see src/lib/server/telegramAuth.ts) and an Ethereum wallet are the other
-  // ways in. A key login may be REMEMBERED on this device behind a PIN
+  // ways in, and so are WhatsApp and Signal where the server has their bot
+  // (ChatSignIn: send the bot a code). A key login may be REMEMBERED on this device behind a PIN
   // (lib/rememberKey.ts) — opt-in, since a kiosk is usually a shared screen —
   // and a remembered key greets the person with the PIN step on the next
   // visit. Viewing stays open to all; editing requires signing in.
@@ -31,6 +32,8 @@
     type RememberedKey,
   } from "$lib/rememberKey";
   import NostrKeySheet from "./NostrKeySheet.svelte";
+  import ChatSignIn from "./ChatSignIn.svelte";
+  import { apiFetch } from "$lib/native/api";
   import PinSheet from "./PinSheet.svelte";
   import { t } from "$lib/i18n";
   import { keyLoginOffered, loginProviders } from "$lib/login/providers";
@@ -42,8 +45,11 @@
   const hasTg = providers.includes("telegram");
   const hasEth = providers.includes("ethereum");
   const keysOffered = keyLoginOffered(providers);
+  /** Chat apps this build lists AND the server can sign in with. */
+  let chatApps: ("whatsapp" | "signal")[] = [];
 
-  let sheet: "none" | "nostr" | "pin" | "unlock" = "none";
+  let sheet: "none" | "nostr" | "pin" | "unlock" | "whatsapp" | "signal" =
+    "none";
   let busy = false;
   let error = "";
   let errorSoft = false;
@@ -60,7 +66,18 @@
     remembered = keysOffered ? readRememberedKey() : null;
     // A remembered key with no live session: the PIN step is the front door.
     if (remembered && !get(sessionKeyPub)) sheet = "unlock";
+    const listed = (["whatsapp", "signal"] as const).filter((p) =>
+      providers.includes(p),
+    );
+    if (listed.length)
+      void apiFetch("/api/auth/chat")
+        .then((r) => (r.ok ? r.json() : {}))
+        .then((on: Record<string, boolean>) => {
+          chatApps = listed.filter((p) => on?.[p] === true);
+        })
+        .catch(() => {});
   });
+  $: tileCount = (hasTg ? 1 : 0) + (hasEth ? 1 : 0) + chatApps.length;
 
   async function finish(fn: () => Promise<ProviderLogin> | ProviderLogin) {
     if (busy) return;
@@ -163,6 +180,14 @@
         error = "";
       }}
     />
+  {:else if sheet === "whatsapp" || sheet === "signal"}
+    <ChatSignIn
+      provider={sheet}
+      on:back={() => {
+        sheet = "none";
+        error = "";
+      }}
+    />
   {:else if sheet === "pin"}
     <PinSheet
       mode="set"
@@ -214,13 +239,13 @@
       <p class="hint">{$t("login.nostrHint")}</p>
     {/if}
 
-    {#if hasKey && (hasTg || hasEth)}
+    {#if hasKey && tileCount > 0}
       <div class="divider" role="separator">
         <span>{$t("login.orOther")}</span>
       </div>
     {/if}
 
-    <div class="tiles" class:single={!hasKey && !(hasTg && hasEth)}>
+    <div class="tiles" class:single={!hasKey && tileCount < 2}>
       {#if hasTg}
         <button class="tile" disabled={busy} on:click={login}>
           <svg
@@ -263,6 +288,25 @@
           >
         </button>
       {/if}
+      {#each chatApps as app (app)}
+        <button
+          class="tile"
+          disabled={busy}
+          on:click={() => {
+            sheet = app;
+            error = "";
+          }}
+        >
+          <span class="tile__icon" aria-hidden="true"><Icon name="chat" /></span
+          >
+          <span class="tile__label"
+            >{app === "whatsapp"
+              ? $t("login.whatsappTile")
+              : $t("login.signalTile")}</span
+          >
+          <span class="tile__hint">{$t("login.chatHint")}</span>
+        </button>
+      {/each}
     </div>
 
     {#if keysOffered}
@@ -422,6 +466,11 @@
   .tile svg {
     width: 1.6rem;
     height: 1.6rem;
+    color: var(--teal-ink);
+  }
+  .tile__icon {
+    display: inline-flex;
+    font-size: 1.6rem;
     color: var(--teal-ink);
   }
   .tile__label {

@@ -24,6 +24,7 @@ below covers signer mode.
 | Telegram | server custody | Telegram user id | `/api/auth/telegram/{login,callback}` |
 | Email magic link | server custody | normalized address | `/api/auth/email/{start,verify}` |
 | OIDC (Google, Microsoft, any issuer) | server custody | `oidcSubject(iss, sub/oid)` | `/api/auth/oidc/<id>/{login,callback}` |
+| WhatsApp, Signal | server custody (the key the bot uses for the account) | WhatsApp LID / Signal ACI | `/api/auth/chat/{start,status}` |
 | Passkey PRF, own Nostr key, Ethereum wallet | the browser | pubkey | `/api/auth/key` (NIP-98 proof) |
 
 `GET /api/auth/config` tells the sign-in screen which methods are on. It is
@@ -51,6 +52,44 @@ Mail goes through core's minimal `EmailTransport` (`{ send(message) }`):
 
 A notifications-domain SMTP or provider transport can replace the webhook
 without touching auth.
+
+### WhatsApp and Signal
+
+Neither app has a login widget, so the proof is a message
+(`@holons/core/auth` `chat-login.ts`, `@holons/auth-server` `chat-login.ts`):
+
+1. `POST /api/auth/chat/start {provider, returnTo}` returns a one-time code
+   (`K7QM-3XRA`, 10 minutes), a link to the bot (WhatsApp: `wa.me` with
+   `login <code>` already typed; Signal: the chat) and a **ticket**. The ticket
+   holds the code's HMAC id (never the code), the app and the expiry, signed
+   with `AUTH_JWT_SECRET`, so only the browser that asked can finish.
+2. The person sends `login <code>` to the deployment's bot from their account.
+3. The bot writes a confirmation to the relays (namespace `__chatlinks__`,
+   lens `chatLogins`), keyed by HMAC(code) under the link-code secret every
+   bot shares. The account id is **sealed** (AES-256-GCM under
+   `wrappingKey('chat-login-seal')`). The seal keeps the LID/ACI off the relays
+   and its tag makes the record unforgeable without the custody. The
+   additional data binds it to its id, app and times, so it cannot be replayed
+   under another code. The bot limits each account to 5 attempts in 10 minutes.
+4. `POST /api/auth/chat/status {ticket}` polls. Once the confirmation is
+   there it is opened, burned in the revocation store (single use), and the
+   session is minted for `whatsapp:<lid>` / `signal:<aci>`. The key it
+   restores is the member key the bot already uses for that account in its
+   groups, so the person lands as the member their groups know. An account
+   linked to a Telegram person (`/linkcode`) signs in as that person
+   (`telegram:<id>`), if Telegram sign-in is allowed.
+
+The method shows when the bot's number is set (`WHATSAPP_LOGIN_NUMBER`,
+`SIGNAL_LOGIN_NUMBER`), the policy allows it (community default on, org default
+off) and custody is **derived** (env or KMS). Signer custody cannot serve it,
+because the signer would mint another key than the bot's. The bot must share
+the web's custody. Each app needs its bot online: a logged-out WhatsApp linked
+device means nobody can sign in this way.
+
+Known limit: the code is phishable like any "send this code" flow. Someone
+who gets a victim to send *their* code signs in as the victim. The bot's
+reply and the sign-in page both warn never to send a code someone else gave
+you.
 
 ### OIDC
 
@@ -196,7 +235,8 @@ server routes still read it directly and should move to `custodyFromEnv` next.
 ## Sessions
 
 There is one HS256 cookie (`holons_session`) for every method. Its `sub` is
-`telegram:<id>`, `email:<addr>`, `oidc:<iss|sub>` or `nostr:<hex>`. It
+`telegram:<id>`, `email:<addr>`, `oidc:<iss|sub>`, `whatsapp:<lid>`,
+`signal:<aci>` or `nostr:<hex>`. It
 carries:
 
 - `jti`: denylisted on logout (`DELETE /api/auth/session`).

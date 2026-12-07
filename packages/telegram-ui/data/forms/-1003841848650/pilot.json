@@ -1,0 +1,453 @@
+{
+  "id": "pilot",
+  "revision": 1,
+  "version": "2.0.0",
+  "metadata": {
+    "title": "Holons - Join the pilot",
+    "description": "Tell us about your organization and join the Holons pilot.",
+    "completionTitle": "You're in",
+    "completionMessage": "Thanks for telling us about your organization. We'll reply by email to set up a short call.",
+    "adminNotification": {
+      "enabled": true,
+      "notifyOnSubmit": true,
+      "adminIds": [
+        "235114395"
+      ],
+      "chatIds": []
+    }
+  },
+  "settings": {
+    "storagePrefix": "applications",
+    "command": "pilot"
+  },
+  "sections": [
+    {
+      "id": "section_you",
+      "type": "section",
+      "title": "You",
+      "description": "Who we should talk to."
+    },
+    {
+      "id": "name",
+      "type": "text",
+      "inputType": "text",
+      "label": "Name",
+      "prompt": "Your name",
+      "required": true
+    },
+    {
+      "id": "email",
+      "type": "text",
+      "inputType": "email",
+      "label": "Email",
+      "prompt": "Work email",
+      "required": true,
+      "validation": {
+        "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+        "errorMessage": "Enter an email address, like name@example.org."
+      }
+    },
+    {
+      "id": "role",
+      "type": "text",
+      "inputType": "text",
+      "label": "Role",
+      "prompt": "Your role"
+    },
+    {
+      "id": "section_org",
+      "type": "section",
+      "title": "Your organization",
+      "description": "A rough picture is enough. You can change everything later."
+    },
+    {
+      "id": "organization",
+      "type": "text",
+      "inputType": "text",
+      "label": "Organization",
+      "prompt": "Organization name",
+      "required": true
+    },
+    {
+      "id": "website",
+      "type": "text",
+      "inputType": "url",
+      "label": "Website",
+      "prompt": "Website",
+      "validation": {
+        "pattern": "^(https?://)?[^\\s.]+\\.[^\\s]{2,}$",
+        "errorMessage": "Enter a web address, like example.org."
+      }
+    },
+    {
+      "id": "org_type",
+      "type": "single_select",
+      "label": "Kind of organization",
+      "prompt": "What kind of organization is it?",
+      "required": true,
+      "options": [
+        {
+          "value": "company",
+          "label": "Company"
+        },
+        {
+          "value": "cooperative",
+          "label": "Cooperative"
+        },
+        {
+          "value": "nonprofit",
+          "label": "Association or non-profit"
+        },
+        {
+          "value": "network",
+          "label": "Network or federation"
+        },
+        {
+          "value": "public",
+          "label": "Public body"
+        },
+        {
+          "value": "community",
+          "label": "Community or village"
+        },
+        {
+          "value": "forming",
+          "label": "Still forming"
+        }
+      ]
+    },
+    {
+      "id": "members",
+      "type": "text",
+      "inputType": "number",
+      "label": "People taking part",
+      "prompt": "How many people take part?",
+      "hint": "Staff, members and regular volunteers.",
+      "required": true,
+      "validation": {
+        "pattern": "^\\d{1,6}$",
+        "min": 1,
+        "errorMessage": "Enter a whole number, at least 1."
+      }
+    },
+    {
+      "id": "teams",
+      "type": "text",
+      "inputType": "number",
+      "label": "Teams",
+      "prompt": "How many teams?",
+      "hint": "Departments, working groups or circles.",
+      "showIf": {
+        "field": "org_type",
+        "notIn": [
+          "forming"
+        ]
+      },
+      "validation": {
+        "pattern": "^\\d{1,6}$",
+        "min": 0,
+        "errorMessage": "Enter a whole number, or leave it empty."
+      }
+    },
+    {
+      "id": "section_needs",
+      "type": "section",
+      "title": "What should get easier",
+      "description": "What slows you down today, and what you use now."
+    },
+    {
+      "id": "challenges",
+      "type": "multi_select",
+      "label": "What slows them down",
+      "prompt": "What slows you down?",
+      "required": true,
+      "allowOther": true,
+      "otherPrompt": "What else?",
+      "options": [
+        {
+          "value": "scattered",
+          "label": "Work is scattered across chats"
+        },
+        {
+          "value": "tools",
+          "label": "Too many tools to pay for"
+        },
+        {
+          "value": "decisions",
+          "label": "Decisions take too long"
+        },
+        {
+          "value": "ownership",
+          "label": "Nobody knows who is doing what"
+        },
+        {
+          "value": "expenses",
+          "label": "Tracking shared expenses"
+        },
+        {
+          "value": "volunteers",
+          "label": "Coordinating volunteers or part-timers"
+        },
+        {
+          "value": "suppliers",
+          "label": "Buying from suppliers costs too much"
+        },
+        {
+          "value": "partners",
+          "label": "Working with partner organizations"
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "multi_select",
+      "label": "Tools today",
+      "prompt": "What do you use today?",
+      "options": [
+        {
+          "value": "email",
+          "label": "Email"
+        },
+        {
+          "value": "whatsapp",
+          "label": "WhatsApp"
+        },
+        {
+          "value": "telegram",
+          "label": "Telegram"
+        },
+        {
+          "value": "signal",
+          "label": "Signal"
+        },
+        {
+          "value": "discord",
+          "label": "Discord"
+        },
+        {
+          "value": "slack",
+          "label": "Slack"
+        },
+        {
+          "value": "teams",
+          "label": "Microsoft Teams"
+        },
+        {
+          "value": "google",
+          "label": "Google Workspace"
+        },
+        {
+          "value": "notion",
+          "label": "Notion"
+        },
+        {
+          "value": "trello",
+          "label": "Trello"
+        },
+        {
+          "value": "asana",
+          "label": "Asana"
+        },
+        {
+          "value": "clickup",
+          "label": "ClickUp"
+        },
+        {
+          "value": "spreadsheets",
+          "label": "Spreadsheets"
+        }
+      ]
+    },
+    {
+      "id": "success",
+      "type": "textarea",
+      "label": "Success in six months",
+      "prompt": "In six months, what would make this pilot a success?"
+    },
+    {
+      "id": "section_ecosystem",
+      "type": "section",
+      "title": "Your ecosystem",
+      "description": "Who you work with, and how you'd like to run Holons."
+    },
+    {
+      "id": "partners",
+      "type": "text",
+      "inputType": "number",
+      "label": "Partner organizations",
+      "prompt": "How many partner organizations do you work with closely?",
+      "hint": "Suppliers, clients, allies. They could share costs and swap with you.",
+      "validation": {
+        "pattern": "^\\d{1,6}$",
+        "min": 0,
+        "errorMessage": "Enter a whole number, or leave it empty."
+      }
+    },
+    {
+      "id": "partner_names",
+      "type": "textarea",
+      "label": "Partners",
+      "prompt": "Who are they?",
+      "hint": "If they'd like to join too, we'll invite them, with your say-so.",
+      "showIf": {
+        "field": "partners",
+        "gte": 1
+      }
+    },
+    {
+      "id": "offer",
+      "type": "textarea",
+      "label": "Could offer",
+      "prompt": "What could you offer others?"
+    },
+    {
+      "id": "need",
+      "type": "textarea",
+      "label": "Needs",
+      "prompt": "What do you need from others?"
+    },
+    {
+      "id": "plan",
+      "type": "single_select",
+      "label": "Plan",
+      "prompt": "How would you like to run Holons?",
+      "required": true,
+      "options": [
+        {
+          "value": "community",
+          "label": "Community",
+          "hint": "Free and open source, in a community hub or on your own server"
+        },
+        {
+          "value": "hosted",
+          "label": "Hosted",
+          "hint": "We run it for you, in a private space for your members"
+        },
+        {
+          "value": "onprem",
+          "label": "On-premises",
+          "hint": "On your own servers, with a commercial license"
+        },
+        {
+          "value": "whitelabel",
+          "label": "White label",
+          "hint": "Holons under your brand, for your member organizations"
+        },
+        {
+          "value": "unsure",
+          "label": "Not sure yet",
+          "hint": "Help us choose on the call"
+        }
+      ]
+    },
+    {
+      "id": "hosting",
+      "type": "single_select",
+      "label": "Where it should run",
+      "prompt": "Where should it run?",
+      "showIf": {
+        "field": "plan",
+        "in": [
+          "onprem"
+        ]
+      },
+      "options": [
+        {
+          "value": "own-servers",
+          "label": "Our own servers"
+        },
+        {
+          "value": "own-cloud",
+          "label": "Our own cloud account"
+        },
+        {
+          "value": "eu-only",
+          "label": "Anywhere, as long as it stays in the EU"
+        },
+        {
+          "value": "unsure",
+          "label": "Not sure yet"
+        }
+      ]
+    },
+    {
+      "id": "member_orgs",
+      "type": "text",
+      "inputType": "number",
+      "label": "Member organizations",
+      "prompt": "How many member organizations would you bring?",
+      "showIf": {
+        "field": "plan",
+        "in": [
+          "whitelabel"
+        ]
+      }
+    },
+    {
+      "id": "brand",
+      "type": "text",
+      "inputType": "text",
+      "label": "Brand",
+      "prompt": "The name it would carry",
+      "showIf": {
+        "field": "plan",
+        "in": [
+          "whitelabel"
+        ]
+      }
+    },
+    {
+      "id": "referral",
+      "type": "single_select",
+      "label": "Heard about us",
+      "prompt": "How did you hear about us?",
+      "options": [
+        {
+          "value": "colleague",
+          "label": "A friend or colleague"
+        },
+        {
+          "value": "partner",
+          "label": "A partner organization"
+        },
+        {
+          "value": "telegram",
+          "label": "Telegram"
+        },
+        {
+          "value": "x",
+          "label": "X"
+        },
+        {
+          "value": "substack",
+          "label": "Substack"
+        },
+        {
+          "value": "search",
+          "label": "Web search"
+        },
+        {
+          "value": "event",
+          "label": "An event"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ]
+    },
+    {
+      "id": "consent",
+      "type": "single_select",
+      "label": "Consent to be contacted",
+      "prompt": "Holons may use these answers to contact me about the pilot.",
+      "required": true,
+      "options": [
+        {
+          "value": "yes",
+          "label": "Yes"
+        }
+      ]
+    }
+  ]
+}

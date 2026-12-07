@@ -18,7 +18,10 @@ export type RememberedKey = {
   ncryptsec: string;
   pubkey: string;
   /** Only self-custody keys are remembered; server-custodied ones restore via the cookie. */
-  provider: Exclude<AuthProvider, "telegram" | "email" | "oidc">;
+  provider: Exclude<
+    AuthProvider,
+    "telegram" | "email" | "oidc" | "whatsapp" | "signal"
+  >;
   label?: string;
   /** When it was sealed (ms epoch). */
   at: number;

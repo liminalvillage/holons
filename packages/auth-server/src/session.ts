@@ -6,7 +6,8 @@
 // the apps share AUTH_JWT_SECRET, so the realm is what keeps a kiosk session
 // from being accepted by the web and the other way round.
 //
-//   sub  telegram:<id> | email:<addr> | oidc:<iss|sub> | nostr:<hex>
+//   sub  telegram:<id> | email:<addr> | oidc:<iss|sub> | whatsapp:<lid> |
+//        signal:<aci> | nostr:<hex>
 //   jti / sv / auth_time   revocation + absolute lifetime (see
 //                          @holons/core/auth session rules)
 //
@@ -38,7 +39,7 @@ export interface CustodialProfile {
 }
 
 export type KeyProvider = "passkey" | "nostr" | "ethereum";
-export type CustodialSessionProvider = "email" | "oidc";
+export type CustodialSessionProvider = "email" | "oidc" | "whatsapp" | "signal";
 
 /** Who a session cookie belongs to. */
 export type SessionIdentity =
@@ -46,7 +47,7 @@ export type SessionIdentity =
   | {
       kind: "custodial";
       provider: CustodialSessionProvider;
-      /** Custodial subject: normalized email, or oidcSubject(iss, sub). */
+      /** Custodial subject: normalized email, oidcSubject(iss, sub), or a chat account id. */
       subject: string;
       /** OIDC provider id (google, microsoft, …) — display/routing only. */
       providerId?: string;
@@ -169,7 +170,7 @@ function parseIdentity(
         provider === "passkey" || provider === "ethereum" ? provider : "nostr",
     };
   }
-  for (const provider of ["email", "oidc"] as const) {
+  for (const provider of ["email", "oidc", "whatsapp", "signal"] as const) {
     if (sub.startsWith(`${provider}:`)) {
       const subject = sub.slice(provider.length + 1);
       if (!subject) return null;

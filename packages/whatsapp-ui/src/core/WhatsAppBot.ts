@@ -201,6 +201,7 @@ export class WhatsAppBot {
           autoFound: config.chat.autoFound,
           linkCodes: h.hs,
           linkSecret: this.keys!.linkSecret,
+          loginSealKey: this.keys!.loginSealKey,
           linkCodeTtlMs: config.chat.linkCodeTtlMs,
           telegramBot: config.chat.telegramBot,
           memberRecheckMs: config.chat.memberRecheckMs,

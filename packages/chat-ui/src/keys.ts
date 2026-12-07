@@ -13,6 +13,7 @@
  */
 import {
   chatLinkSecret,
+  chatLoginSealKey,
   chatMemberSubject,
   custodyFromEnv,
   type ChatSurface,
@@ -41,6 +42,11 @@ export interface ChatKeys {
    * every chat bot of the deployment so a code made on one redeems on another.
    */
   linkSecret: string;
+  /**
+   * The key sign-in confirmations are sealed with (`login <code>`, core
+   * auth chat-login): the web server opens them with the same custody.
+   */
+  loginSealKey: Uint8Array;
 }
 
 /** Null when the deployment has no custody (no NOSTR_DERIVATION_SECRET). */
@@ -97,5 +103,12 @@ export async function chatKeys(
   // Same secret as the Telegram bot's (`chatLinkSecret`): link codes (group
   // and personal) issued here redeem there, and the other way round.
   const linkSecret = await chatLinkSecret(custody);
-  return { memberPubkey, memberSigner, signerForPubkey, linkSecret };
+  const loginSealKey = await chatLoginSealKey(custody);
+  return {
+    memberPubkey,
+    memberSigner,
+    signerForPubkey,
+    linkSecret,
+    loginSealKey,
+  };
 }

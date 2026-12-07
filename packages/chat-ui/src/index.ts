@@ -54,7 +54,9 @@ export type { HoloStore, Log, SandboxActor } from './types.js';
 export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
 export {
   ChatSandbox,
+  isDirectCommand,
   isLinkCodeCommand,
+  isLoginCommand,
   leavers,
   type DirectTurn,
   type ChatSandboxDeps,

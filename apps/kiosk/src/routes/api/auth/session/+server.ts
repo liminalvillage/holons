@@ -5,8 +5,10 @@
 //                            cookie (or a dev user in non-prod): a Telegram
 //                            profile — plus its derived signing key when
 //                            NOSTR_DERIVATION_SECRET is set, so a Telegram
-//                            login is linked wherever its chat is — or a
-//                            bare key user (pubkey + provider).
+//                            login is linked wherever its chat is — a
+//                            bare key user (pubkey + provider), or a
+//                            WhatsApp / Signal sign-in: a key user whose
+//                            key is derived here, like Telegram's.
 // DELETE /api/auth/session — log out (clear the cookie).
 
 import { json } from "@sveltejs/kit";
@@ -15,6 +17,7 @@ import { parseDevTelegramUser } from "@holons/core/auth";
 import { isNativeOrigin } from "@holons/auth-server";
 import type { RequestHandler } from "./$types";
 import {
+  chatKeyFor,
   cookieDomain,
   SESSION_COOKIE,
   type TelegramProfile,
@@ -53,6 +56,15 @@ export const GET: RequestHandler = async ({ url, cookies, request }) => {
     const native = isNativeOrigin(request.headers.get("origin"))
       ? { session: renewed }
       : {};
+    if (identity.kind === "custodial") {
+      const derived = await chatKeyFor(identity);
+      if (!derived) return json({ user: null }, { status: 401 });
+      return json({
+        key: { pubkey: derived.nostrPublicKey, provider: identity.provider },
+        nostrPrivateKey: derived.nostrPrivateKey,
+        ...native,
+      });
+    }
     return json(
       identity.kind === "telegram"
         ? {

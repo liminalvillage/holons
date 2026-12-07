@@ -22,6 +22,9 @@
  * - voice notes transcribed (or the member asked for text), photos hosted
  * - the agent turn as the sender, pinned to the bound holon, with a
  *   membership re-check before any write
+ * - sign-in with this app (`@holons/core/auth` chat-login): `login <code>`
+ *   in a private chat vouches that this account sent the code the web
+ *   showed, so the web signs the person in on the key their groups know
  * - AI premium (`@holons/core/premium`, gate in ./premium.ts): plain-language
  *   turns need the holon to have premium when the deployment asks for it
  *   (AI_PREMIUM=required); commands stay free; `/premium` says where to
@@ -32,6 +35,13 @@
  * participant lookup, downloading, sending.
  */
 import {
+  chatMemberSubject,
+  confirmChatLogin,
+  isChatSurface,
+  parseChatLoginCommand,
+  storeChatLogin,
+} from '@holons/core/auth';
+import {
   TELEGRAM_PROVIDER,
   autoFoundDecision,
   canIssueLinkCode,
@@ -40,6 +50,7 @@ import {
   holonNameForChat,
   issueLinkCode,
   makeChatBinding,
+  personOfAccount,
   redeemHolonLink,
   storeLinkCode,
   type AutoFoundPolicy,
@@ -96,6 +107,11 @@ export interface ChatSandboxDeps {
   linkCodes?: LinkCodeDB;
   linkSecret?: string | null;
   linkCodeTtlMs?: number;
+  /**
+   * Seals sign-in confirmations (`login <code>`); with `linkCodes` and
+   * `linkSecret` it turns on sign-in with this app. Null = off.
+   */
+  loginSealKey?: Uint8Array | null;
   /** The Telegram bot's username (no @), named in personal-code instructions. */
   telegramBot?: string | null;
   /** Send a participant a private message; false when it could not go. */
@@ -147,13 +163,30 @@ export interface DirectTurn {
   text: string;
 }
 
-/** Whether a message is the link command — the one thing anyone may send the bot privately. */
+/** Whether a message is the link command. */
 export function isLinkCodeCommand(text: string): boolean {
   return /^[/!]linkcode(?:\s|$)/i.test(String(text ?? '').trim());
 }
 
+/** Whether a message is the sign-in command (`login <code>`). */
+export function isLoginCommand(text: string): boolean {
+  return parseChatLoginCommand(text) !== null;
+}
+
+/**
+ * Whether a private message is one anyone may send the bot: the link
+ * command or the sign-in command. Everything else is for operators only.
+ */
+export function isDirectCommand(text: string): boolean {
+  return isLinkCodeCommand(text) || isLoginCommand(text);
+}
+
 /** A group without premium hears the offer at most once per window. */
 const PREMIUM_OFFER_WINDOW_MS = 10 * 60 * 1000;
+
+/** Sign-in attempts per account per window (each one writes to the relays). */
+const LOGIN_LIMIT = 5;
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
 
 function idsOf(p: ChatParticipant): string[] {
   return [p.id, ...(p.aliases ?? [])];
@@ -164,6 +197,8 @@ export class ChatSandbox {
   private readonly creating = new Map<string, Promise<ChatBinding | null>>();
   /** Unbound groups already told how to get linked (once per process). */
   private readonly toldUnbound = new Set<string>();
+  /** Recent sign-in attempts per account (rate limit). */
+  private readonly logins = new Map<string, number[]>();
   /** When each group was last told about premium (one offer per window). */
   private readonly offered = new Map<string, number>();
   private readonly b: (s: string) => string;
@@ -593,11 +628,14 @@ export class ChatSandbox {
   }
 
   /**
-   * A private message from anyone: only `/linkcode` is answered — a personal
-   * code, or redeeming one (this account joins a Telegram person). Null when
-   * it is not that command (the transport decides what else a DM may do).
+   * A private message from anyone: only `/linkcode` (a personal code, or
+   * redeeming one: this account joins a Telegram person) and `login <code>`
+   * (sign in on the web) are answered. Null when it is neither (the
+   * transport decides what else a DM may do).
    */
   async directMessage(turn: DirectTurn): Promise<string | null> {
+    const login = parseChatLoginCommand(turn.text);
+    if (login !== null) return this.confirmLogin(turn.participant, login);
     if (!isLinkCodeCommand(turn.text)) return null;
     const arg = turn.text
       .trim()
@@ -627,6 +665,73 @@ export class ChatSandbox {
     return result.person?.alreadyLinked
       ? `This ${this.deps.surface} account is already linked to your Telegram account.`
       : `Linked: this ${this.deps.surface} account and your Telegram account are now one person — what you do here counts as you on every board. Unlink it any time with /key on Telegram.`;
+  }
+
+  /**
+   * `login <code>`: vouch that this account sent the code a sign-in page
+   * showed. The confirmation names the account only sealed, and the account
+   * is the one its groups know (the same id its member key derives from).
+   */
+  private async confirmLogin(
+    participant: ChatParticipant,
+    code: string
+  ): Promise<string> {
+    const provider = this.deps.provider;
+    const db = this.deps.linkCodes;
+    const secret = this.deps.linkSecret;
+    const sealKey = this.deps.loginSealKey;
+    if (!isChatSurface(provider) || !db || !secret || !sealKey)
+      return `Signing in with ${this.deps.surface} is not enabled on this bot.`;
+    if (!code)
+      return 'Send the code your sign-in page shows, like: login K7QM-3XRA';
+    const now = this.now();
+    const recent = (this.logins.get(participant.id) ?? []).filter(
+      t => now - t < LOGIN_WINDOW_MS
+    );
+    if (recent.length >= LOGIN_LIMIT)
+      return 'Too many sign-in attempts. Wait a few minutes and start again.';
+    recent.push(now);
+    this.logins.set(participant.id, recent);
+
+    let person: string | null = null;
+    try {
+      person = await personOfAccount(
+        db,
+        provider,
+        this.deps.membership.memberKey(participant)
+      );
+    } catch {
+      person = null; // signs in as the chat account itself
+    }
+    const record = await confirmChatLogin({
+      code,
+      idSecret: secret,
+      sealKey,
+      grant: {
+        ...chatMemberSubject(provider, participant.id),
+        ...(person ? { person } : {}),
+      },
+      now: Math.floor(now / 1000),
+    });
+    if (!record)
+      return 'That is not a sign-in code. Start again on the sign-in page.';
+    try {
+      await storeChatLogin(db, record);
+    } catch (err) {
+      this.deps.log?.warn('Sign-in confirmation not stored', {
+        error: String(err),
+      });
+      return 'I could not confirm your sign-in just now. Try again in a minute.';
+    }
+    this.deps.log?.info('Sign-in confirmed');
+    return (
+      `Done: go back to the sign-in page, it continues by itself` +
+      (person
+        ? ' (as your Telegram account, which this one is linked to).'
+        : '.') +
+      `\nDidn't start a sign-in yourself? Then someone sent you their code: ` +
+      `don't send codes you get from others. Sign out everywhere from Settings if in doubt.`
+    );
   }
 
   private async found(chatId: string, chatName: string): Promise<ChatBinding> {

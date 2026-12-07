@@ -29,7 +29,8 @@ import {
 import {
   ChatSandbox,
   isDirectMessageAllowed,
-  isLinkCodeCommand,
+  isDirectCommand,
+  isLoginCommand,
   resolveReply,
   shouldRespondInGroup,
   textReply,
@@ -122,6 +123,8 @@ export interface WhatsAppUIDeps {
   /** Link codes (groups and people): the shared store and the secret their hash is keyed with. */
   linkCodes?: LinkCodeDB;
   linkSecret?: string | null;
+  /** Seals `login <code>` confirmations (sign in with this app on the web). */
+  loginSealKey?: Uint8Array | null;
   linkCodeTtlMs?: number;
   /** The Telegram bot's username, named in personal link-code instructions. */
   telegramBot?: string | null;
@@ -173,6 +176,7 @@ export class WhatsAppUI {
         : { autoCreate: deps.autoCreate ?? false }),
       ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
       linkSecret: deps.linkSecret ?? null,
+      loginSealKey: deps.loginSealKey ?? null,
       ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
       telegramBot: deps.telegramBot ?? null,
       sendPrivate: (p, text) => this.sendPrivate(p, text),
@@ -504,8 +508,8 @@ export class WhatsAppUI {
       ids.push(...idsOf(pn));
     }
     const text = extractText(msg.message);
-    if (isLinkCodeCommand(text)) {
-      // The one thing anyone may send privately. The sender as a participant:
+    if (isDirectCommand(text)) {
+      // What anyone may send privately (/linkcode, login <code>). The sender as a participant:
       // the LID, as in groups, so the key is the one their groups see. A chat
       // that shows only a phone number is mapped to its LID; without one the
       // key would differ from the group key, so no code is made at all.
@@ -518,7 +522,9 @@ export class WhatsAppUI {
         await this.reply(
           jid,
           msg,
-          'I cannot tell which account this is yet. Send /linkcode me in a group we share instead, and I will message you the code.'
+          isLoginCommand(text)
+            ? 'WhatsApp has not told me which account this chat belongs to yet, so I cannot sign you in from it. Try again in a little while.'
+            : 'I cannot tell which account this is yet. Send /linkcode me in a group we share instead, and I will message you the code.'
         );
         return;
       }

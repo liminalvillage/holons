@@ -7,7 +7,8 @@
 	// key and an Ethereum wallet are equal secondary options. Every option ends
 	// in a `login` event carrying a ProviderLogin (a usable Nostr key) — except
 	// the server-custodied ones: Telegram (`telegram` event) and OIDC providers
-	// are full-page redirects, email sends a magic link. Which options show is
+	// are full-page redirects, email sends a magic link, WhatsApp / Signal show
+	// a code to send the bot (ChatSignIn). Which options show is
 	// the server's call (/api/auth/config): an org deployment offers only
 	// email / work accounts and never a raw key.
 	import { createEventDispatcher, onMount } from 'svelte';
@@ -15,6 +16,7 @@
 	import MyHolonsIcon from '../../dashboard/sidebar/icons/MyHolonsIcon.svelte';
 	import ProviderTile from './ProviderTile.svelte';
 	import NostrKeySheet from './NostrKeySheet.svelte';
+	import ChatSignIn from './ChatSignIn.svelte';
 	import { isPasskeySupported, signInWithPasskey } from '$lib/auth/passkey';
 	import { isWalletAvailable, signInWithEthereum } from '$lib/auth/ethereum';
 	import { AuthUiError, type ProviderLogin } from '$lib/auth/types';
@@ -27,7 +29,7 @@
 	let busy: Busy = null;
 	let error = '';
 	let errorSoft = false;
-	let sheet: 'none' | 'nostr' = 'none';
+	let sheet: 'none' | 'nostr' | 'whatsapp' | 'signal' = 'none';
 	let offerCreatePasskey = false;
 
 	let passkeyOk = false;
@@ -41,7 +43,8 @@
 	// No passkeys in the app: see the note in $lib/auth/passkey.ts.
 	$: has = (m: LoginMethod) => (m === 'passkey' && isNative ? false : $methodOffered(m));
 	$: tileCount = (['telegram', 'passkey', 'ethereum'] as const).filter((m) => has(m)).length;
-	$: custodialTop = has('email') || $authConfig.oidcProviders.length > 0;
+	$: chatApps = (['whatsapp', 'signal'] as const).filter((m) => has(m));
+	$: custodialTop = has('email') || $authConfig.oidcProviders.length > 0 || chatApps.length > 0;
 	$: nothingOffered = $authConfigLoaded && $authConfig.methods.length === 0;
 
 	function returnTo(): string {
@@ -120,6 +123,8 @@
 
 	{#if sheet === 'nostr'}
 		<NostrKeySheet on:login={onNostrLogin} on:back={() => { sheet = 'none'; error = ''; }} />
+	{:else if sheet === 'whatsapp' || sheet === 'signal'}
+		<ChatSignIn provider={sheet} on:back={() => { sheet = 'none'; error = ''; }} />
 	{:else}
 		<p class="subtitle">
 			{#if $authConfig.custodialOnly}
@@ -147,6 +152,11 @@
 				{#each $authConfig.oidcProviders as p (p.id)}
 					<button class="account" type="button" disabled={!!busy} on:click={() => oidc(p.id)}>
 						Continue with {p.label}
+					</button>
+				{/each}
+				{#each chatApps as app (app)}
+					<button class="account" type="button" disabled={!!busy} on:click={() => { sheet = app; error = ''; }}>
+						Continue with {app === 'whatsapp' ? 'WhatsApp' : 'Signal'}
 					</button>
 				{/each}
 				{#if has('email')}

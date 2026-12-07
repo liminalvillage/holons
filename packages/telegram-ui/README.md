@@ -165,7 +165,33 @@ DASHBOARD_ADDRESS=https://...     # Web dashboard URL
 SHOW_QUESTS_AS_IMAGES=true       # Enable image mode
 QUEST_IMAGE_FAST_MODE=false      # Use simplified images
 NODE_ENV=development             # Environment mode
+APPLICATIONS_TOKEN=...           # Bearer secret for POST /applications (unset = refuse all)
 ```
+
+### Forms and applications
+
+Every holon can have forms. A form is the holon's `forms/<form>` record, or
+else the file `data/forms/<holon>/<form>.json` shipped with the bot (the
+pilot form on holons.io is `data/forms/-1003841848650/pilot.json`). The
+format and its rules (`showIf`, options, `allowOther`, validation, who is
+notified) live in `@holons/core/forms`.
+
+```
+GET  /forms/<holon>/<form>          → the definition, without metadata.adminNotification
+POST /applications/<holon>/<form>
+Authorization: Bearer <APPLICATIONS_TOKEN>
+{ id, submittedAt, source: 'web', status: 'submitted', email, name, data }
+→ { ok, holon, form, lens: 'applications', id, created, notified }
+```
+
+`data` is checked against the form: answers to hidden questions are dropped,
+anything else wrong is a 400 with `errors: [{ id, message }]`. The record is
+kept in the holon's `applications` lens, item id = `id` (a repeated id keeps
+the stored record and tells nobody again). The lens is private: before the
+first write the bot locks it with `@holons/core/privacy` (audience: the
+holon itself), and it answers 503 rather than write in the clear. A new
+application is summarised to the form's `adminNotification.chatIds` and
+`adminIds`.
 
 ## Commands Reference
 
