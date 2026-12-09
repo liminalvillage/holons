@@ -141,11 +141,17 @@ describe('ChatSandbox', () => {
   it('a wordless mention on a reply asks the agent to guess and confirm', async () => {
     const t = setup();
     await t.sandbox.handleGroupMessage(
-      turn({ text: '', quoted: { text: 'the gate is broken again', from: 'Ada' } })
+      turn({
+        text: '',
+        quoted: { text: 'the gate is broken again', from: 'Ada' },
+      })
     );
     expect(t.replies[0].text).toBe(WORDLESS_REPLY_TEXT);
     expect(t.replies[0].text).toMatch(/Change nothing/);
-    expect(t.replies[0].quoted).toEqual({ text: 'the gate is broken again', from: 'Ada' });
+    expect(t.replies[0].quoted).toEqual({
+      text: 'the gate is broken again',
+      from: 'Ada',
+    });
   });
 
   it('passes photos', async () => {
