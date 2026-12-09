@@ -16,6 +16,7 @@ export {
   contextLines,
   WORDLESS_REPLY_TEXT,
   BARE_MENTION_REPLY,
+  BARE_MENTION_TEXT,
   type InboundAudio,
   type InboundPicture,
   type QuotedContext,
@@ -52,6 +53,11 @@ export {
   type TranscriberOptions,
 } from './voice.js';
 export { chatKeys, type ChatKeys } from './keys.js';
+export {
+  RecentChatter,
+  type RecentMessage,
+  type RecentChatterOptions,
+} from './recent.js';
 export type { HoloStore, Log, SandboxActor } from './types.js';
 export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
 export {

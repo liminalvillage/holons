@@ -299,6 +299,12 @@ export class WhatsAppUI {
         fromMe: false,
       })
     ) {
+      // Kept briefly (memory only) so a later mention can point at it.
+      this.sandbox.overhear(
+        jid,
+        extractText(msg.message),
+        msg.pushName ?? undefined
+      );
       // A mention that names no id of ours is the usual way a bot goes
       // quiet (its LID unknown after a reconnect): say so, without content.
       if (ctx?.mentionedJid?.length)

@@ -226,8 +226,12 @@ export class SignalUI {
         requireMention: this.deps.requireMention,
         fromMe: false,
       })
-    )
+    ) {
+      // Kept briefly (memory only) so a later mention can point at it.
+      if (msg.text)
+        this.sandbox.overhear(groupId, msg.text, msg.sourceName || undefined);
       return;
+    }
 
     let group = await this.deps.directory.get(groupId);
     let participant = group

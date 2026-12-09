@@ -62,8 +62,10 @@ import {
   type LinkRefusal,
   type RedeemRefusal,
 } from '@holons/core/sandbox';
+import { RecentChatter } from './recent.js';
 import {
   BARE_MENTION_REPLY,
+  BARE_MENTION_TEXT,
   WORDLESS_REPLY_TEXT,
   type InboundAudio,
   type InboundPicture,
@@ -125,6 +127,8 @@ export interface ChatSandboxDeps {
   listChats?: () => Promise<KnownChat[]>;
   /** AI premium; absent = every bound group gets plain-language turns. */
   premium?: PremiumGate;
+  /** Recent unaddressed group talk (default: a fresh in-memory window). */
+  recent?: RecentChatter;
   now?: () => number;
   log?: Log;
 }
@@ -203,11 +207,14 @@ export class ChatSandbox {
   private readonly logins = new Map<string, number[]>();
   /** When each group was last told about premium (one offer per window). */
   private readonly offered = new Map<string, number>();
+  /** What members said without addressing the bot, per group (memory only). */
+  private readonly recent: RecentChatter;
   private readonly b: (s: string) => string;
   private readonly policy: AutoFoundPolicy;
   private readonly now: () => number;
 
   constructor(private readonly deps: ChatSandboxDeps) {
+    this.recent = deps.recent ?? new RecentChatter();
     this.b = deps.bold ?? (s => s);
     this.policy = deps.autoFound ?? { enabled: deps.autoCreate ?? false };
     this.now = deps.now ?? Date.now;
@@ -299,6 +306,15 @@ export class ChatSandbox {
   /**
    * Handle a group message. Returns what to answer, or null to stay silent.
    */
+  /**
+   * A group message that did not address the bot: kept briefly so a later
+   * mention can be read against it. Commands are not conversation.
+   */
+  overhear(chatId: string, text: string, from?: string): void {
+    if (/^[/!]\w/.test(text.trim())) return;
+    this.recent.record(chatId, text, from);
+  }
+
   async handleGroupMessage(turn: GroupTurn): Promise<ChatReply | null> {
     const command = /^[/!](\w+)\s*(.*)$/s.exec(turn.text);
     if (command) {
@@ -354,7 +370,11 @@ export class ChatSandbox {
     const pictures = turn.pictures ? await turn.pictures() : [];
     if (!text && (audio.length || turn.quoted?.text || turn.quoted?.taskId))
       text = WORDLESS_REPLY_TEXT;
-    if (!text && !pictures.length) return textReply(BARE_MENTION_REPLY);
+    const recent = this.recent.get(turn.chatId);
+    if (!text && !pictures.length) {
+      if (!recent.length) return textReply(BARE_MENTION_REPLY);
+      text = BARE_MENTION_TEXT;
+    }
 
     const actor: SandboxActor = {
       id: this.deps.membership.memberKey(turn.participant),
@@ -370,6 +390,7 @@ export class ChatSandbox {
       ...(pictures.length ? { pictures } : {}),
       ...(audio.length ? { audio } : {}),
       ...(turn.quoted ? { quoted: turn.quoted } : {}),
+      ...(recent.length ? { recent } : {}),
       ...(turn.stillMember ? { stillMember: turn.stillMember } : {}),
       ...(this.linkCodesEnabled() && this.deps.sendPrivate
         ? {
@@ -469,6 +490,7 @@ export class ChatSandbox {
   private async adopt(binding: ChatBinding): Promise<void> {
     await this.deps.bindings.set(binding);
     this.deps.histories.clear(binding.chatId);
+    this.recent.clear(binding.chatId);
     this.synced.delete(binding.chatId);
     this.toldUnbound.delete(binding.chatId);
     this.deps.log?.info('Group linked to an existing holon', {
@@ -843,6 +865,7 @@ export class ChatSandbox {
   /** The bot left a group: forget its state (the binding stays). */
   forgetChat(chatId: string): void {
     this.deps.histories.clear(chatId);
+    this.recent.clear(chatId);
     this.synced.delete(chatId);
     this.toldUnbound.delete(chatId);
   }

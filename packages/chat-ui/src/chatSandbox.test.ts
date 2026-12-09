@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatParticipant } from '@holons/core/sandbox';
 import {
   BARE_MENTION_REPLY,
+  BARE_MENTION_TEXT,
   WORDLESS_REPLY_TEXT,
   type ReplyInput,
 } from './agent.js';
@@ -136,6 +137,31 @@ describe('ChatSandbox', () => {
     );
     expect(out?.text).toBe(BARE_MENTION_REPLY);
     expect(t.agent.reply).not.toHaveBeenCalled();
+  });
+
+  it('a bare mention after group talk reads it, guesses and asks to confirm', async () => {
+    const t = setup();
+    t.sandbox.overhear('g1', 'someone should fix the gate tomorrow', 'Ada');
+    t.sandbox.overhear('g1', '/help');
+    t.sandbox.overhear('other', 'not this group');
+    await t.sandbox.handleGroupMessage(
+      turn({ text: '', pictures: async () => [] })
+    );
+    expect(t.replies[0].text).toBe(BARE_MENTION_TEXT);
+    expect(t.replies[0].recent).toEqual([
+      expect.objectContaining({
+        from: 'Ada',
+        text: 'someone should fix the gate tomorrow',
+      }),
+    ]);
+  });
+
+  it('passes the recent talk along with a worded mention too', async () => {
+    const t = setup();
+    t.sandbox.overhear('g1', 'we are out of olive oil', 'Bo');
+    await t.sandbox.handleGroupMessage(turn({ text: 'add that' }));
+    expect(t.replies[0].text).toBe('add that');
+    expect(t.replies[0].recent?.[0].text).toBe('we are out of olive oil');
   });
 
   it('a wordless mention on a reply asks the agent to guess and confirm', async () => {
