@@ -1953,7 +1953,8 @@ class UI {
       if (klass === 'table') {
         initialViewport = { width: 1400, height: 1200, deviceScaleFactor: 1 };
       } else if (klass === 'quest-card') {
-        initialViewport = { width: 800, height: 600, deviceScaleFactor: 1 };
+        // 2x: the card is small, and a 1x picture looks soft on phones.
+        initialViewport = { width: 800, height: 600, deviceScaleFactor: 2 };
       }
 
       page.setDefaultTimeout(5000);
@@ -2053,11 +2054,16 @@ class UI {
             // deviceScaleFactor only shrinks the output bitmap — layout and
             // clip coordinates stay in CSS pixels.
             const MAX_OUTPUT_PIXELS = 2_000_000;
-            const outputPixels = newViewport.width * newViewport.height;
+            const baseScale = initialViewport.deviceScaleFactor;
+            const outputPixels =
+              newViewport.width * newViewport.height * baseScale * baseScale;
             newViewport.deviceScaleFactor =
               outputPixels > MAX_OUTPUT_PIXELS
-                ? Math.max(0.5, Math.sqrt(MAX_OUTPUT_PIXELS / outputPixels))
-                : 1;
+                ? Math.max(
+                    0.5,
+                    baseScale * Math.sqrt(MAX_OUTPUT_PIXELS / outputPixels)
+                  )
+                : baseScale;
 
             console.log(
               `Resizing viewport for ${onElement}: ${newViewport.width}x${newViewport.height} @${newViewport.deviceScaleFactor.toFixed(2)}x`

@@ -55,8 +55,8 @@ export async function screenshotCard(
 ): Promise<Uint8Array> {
   const tab = await (await getBrowser()).newPage();
   try {
-    // Same viewport and scale as the Telegram bot's quest cards.
-    await tab.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
+    // Same viewport and scale as the Telegram bot's quest cards (2x: crisp on phones).
+    await tab.setViewport({ width: 800, height: 600, deviceScaleFactor: 2 });
     await tab.setContent(page, { waitUntil: 'domcontentloaded' });
     await tab.waitForSelector(selector, { timeout: 2000 }).catch(() => {});
     // Wait for embedded pictures (runs in the page, hence a string).

@@ -222,7 +222,7 @@ describe('SandboxAgent', () => {
       }
     );
     expect(reply.images).toEqual([card]);
-    expect(pages[0]).toContain('quest-side-image');
+    expect(pages[0]).toContain('class="qc-media"');
     expect(pages[0]).toContain('data:image/png;base64,');
   });
 

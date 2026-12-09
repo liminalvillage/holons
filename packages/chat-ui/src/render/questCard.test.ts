@@ -24,7 +24,38 @@ describe('questCardElement', () => {
       participants: [{ id: 'a', first_name: 'Roberto', last_name: 'Valenti' }],
     });
     expect(card).toContain('&lt;b&gt;x&lt;/b&gt;');
-    expect(card).toContain('participant-name');
+    expect(card).toContain('qc-person');
     expect(card).toContain('Roberto');
+  });
+
+  it('marks a completed task as done: banner, ticked title, completion day', () => {
+    const card = questCardElement({
+      ...base,
+      status: 'completed',
+      completed_at: '2026-12-08T16:20:00Z',
+    });
+    expect(card).toContain('tone-done');
+    expect(card).toContain('class="qc-banner"');
+    expect(card).toContain('<strong>Done</strong>');
+    expect(card).toContain('Completed Dec 8');
+    expect(card).not.toContain('class="qc-status"');
+  });
+
+  it('says Open without people and In progress with them', () => {
+    expect(questCardElement(base)).toContain('>Open</span>');
+    const taken = questCardElement({ ...base, participants: [{ id: 'a' }] });
+    expect(taken).toContain('>In progress</span>');
+    expect(taken).not.toContain('class="qc-banner"');
+  });
+
+  it('uses no emoji (chat bot images may lack an emoji font)', () => {
+    const card = questCardElement({
+      ...base,
+      type: 'event',
+      description: 'x',
+      when: '2026-12-06',
+      appreciation: [{ id: 'b', first_name: 'Ada' }],
+    });
+    expect(card).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 });
