@@ -291,7 +291,12 @@ export class WhatsAppUI {
   ): Promise<void> {
     const ctx = contextInfoOf(msg.message);
     const botIds = this.botIds();
-    const addressed = isAddressedToBot(ctx, { ids: botIds });
+    const addressed =
+      isAddressedToBot(ctx, { ids: botIds }) ||
+      this.sandbox.expectsAnswer(
+        jid,
+        idsOf(msg.key.participant, msg.key.participantAlt)
+      );
     if (
       !shouldRespondInGroup({
         addressed,

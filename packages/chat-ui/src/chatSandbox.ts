@@ -187,6 +187,9 @@ export function isDirectCommand(text: string): boolean {
   return isLinkCodeCommand(text) || isLoginCommand(text);
 }
 
+/** How long a question the bot asked waits for a plain (unmentioned) answer. */
+export const ANSWER_WINDOW_MS = 5 * 60 * 1000;
+
 /** A group without premium hears the offer at most once per window. */
 const PREMIUM_OFFER_WINDOW_MS = 10 * 60 * 1000;
 
@@ -209,6 +212,14 @@ export class ChatSandbox {
   private readonly offered = new Map<string, number>();
   /** What members said without addressing the bot, per group (memory only). */
   private readonly recent: RecentChatter;
+  /**
+   * Who the bot just asked something, per group: their next message is the
+   * answer ("yes") even without a mention or a quote, until `until`.
+   */
+  private readonly awaiting = new Map<
+    string,
+    { ids: string[]; until: number }
+  >();
   private readonly b: (s: string) => string;
   private readonly policy: AutoFoundPolicy;
   private readonly now: () => number;
@@ -315,7 +326,37 @@ export class ChatSandbox {
     this.recent.record(chatId, text, from);
   }
 
+  /**
+   * Whether a group message that neither mentions nor quotes the bot is
+   * still meant for it: the sender is the member it just asked a question
+   * (`senderIds`: any of their ids on this transport).
+   */
+  expectsAnswer(chatId: string, senderIds: readonly string[]): boolean {
+    const wait = this.awaiting.get(chatId);
+    if (!wait) return false;
+    if (this.now() >= wait.until) {
+      this.awaiting.delete(chatId);
+      return false;
+    }
+    return senderIds.some(id => wait.ids.includes(id));
+  }
+
   async handleGroupMessage(turn: GroupTurn): Promise<ChatReply | null> {
+    this.awaiting.delete(turn.chatId);
+    const reply = await this.groupTurn(turn);
+    // A question back ("Shall I?") waits for that member's plain answer.
+    if (
+      reply?.text &&
+      (/\?\s*$/.test(reply.text) || reply.text === BARE_MENTION_REPLY)
+    )
+      this.awaiting.set(turn.chatId, {
+        ids: [turn.participant.id, ...(turn.participant.aliases ?? [])],
+        until: this.now() + ANSWER_WINDOW_MS,
+      });
+    return reply;
+  }
+
+  private async groupTurn(turn: GroupTurn): Promise<ChatReply | null> {
     const command = /^[/!](\w+)\s*(.*)$/s.exec(turn.text);
     if (command) {
       const out = await this.command(

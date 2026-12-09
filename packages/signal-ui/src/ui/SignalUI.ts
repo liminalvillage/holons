@@ -219,7 +219,9 @@ export class SignalUI {
     const photos = msg.attachments.filter(isImage);
     if (photos.length)
       this.recent.remember(groupId, msg.sourceUuid, msg.timestamp, photos);
-    const addressed = isAddressedToBot(msg, this.bot());
+    const addressed =
+      isAddressedToBot(msg, this.bot()) ||
+      this.sandbox.expectsAnswer(groupId, [msg.sourceUuid]);
     if (
       !shouldRespondInGroup({
         addressed,

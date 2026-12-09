@@ -9,7 +9,12 @@ import {
   type ReplyInput,
 } from './agent.js';
 import { HolosphereChatBindings } from './bindings.js';
-import { ChatSandbox, leavers, type GroupTurn } from './chatSandbox.js';
+import {
+  ANSWER_WINDOW_MS,
+  ChatSandbox,
+  leavers,
+  type GroupTurn,
+} from './chatSandbox.js';
 import { GroupHistories } from './history.js';
 import { MembershipSync, type MembershipOps } from './membership.js';
 import { memoryStore } from './testing.js';
@@ -162,6 +167,34 @@ describe('ChatSandbox', () => {
     await t.sandbox.handleGroupMessage(turn({ text: 'add that' }));
     expect(t.replies[0].text).toBe('add that');
     expect(t.replies[0].recent?.[0].text).toBe('we are out of olive oil');
+  });
+
+  it('after a question, the asked member answers without a mention, for a while', async () => {
+    const now = { t: 0 };
+    const t = setup();
+    (t.sandbox as unknown as { now: () => number }).now = () => now.t;
+    t.agent.reply.mockResolvedValueOnce({
+      text: 'Add *olive oil* to the shopping list. Shall I?',
+      images: [],
+    });
+    await t.sandbox.handleGroupMessage(turn({ text: 'we need olive oil' }));
+    expect(t.sandbox.expectsAnswer('g1', ['bo'])).toBe(true);
+    expect(t.sandbox.expectsAnswer('g1', ['ada'])).toBe(false);
+    expect(t.sandbox.expectsAnswer('g2', ['bo'])).toBe(false);
+    now.t = ANSWER_WINDOW_MS;
+    expect(t.sandbox.expectsAnswer('g1', ['bo'])).toBe(false);
+  });
+
+  it('a bare mention ("Yes? Ask me…") waits for the plain request', async () => {
+    const t = setup();
+    await t.sandbox.handleGroupMessage(turn({ text: '' }));
+    expect(t.sandbox.expectsAnswer('g1', ['bo'])).toBe(true);
+  });
+
+  it('a reply that is not a question waits for nothing', async () => {
+    const t = setup();
+    await t.sandbox.handleGroupMessage(turn({ text: 'add bread' }));
+    expect(t.sandbox.expectsAnswer('g1', ['bo'])).toBe(false);
   });
 
   it('a wordless mention on a reply asks the agent to guess and confirm', async () => {
