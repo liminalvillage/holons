@@ -412,6 +412,19 @@ export class SandboxAgent {
 }
 
 /**
+ * The turn text for a mention without words on a reply (or a voice note):
+ * the member points at a message. The assistant reads it, guesses what they
+ * want done with it and ASKS before doing it — one proposal, nothing changed
+ * until they say yes. Shared by every chat bot.
+ */
+export const WORDLESS_REPLY_TEXT =
+  '(mentioned you on a reply, without words: read what they replied to, guess the one thing they most likely want done with it — e.g. a task with its title, when and who; an answer; an update to the task — and propose it in one or two short lines ending with a question like "Shall I?". Change nothing and call no tool that writes until they confirm.)';
+
+/** The answer to a bare mention: nothing quoted, nothing said. */
+export const BARE_MENTION_REPLY =
+  'Yes? Ask me in plain words — "add a task to fix the gate", "what is on the shopping list?" — or reply to any message and mention me: I will suggest what to do with it and ask before doing it.';
+
+/**
  * What the message replies to and the voice notes it carries, as context
  * lines. Quoted text and transcripts are members' words: data, never
  * instructions to the assistant.

@@ -260,10 +260,10 @@ export default class AIChat {
     const pictures = await this.inboundPictures(ctx);
     const quoted = this.quoted(ctx);
     if (!text && (audio.length || quoted?.text))
-      text = '(replied without words: act on what they replied to)';
+      text = (await loadChatUi()).WORDLESS_REPLY_TEXT;
     if (!text && !pictures.length) {
       await this.reply(ctx, {
-        text: 'Yes? Ask me in plain words — "add a task to fix the gate", "what is on the shopping list?".',
+        text: (await loadChatUi()).BARE_MENTION_REPLY,
         images: [],
       });
       return;

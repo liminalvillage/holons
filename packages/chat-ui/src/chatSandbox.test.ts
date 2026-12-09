@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatParticipant } from '@holons/core/sandbox';
-import type { ReplyInput } from './agent.js';
+import {
+  BARE_MENTION_REPLY,
+  WORDLESS_REPLY_TEXT,
+  type ReplyInput,
+} from './agent.js';
 import { HolosphereChatBindings } from './bindings.js';
 import { ChatSandbox, leavers, type GroupTurn } from './chatSandbox.js';
 import { GroupHistories } from './history.js';
@@ -125,7 +129,26 @@ describe('ChatSandbox', () => {
     expect(t.replies[0].text).toBe('buy bread');
   });
 
-  it('passes photos, and stays silent with nothing to do', async () => {
+  it('a bare mention gets a short answer, not the agent', async () => {
+    const t = setup();
+    const out = await t.sandbox.handleGroupMessage(
+      turn({ text: '', pictures: async () => [] })
+    );
+    expect(out?.text).toBe(BARE_MENTION_REPLY);
+    expect(t.agent.reply).not.toHaveBeenCalled();
+  });
+
+  it('a wordless mention on a reply asks the agent to guess and confirm', async () => {
+    const t = setup();
+    await t.sandbox.handleGroupMessage(
+      turn({ text: '', quoted: { text: 'the gate is broken again', from: 'Ada' } })
+    );
+    expect(t.replies[0].text).toBe(WORDLESS_REPLY_TEXT);
+    expect(t.replies[0].text).toMatch(/Change nothing/);
+    expect(t.replies[0].quoted).toEqual({ text: 'the gate is broken again', from: 'Ada' });
+  });
+
+  it('passes photos', async () => {
     const t = setup();
     await t.sandbox.handleGroupMessage(
       turn({
@@ -137,11 +160,6 @@ describe('ChatSandbox', () => {
       text: '',
       pictures: [{ url: 'https://blossom.holons.io/a.jpg' }],
     });
-    expect(
-      await t.sandbox.handleGroupMessage(
-        turn({ text: '', pictures: async () => [] })
-      )
-    ).toBeNull();
   });
 
   it('without auto-create, asks for a link', async () => {

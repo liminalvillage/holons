@@ -62,11 +62,13 @@ import {
   type LinkRefusal,
   type RedeemRefusal,
 } from '@holons/core/sandbox';
-import type {
-  InboundAudio,
-  InboundPicture,
-  QuotedContext,
-  ReplyInput,
+import {
+  BARE_MENTION_REPLY,
+  WORDLESS_REPLY_TEXT,
+  type InboundAudio,
+  type InboundPicture,
+  type QuotedContext,
+  type ReplyInput,
 } from './agent.js';
 import type { ChatBindingStore } from './bindings.js';
 import type { GroupHistories } from './history.js';
@@ -351,8 +353,8 @@ export class ChatSandbox {
     }
     const pictures = turn.pictures ? await turn.pictures() : [];
     if (!text && (audio.length || turn.quoted?.text || turn.quoted?.taskId))
-      text = '(replied without words: act on what they replied to)';
-    if (!text && !pictures.length) return null;
+      text = WORDLESS_REPLY_TEXT;
+    if (!text && !pictures.length) return textReply(BARE_MENTION_REPLY);
 
     const actor: SandboxActor = {
       id: this.deps.membership.memberKey(turn.participant),
