@@ -32,6 +32,7 @@ import {
   MAX_REPLY_IMAGES,
   isDirectMessageAllowed,
   isDirectCommand,
+  isOperatorCommand,
   leavers,
   resolveReply,
   shouldRespondInGroup,
@@ -100,6 +101,8 @@ export interface SignalUIDeps {
   api: SignalApi;
   directory: SignalGroupDirectory;
   bindings: ChatBindingStore;
+  /** Private chats → personal holons; absent = private chats take commands only. */
+  personal?: ChatBindingStore;
   histories: GroupHistories;
   membership: MembershipSync;
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
@@ -150,6 +153,7 @@ export class SignalUI {
       sendPrivate: (p, text) => this.sendPrivate(p, text),
       listChats: async () => this.listChats(),
       bindings: deps.bindings,
+      ...(deps.personal ? { personal: deps.personal } : {}),
       histories: deps.histories,
       membership: deps.membership,
       agent: deps.agent,
@@ -398,12 +402,37 @@ export class SignalUI {
       if (out) await this.send(msg.sourceUuid, msg, textReply(out));
       return;
     }
-    if (!this.isOperator(msg)) return; // silently ignored
-    await this.send(
-      msg.sourceUuid,
-      msg,
-      textReply(await this.sandbox.operatorMessage(msg.text))
-    );
+    const operator = this.isOperator(msg);
+    if (operator && isOperatorCommand(msg.text)) {
+      await this.send(
+        msg.sourceUuid,
+        msg,
+        textReply(await this.sandbox.operatorMessage(msg.text))
+      );
+      return;
+    }
+    // Anything else in private: the assistant, always, on their personal holon.
+    const audio = msg.attachments.find(isAudio);
+    const reply = await this.sandbox.privateMessage({
+      participant: {
+        id: msg.sourceUuid,
+        ...(msg.sourceName ? { name: msg.sourceName } : {}),
+      },
+      ...(msg.sourceName ? { senderName: msg.sourceName } : {}),
+      text: msg.text,
+      ...(audio
+        ? { voice: () => this.transcribe(audio.id, audio.contentType) }
+        : {}),
+      pictures: () => this.inboundPictures(msg),
+    });
+    if (reply) await this.send(msg.sourceUuid, msg, reply);
+    else if (operator)
+      // This bot keeps no personal holons: the operator console, as before.
+      await this.send(
+        msg.sourceUuid,
+        msg,
+        textReply(await this.sandbox.operatorMessage(msg.text))
+      );
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────

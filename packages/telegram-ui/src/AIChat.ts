@@ -203,6 +203,32 @@ export default class AIChat {
     });
   }
 
+  /**
+   * Private chats: the assistant answers everything, always — on the
+   * person's personal holon (the private chat's id is their Telegram id).
+   * Registered LAST (after every module), so only a message no flow claimed
+   * reaches it: scenes, onboarding answers and waiting inputs keep theirs.
+   */
+  registerPrivate(): void {
+    if (!this.agent) return;
+    (this.bot as any).on('message', (ctx: Ctx, next: () => Promise<void>) => {
+      if (!this.isPrivateForMe(ctx)) return next();
+      this.enqueue(String(ctx.chat.id), () => this.handle(ctx));
+      return undefined;
+    });
+  }
+
+  /** A private message in plain words (or a voice note), outside any scene. */
+  isPrivateForMe(ctx: Ctx): boolean {
+    if (ctx.chat?.type !== 'private') return false;
+    if (ctx.scene?.current) return false;
+    const msg = ctx.message;
+    if (!msg || ctx.from?.is_bot) return false;
+    if (typeof msg.text === 'string')
+      return msg.text.trim() !== '' && !/^\//.test(msg.text.trim());
+    return Boolean(msg.voice || msg.audio);
+  }
+
   /** A group message addressed to the bot, not a command, outside any scene. */
   isForMe(ctx: Ctx): boolean {
     const type = ctx.chat?.type;
@@ -230,8 +256,14 @@ export default class AIChat {
   async handle(ctx: Ctx): Promise<void> {
     const holonId = String(ctx.chat.id);
     const msg = ctx.message;
+    // A private chat is the person's own holon: free, theirs to change.
+    const isPrivate = ctx.chat.type === 'private';
 
-    if (this.premium && !(await this.premium.gate.allowed(holonId))) {
+    if (
+      !isPrivate &&
+      this.premium &&
+      !(await this.premium.gate.allowed(holonId))
+    ) {
       const last = this.offered.get(holonId);
       if (last !== undefined && this.now() - last < OFFER_WINDOW_MS) return;
       this.offered.set(holonId, this.now());
@@ -272,20 +304,21 @@ export default class AIChat {
     const reply = await this.agent!.reply({
       chatId: holonId,
       holonId,
-      holonName: ctx.chat.title,
+      holonName: isPrivate ? 'your personal holon' : ctx.chat.title,
       actor: {
         id: actorId,
         name:
           [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' ') ||
           ctx.from.username ||
           undefined,
-        isAdmin: await this.isAdmin(ctx, holonId, ctx.from.id),
+        isAdmin: isPrivate || (await this.isAdmin(ctx, holonId, ctx.from.id)),
       },
       text,
       ...(pictures.length ? { pictures } : {}),
       ...(audio.length ? { audio } : {}),
       ...(quoted ? { quoted } : {}),
-      stillMember: () => this.stillMember(ctx, holonId, ctx.from.id),
+      stillMember: async () =>
+        isPrivate || this.stillMember(ctx, holonId, ctx.from.id),
     });
     await this.reply(ctx, reply);
   }

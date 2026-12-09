@@ -733,4 +733,10 @@ export const postInitHooks = {
       settings.setPremiumInstance(await container.get('premium'));
     }
   },
+
+  // The assistant in private chats: LAST, after every module registered its
+  // handlers, so it only gets the messages no other flow claimed.
+  aiChat: async aiChat => {
+    aiChat.registerPrivate();
+  },
 };

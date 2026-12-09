@@ -14,6 +14,7 @@ import {
   chatKeys,
   GroupHistories,
   HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
   MembershipSync,
   SandboxAgent,
   coreMembershipOps,
@@ -212,6 +213,12 @@ export class WhatsAppBot {
             ) as unknown as RawGroupMetadata[];
           },
           bindings: deps.bindings as HolosphereChatBindings,
+          personal: new HolosphereChatBindings(
+            h.hs,
+            PROVIDER,
+            log,
+            PERSONAL_HOLONS_LENS
+          ),
           directory: deps.directory as GroupDirectory,
           histories: deps.histories as GroupHistories,
           membership: deps.membership as MembershipSync,

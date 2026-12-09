@@ -207,7 +207,38 @@ describe('AIChat', () => {
     expect(t.agent.reply).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores private chats, scenes and plain group chatter', async () => {
+  it('in a private chat it answers everything, free, on the personal holon', async () => {
+    const t = await setup(); // AI_PREMIUM=required: private chats stay free
+    const ctx = {
+      ...groupCtx(t.bot, 'what is on my list?', { entities: [] }),
+      chat: { id: 7, type: 'private' },
+    };
+    expect(t.ai.isForMe(ctx)).toBe(false); // the group handler leaves it
+    expect(t.ai.isPrivateForMe(ctx)).toBe(true);
+    await t.ai.handle(ctx);
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    const input = t.agent.reply.mock.calls[0][0];
+    expect(input).toMatchObject({
+      chatId: '7',
+      holonId: '7',
+      holonName: 'your personal holon',
+      actor: { id: 'pub-7', isAdmin: true },
+      text: 'what is on my list?',
+    });
+    expect(await input.stillMember()).toBe(true);
+    // Commands and scenes keep theirs.
+    expect(
+      t.ai.isPrivateForMe({
+        ...ctx,
+        message: { ...ctx.message, text: '/start' },
+      })
+    ).toBe(false);
+    expect(
+      t.ai.isPrivateForMe({ ...ctx, scene: { current: { id: 'x' } } })
+    ).toBe(false);
+  });
+
+  it('ignores scenes and plain group chatter', async () => {
     const t = await setup();
     expect(
       t.ai.isForMe({

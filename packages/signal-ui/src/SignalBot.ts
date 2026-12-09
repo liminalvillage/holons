@@ -8,6 +8,7 @@
 import {
   GroupHistories,
   HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
   MembershipSync,
   SandboxAgent,
   coreMembershipOps,
@@ -95,6 +96,12 @@ export class SignalBot {
       api,
       directory,
       bindings: new HolosphereChatBindings(bot.hs, PROVIDER, log),
+      personal: new HolosphereChatBindings(
+        bot.hs,
+        PROVIDER,
+        log,
+        PERSONAL_HOLONS_LENS
+      ),
       histories,
       membership: new MembershipSync(
         await coreMembershipOps(bot.hs),

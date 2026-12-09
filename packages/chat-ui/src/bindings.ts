@@ -18,6 +18,14 @@ import {
 } from '@holons/core/sandbox';
 import type { HoloStore, Log } from './types.js';
 
+/**
+ * Lens (in the transport's namespace) of private chats: an account bound to
+ * the personal holon the bot founded for it. Kept apart from the groups' lens
+ * so nothing that walks the groups (reminders, the operator's list, the
+ * founding cap) ever sees a private chat.
+ */
+export const PERSONAL_HOLONS_LENS = 'personalHolons';
+
 export interface ChatBindingStore {
   get(chatId: string): Promise<ChatBinding | null>;
   set(binding: ChatBinding): Promise<void>;
@@ -32,7 +40,9 @@ export class HolosphereChatBindings implements ChatBindingStore {
     private readonly holosphere: HoloStore,
     /** Transport id, e.g. 'whatsapp' or 'signal'. */
     readonly provider: string,
-    private readonly log?: Log
+    private readonly log?: Log,
+    /** Lens of the records: groups by default, `PERSONAL_HOLONS_LENS` for private chats. */
+    private readonly lens: string = CHAT_BINDINGS_LENS
   ) {
     this.namespace = bindingNamespace(provider);
   }
@@ -43,7 +53,7 @@ export class HolosphereChatBindings implements ChatBindingStore {
     try {
       const record = await this.holosphere.get(
         this.namespace,
-        CHAT_BINDINGS_LENS,
+        this.lens,
         chatBindingId(this.provider, chatId)
       );
       if (isChatBinding(record) && record.chatId === chatId) {
@@ -59,17 +69,14 @@ export class HolosphereChatBindings implements ChatBindingStore {
   async set(binding: ChatBinding): Promise<void> {
     if (!isChatBinding(binding) || binding.provider !== this.provider)
       throw new Error('invalid chat binding');
-    await this.holosphere.put(this.namespace, CHAT_BINDINGS_LENS, binding);
+    await this.holosphere.put(this.namespace, this.lens, binding);
     this.cache.set(binding.chatId, binding);
   }
 
   async list(): Promise<ChatBinding[]> {
     let records: unknown[] = [];
     try {
-      records = await this.holosphere.getAll(
-        this.namespace,
-        CHAT_BINDINGS_LENS
-      );
+      records = await this.holosphere.getAll(this.namespace, this.lens);
     } catch (err) {
       this.log?.warn('Failed to list group bindings', { error: String(err) });
     }

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GroupHistories,
   HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
   MembershipSync,
   type ChatReply,
   type HostOutcome,
@@ -371,6 +372,38 @@ describe('WhatsAppUI — direct messages', () => {
     const t = setup();
     await t.ui.handleMessage(dm(`${OPERATOR_PN}@s.whatsapp.net`, 'hi'));
     expect(t.sent[0].text).toMatch(/groups/);
+  });
+
+  it('with personal holons, anyone gets the assistant on their own holon', async () => {
+    const personal = new HolosphereChatBindings(
+      memoryStore(),
+      'whatsapp',
+      undefined,
+      PERSONAL_HOLONS_LENS
+    );
+    const t = setup({ extra: { personal } });
+    await t.ui.handleMessage({
+      ...dm('555@lid', 'add a task: call the vet'),
+      pushName: 'Sam',
+    });
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    expect(t.agent.reply.mock.calls[0][0]).toMatchObject({
+      chatId: 'dm:555@lid',
+      holonId: 'holon_new1',
+      actor: { id: memberKey('555@lid'), name: 'Sam', isAdmin: true },
+      text: 'add a task: call the vet',
+    });
+    expect(t.sent).toHaveLength(1);
+    // The operator's console verbs still work; their plain words reach the assistant.
+    await t.ui.handleMessage(
+      dm('777@lid', 'groups', `${OPERATOR_PN}@s.whatsapp.net`)
+    );
+    expect(t.sent.at(-1)?.text).toMatch(/group/i);
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    await t.ui.handleMessage(
+      dm('777@lid', 'what is due today?', `${OPERATOR_PN}@s.whatsapp.net`)
+    );
+    expect(t.agent.reply).toHaveBeenCalledTimes(2);
   });
 
   it('a phone-only private chat links the LID key, or makes no code', async () => {

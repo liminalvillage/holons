@@ -59,14 +59,21 @@ export {
   type RecentChatterOptions,
 } from './recent.js';
 export type { HoloStore, Log, SandboxActor } from './types.js';
-export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
+export {
+  HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
+  type ChatBindingStore,
+} from './bindings.js';
 export {
   ChatSandbox,
   isDirectCommand,
+  isOperatorCommand,
+  privateChatId,
   isLinkCodeCommand,
   isLoginCommand,
   leavers,
   type DirectTurn,
+  type PrivateTurn,
   type ChatSandboxDeps,
   type GroupTurn,
   type KnownChat,

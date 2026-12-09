@@ -8,10 +8,11 @@ import {
   WORDLESS_REPLY_TEXT,
   type ReplyInput,
 } from './agent.js';
-import { HolosphereChatBindings } from './bindings.js';
+import { HolosphereChatBindings, PERSONAL_HOLONS_LENS } from './bindings.js';
 import {
   ANSWER_WINDOW_MS,
   ChatSandbox,
+  isOperatorCommand,
   leavers,
   type GroupTurn,
 } from './chatSandbox.js';
@@ -23,7 +24,13 @@ const ADA: ChatParticipant = { id: 'ada', admin: true, name: 'Ada' };
 const BO: ChatParticipant = { id: 'bo' };
 
 function setup(
-  opts: { autoCreate?: boolean; roles?: Map<string, 'admin' | 'member'> } = {}
+  opts: {
+    autoCreate?: boolean;
+    roles?: Map<string, 'admin' | 'member'>;
+    personal?: boolean;
+    linkCodes?: ReturnType<typeof memoryStore>;
+    keyOf?: (id: string) => string;
+  } = {}
 ) {
   const ops: MembershipOps = {
     botPubkey: 'bot',
@@ -48,6 +55,14 @@ function setup(
     }),
   };
   const bindings = new HolosphereChatBindings(memoryStore(), 'signal');
+  const personal = opts.personal
+    ? new HolosphereChatBindings(
+        memoryStore(),
+        'signal',
+        undefined,
+        PERSONAL_HOLONS_LENS
+      )
+    : null;
   let n = 0;
   const sandbox = new ChatSandbox({
     provider: 'signal',
@@ -55,11 +70,13 @@ function setup(
     autoCreate: opts.autoCreate ?? true,
     bindings,
     histories: new GroupHistories(),
-    membership: new MembershipSync(ops, id => `key-${id}`),
+    membership: new MembershipSync(ops, opts.keyOf ?? (id => `key-${id}`)),
     agent,
     createHolon: vi.fn(async () => `holon_${++n}`),
+    ...(personal ? { personal } : {}),
+    ...(opts.linkCodes ? { linkCodes: opts.linkCodes } : {}),
   });
-  return { sandbox, ops, replies, agent, bindings };
+  return { sandbox, ops, replies, agent, bindings, personal };
 }
 
 const turn = (over: Partial<GroupTurn> = {}): GroupTurn => ({
@@ -252,5 +269,92 @@ describe('ChatSandbox', () => {
     expect(
       leavers([ADA, BO, { id: 'c', aliases: ['c2'] }], [ADA, { id: 'c2' }])
     ).toEqual([BO]);
+  });
+});
+
+describe('private chats', () => {
+  const SAM: ChatParticipant = { id: 'sam', name: 'Sam' };
+
+  it('answer everything on a personal holon founded once, the sender its admin', async () => {
+    const t = setup({ personal: true });
+    const [a, b] = await Promise.all([
+      t.sandbox.privateMessage({
+        participant: SAM,
+        text: 'add a task: water the figs',
+      }),
+      t.sandbox.privateMessage({ participant: SAM, text: 'and the olives' }),
+    ]);
+    expect(a?.text).toBe('ok holon_1');
+    expect(b?.text).toBe('ok holon_1');
+    expect(t.replies[0]).toMatchObject({
+      chatId: 'dm:sam',
+      holonId: 'holon_1',
+      holonName: 'your personal holon',
+      actor: { id: 'key-sam', name: 'Sam', isAdmin: true },
+      text: 'add a task: water the figs',
+    });
+    expect(await t.personal!.get('dm:sam')).toMatchObject({
+      holonId: 'holon_1',
+      mode: 'created',
+      chatName: 'Sam (personal)',
+    });
+    // Kept apart from the groups: reminders and the founding cap never see it.
+    expect(await t.bindings.list()).toEqual([]);
+    await new Promise(r => setTimeout(r, 0));
+    expect(t.ops.syncMembersLog).toHaveBeenCalledWith(
+      'holon_1',
+      expect.anything(),
+      expect.objectContaining({ prune: false })
+    );
+  });
+
+  it('a linked Telegram person is the personal holon', async () => {
+    const hex = 'a'.repeat(64);
+    const linkCodes = memoryStore();
+    await linkCodes.put('__chatlinks__', 'personBindings', {
+      id: `signal:${hex}`,
+      provider: 'signal',
+      chatId: hex,
+      holonId: '235114395',
+      mode: 'linked',
+      boundAt: 1,
+    });
+    await linkCodes.put('235114395', 'users', {
+      id: '235114395',
+      linkedKeys: [hex],
+    });
+    const t = setup({ personal: true, linkCodes, keyOf: () => hex });
+    await t.sandbox.privateMessage({
+      participant: SAM,
+      text: 'what is on my list?',
+    });
+    expect(t.replies[0].holonId).toBe('235114395');
+    expect(await t.personal!.get('dm:sam')).toBeNull();
+  });
+
+  it('without a personal store, plain words are not taken', async () => {
+    const t = setup();
+    expect(
+      await t.sandbox.privateMessage({ participant: SAM, text: 'hi' })
+    ).toBeNull();
+    expect(t.agent.reply).not.toHaveBeenCalled();
+  });
+
+  it('operator commands are only the console verbs', () => {
+    for (const c of [
+      'groups',
+      '/help',
+      'create 2',
+      'link 2 holon_x',
+      'premium 1 30',
+    ])
+      expect(isOperatorCommand(c)).toBe(true);
+    for (const c of [
+      'create a task for tomorrow',
+      'link the gate to the fence',
+      'list my tasks',
+      'hi',
+    ])
+      expect(isOperatorCommand(c)).toBe(false);
   });
 });

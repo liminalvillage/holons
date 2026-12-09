@@ -30,6 +30,7 @@ import {
   ChatSandbox,
   isDirectMessageAllowed,
   isDirectCommand,
+  isOperatorCommand,
   isLoginCommand,
   resolveReply,
   shouldRespondInGroup,
@@ -141,6 +142,8 @@ export interface WhatsAppUIDeps {
   /** Every group the bot is in (Baileys `groupFetchAllParticipating`). */
   listGroups?: () => Promise<RawGroupMetadata[]>;
   bindings: ChatBindingStore;
+  /** Private chats → personal holons; absent = private chats take commands only. */
+  personal?: ChatBindingStore;
   directory: GroupDirectory;
   histories: GroupHistories;
   membership: MembershipSync;
@@ -188,6 +191,7 @@ export class WhatsAppUI {
       sendPrivate: (p, text) => this.sendPrivate(p, text),
       listChats: () => this.listChats(),
       bindings: deps.bindings,
+      ...(deps.personal ? { personal: deps.personal } : {}),
       histories: deps.histories,
       membership: deps.membership,
       agent: deps.agent,
@@ -549,16 +553,21 @@ export class WhatsAppUI {
       ids.push(...idsOf(pn));
     }
     const text = extractText(msg.message);
+    const operator = isDirectMessageAllowed(ids, this.deps.admins);
+    if (operator && isOperatorCommand(text) && !isDirectCommand(text)) {
+      await this.reply(jid, msg, await this.sandbox.operatorMessage(text));
+      return;
+    }
+    // The sender as a participant: the LID, as in groups, so the key (and the
+    // personal holon) is the one their groups see. A chat that shows only a
+    // phone number is mapped to its LID; without one nothing is keyed.
+    let lid = ids.find(id => id.endsWith('@lid'));
+    if (!lid && this.deps.lidForPhone) {
+      const found = await this.deps.lidForPhone(jid).catch(() => null);
+      lid = idsOf(found).find(id => id.endsWith('@lid'));
+    }
     if (isDirectCommand(text)) {
-      // What anyone may send privately (/linkcode, login <code>). The sender as a participant:
-      // the LID, as in groups, so the key is the one their groups see. A chat
-      // that shows only a phone number is mapped to its LID; without one the
-      // key would differ from the group key, so no code is made at all.
-      let lid = ids.find(id => id.endsWith('@lid'));
-      if (!lid && this.deps.lidForPhone) {
-        const found = await this.deps.lidForPhone(jid).catch(() => null);
-        lid = idsOf(found).find(id => id.endsWith('@lid'));
-      }
+      // What anyone may send privately (/linkcode, login <code>).
       if (!lid) {
         await this.reply(
           jid,
@@ -569,17 +578,45 @@ export class WhatsAppUI {
         );
         return;
       }
-      const participant: ChatParticipant = { id: lid };
-      const out = await this.sandbox.directMessage({ participant, text });
+      const out = await this.sandbox.directMessage({
+        participant: { id: lid },
+        text,
+      });
       if (out) await this.reply(jid, msg, out);
       return;
     }
-    if (!isDirectMessageAllowed(ids, this.deps.admins)) return; // silently ignored
-    await this.reply(
-      jid,
-      msg,
-      await this.sandbox.operatorMessage(extractText(msg.message))
-    );
+    if (!this.deps.personal) {
+      // This bot keeps no personal holons: the operator console, as before;
+      // anyone else is ignored.
+      if (operator)
+        await this.reply(jid, msg, await this.sandbox.operatorMessage(text));
+      return;
+    }
+    // Anything else in private: the assistant, always, on their personal holon.
+    if (!lid) {
+      await this.reply(
+        jid,
+        msg,
+        'WhatsApp has not told me which account this chat belongs to yet. Try again in a little while.'
+      );
+      return;
+    }
+    const hasAudio =
+      isVoiceNote(msg.message) || Boolean(quotedAudio(msg.key, msg.message));
+    const quoted = this.quotedContext(msg, []);
+    const reply = await this.sandbox.privateMessage({
+      participant: {
+        id: lid,
+        ...(msg.pushName ? { name: msg.pushName } : {}),
+      },
+      ...(msg.pushName ? { senderName: msg.pushName } : {}),
+      text,
+      ...(quoted ? { quoted } : {}),
+      ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
+      pictures: () => this.inboundPictures(msg),
+    });
+    this.deps.log?.info('Private turn', { replied: Boolean(reply) });
+    if (reply) await this.send(jid, msg, reply);
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────
