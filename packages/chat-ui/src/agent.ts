@@ -260,6 +260,7 @@ export class SandboxAgent {
             boards: {
               holonName: input.holonName ?? input.holonId,
               nowLocal: () => localIso(this.deps.timeZone),
+              theme: this.deps.cardTheme ?? 'dark',
               ...(this.deps.renderBoard
                 ? { render: this.deps.renderBoard }
                 : {}),
@@ -322,7 +323,7 @@ export class SandboxAgent {
     await this.ensureVoiceNotes(input, media, session);
     const cardOf =
       (this.deps.boards ?? true) && !media.hasChosen()
-        ? await this.attachCard(media)
+        ? await this.attachCard(media, session.language)
         : null;
     const images = media.images();
     this.deps.histories.record(
@@ -385,7 +386,10 @@ export class SandboxAgent {
    * the Telegram bot sends (render/questCard.ts), with the task's picture
    * inside it, fetched behind the media guard.
    */
-  private async attachCard(media: TurnMedia): Promise<string | null> {
+  private async attachCard(
+    media: TurnMedia,
+    language: () => Promise<string>
+  ): Promise<string | null> {
     const quest = media.focusRecord();
     if (!quest || !isCardQuest(quest)) return null;
     try {
@@ -401,7 +405,10 @@ export class SandboxAgent {
           imageDataUrl = `data:${got.image.type};base64,${Buffer.from(got.image.bytes).toString('base64')}`;
       }
       const page = cardPage(
-        questCardElement(quest, { imageDataUrl }),
+        questCardElement(quest, {
+          imageDataUrl,
+          language: await language().catch(() => 'en'),
+        }),
         themeCss(this.deps.cardTheme ?? 'dark')
       );
       const png = await (this.deps.renderCard ?? screenshotCard)(page);

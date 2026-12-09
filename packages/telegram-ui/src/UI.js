@@ -15,15 +15,24 @@ import {
   getQuestHolon,
 } from './utilities.js';
 import QRCode from 'qrcode';
-import { colorFromCategory } from '@holons/core/categories';
 import { hostsOf } from '@holons/core/tasks';
 import { normalizeOffer, remainingSupply } from '@holons/core/offers';
 import { miniAppButton } from './MiniApps.js';
 import {
+  avatar,
+  boardElement,
   cardPage,
+  chip,
+  html,
+  icon,
+  imageText,
+  leadIcon,
+  PALETTES,
+  personChip,
   questCardElement,
   QUEST_CARD_SELECTOR,
-} from '@holons/chat-ui/questCard';
+  tick,
+} from '@holons/chat-ui/images';
 
 const DASHBOARD_ADDRESS =
   process.env.DASHBOARD_ADDRESS || 'https://dashboard.holons.io';
@@ -34,14 +43,11 @@ let browser = null;
 const CLOUD_PAGE_URL = new URL('../html/cloud.html', import.meta.url).href;
 let browserAvailable = false;
 
-function escapeHtml(s) {
-  if (s === null || s === undefined) return '';
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+/** A number cell coloured by sign (the image kit's table). */
+function signedCell(value, extra = '') {
+  const n = Number(value) || 0;
+  const tone = n > 0 ? 'pos' : n < 0 ? 'neg' : 'zero';
+  return `<td class="${tone}${extra ? ' ' + extra : ''}">${n.toFixed(2)}</td>`;
 }
 
 // Page pool: pages are partitioned by viewport class so each stays warm for
@@ -123,7 +129,8 @@ function viewportClassFor(onElement) {
     onElement.includes('quest-list') ||
     onElement.includes('status-table') ||
     onElement === 'table' ||
-    onElement.includes('modern-table')
+    onElement.includes('modern-table') ||
+    onElement.includes('chart-container')
   ) {
     return 'table';
   }
@@ -429,8 +436,7 @@ class UI {
   }
 
   async getRankTable(users, holonId, expensesInstance) {
-    const language = await this.settings.getLanguage(holonId);
-    const rows = [];
+    const { t, kicker } = await this.imageContext(holonId);
 
     // Get currencies from settings
     const settings = await this.settings.getSettings(holonId);
@@ -445,12 +451,11 @@ class UI {
       holonId,
       expensesInstance
     );
+    const topShare = Math.max(1e-9, ...sortedUsers.map(u => u.percentage ?? 0));
 
+    const rows = [];
     for (let i = 0; i < sortedUsers.length; i++) {
       const user = sortedUsers[i];
-      const rankIcon =
-        i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
-      const scoreClass = i < 3 ? 'top-performer' : '';
 
       // Get currency balances for this user
       const currencyBalances = [];
@@ -473,95 +478,61 @@ class UI {
         }
       }
 
-      // Build currency cells HTML
-      const currencyCells = currencyBalances
-        .map(
-          balance =>
-            `<td class="currency-cell">
-          <span class="stat-value">${balance.toFixed(2)}</span>
-        </td>`
-        )
-        .join('');
-
-      // Score is already calculated and part of the user object in sortedUsers
-      const row = `<tr class="${scoreClass}">
-        <td class="rank-cell">
-          <div class="rank-container">
-            <span class="rank-icon">${rankIcon}</span>
-          </div>
-        </td>
-        <td class="name-cell">
-          <div class="user-info">
-            <div class="user-details">
-              <span class="user-name">${getDisplayName(user)}</span>
-              ${user.username ? `<span class="user-handle">@${user.username}</span>` : ''}
-            </div>
-          </div>
-        </td>
-        <td class="stat-cell">
-          <span class="stat-value">${user.aggregates?.initiated ?? (user.initiated?.length || 0)}</span>
-        </td>
-        <td class="stat-cell">
-          <span class="stat-value">${user.aggregates?.completed ?? (user.completed?.length || 0)}</span>
-        </td>
-        <td class="stat-cell">
-          <span class="stat-value" style="white-space: normal; word-wrap: break-word;">${user.aggregates?.sent ?? (user.sent || 0)}</span>
-        </td>
-        <td class="stat-cell">
-          <span class="stat-value" style="white-space: normal; word-wrap: break-word;">${user.aggregates?.received ?? (user.received || 0)}</span>
-        </td>
-        ${currencyCells}
-        <td class="score-cell">
-          <span class="score-value">${user.score.toFixed(1)}</span>
-        </td>
-        <td class="score-cell">
-          <span class="score-value">${(user.percentage ?? 0).toFixed(1)}%</span>
-        </td>
-      </tr>`;
-
-      rows.push(row);
+      const name = getDisplayName(user);
+      const share = user.percentage ?? 0;
+      const rank = i < 3 ? `hx-rank r${i + 1}` : 'hx-rank';
+      rows.push(`<tr${i < 3 ? ' class="top"' : ''}>
+        <td class="c"><span class="${rank}">${i + 1}</span></td>
+        <td class="l"><span class="who">${avatar(name)}<span>${html(name)}${user.username ? `<small>@${html(user.username)}</small>` : ''}</span></span></td>
+        <td>${user.aggregates?.initiated ?? (user.initiated?.length || 0)}</td>
+        <td>${user.aggregates?.completed ?? (user.completed?.length || 0)}</td>
+        <td>${user.aggregates?.sent ?? (user.sent || 0)}</td>
+        <td>${user.aggregates?.received ?? (user.received || 0)}</td>
+        ${currencyBalances.map(signedCell).join('')}
+        <td class="em">${user.score.toFixed(1)}</td>
+        <td>${share.toFixed(1)}%<span class="hx-bar"><i style="width:${Math.round((share / topShare) * 100)}%"></i></span></td>
+      </tr>`);
     }
 
-    // Build currency headers
-    const currencyHeaders = currencies
-      .map(currency => `<th class="stat-header">${currency.toUpperCase()}</th>`)
-      .join('');
+    const table = `<div class="hx-tablewrap"><table class="hx-table">
+      <thead><tr>
+        <th class="c">#</th>
+        <th class="l">${html(t('person'))}</th>
+        <th>${html(t('initiated'))}</th>
+        <th>${html(t('completed'))}</th>
+        <th>${html(t('thanks_sent'))}</th>
+        <th>${html(t('thanks_received'))}</th>
+        ${currencies.map(c => `<th>${html(String(c).toUpperCase())}</th>`).join('')}
+        <th>${html(t('score'))}</th>
+        <th>${html(t('share'))}</th>
+      </tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table></div>`;
 
-    const element = `<div class="status-table-container">
-      <div class="table-wrapper">
-        <table class="status-table">
-          <thead>
-            <tr>
-              <th class="rank-header">${i18next.t('rank', { lng: language })}</th>
-              <th class="name-header">${i18next.t('name', { lng: language })}</th>
-              <th class="stat-header">${i18next.t('tasksinitiated', { lng: language })}</th>
-              <th class="stat-header">${i18next.t('taskscompleted', { lng: language })}</th>
-              <th class="stat-header" style="white-space: normal; word-wrap: break-word;">${i18next.t('appreciation_sent', { lng: language, defaultValue: 'Appreciation Sent' })}</th>
-              <th class="stat-header" style="white-space: normal; word-wrap: break-word;">${i18next.t('appreciation_received', { lng: language, defaultValue: 'Appreciation Received' })}</th>
-              ${currencyHeaders}
-              <th class="score-header">${i18next.t('score', { lng: language })}</th>
-              <th class="score-header">${i18next.t('share', { lng: language, defaultValue: 'Share' })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join('\n')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
+    const element = boardElement({
+      rootClass: 'status-table-container',
+      kicker,
+      ico: 'trophy',
+      title: t('leaderboard'),
+      count: t('n_people', { n: sortedUsers.length }),
+      tone: 'open',
+      ...(rows.length ? { body: table } : { empty: '' }),
+      width: 900 + currencies.length * 90,
+    });
 
     const path = './images/rank' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.status-table-container'
     );
     return _ssResult !== null ? path : null;
   }
+
   async bulletinboard(ctx) {
     if (!this.db) return;
 
@@ -1227,93 +1198,28 @@ class UI {
   }
 
   // Ultra-fast simplified quest image for immediate updates
+  // Fast quest image: the same card without the picture fetch and the
+  // dependency / hologram lookups.
   async getSimplifiedQuestImage(quest, holonId, isHologram = false) {
-    const statusIcon =
-      quest.status === 'completed'
-        ? '✅'
-        : quest.status === 'stopped'
-          ? '🛑'
-          : quest.status === 'scheduled'
-            ? '📅'
-            : '🔄';
-
-    const typeIcon =
-      quest.type === 'task' ? '📋' : quest.type === 'event' ? '📅' : '⚔️';
-
-    // Minimal HTML for maximum speed
-    const element = `
-      <div class="simple-quest-card">
-        <div class="simple-header">
-          <span class="simple-type">${typeIcon}</span>
-          <span class="simple-status">${statusIcon}</span>
-        </div>
-        <div class="simple-title">${quest.title}</div>
-        ${quest.picture ? await this.getSimplePictureHtml(quest.picture) : ''}
-        <div class="simple-footer">
-          <span class="simple-participants">🙋‍♂ ${quest.participants?.length || 0}</span>
-          <span class="simple-appreciation">👍 ${quest.appreciation?.length || 0}</span>
-          ${quest.dependencies?.length > 0 ? `<span class="simple-dependencies">🔗 ${quest.dependencies.length}</span>` : ''}
-        </div>
-      </div>
-    `;
+    const language = await this.settings.getLanguage(holonId);
+    const element = questCardElement(quest, { language, isHologram });
 
     // Include source chat/holon ID and hologram status in filename for unique identification
     const sourceIdentifier = holonId ? holonId.toString() : 'unknown';
     const hologramSuffix = isHologram ? '_hologram' : '';
     const path = `./images/quest_simple_${quest.id}_from_${sourceIdentifier}${hologramSuffix}.png`;
 
-    // Use minimal CSS for speed
-    const simpleCss = `
-      .simple-quest-card {
-        width: 300px;
-        padding: 20px;
-        background: #2c3e50;
-        border-radius: 10px;
-        color: white;
-        font-family: Arial, sans-serif;
-      }
-      .simple-header {
-        display: flex;
-        justify-content: space-between;
-        font-size: 24px;
-        margin-bottom: 10px;
-      }
-      .simple-title {
-        font-size: 18px;
-        font-weight: bold;
-        margin-bottom: 15px;
-        color: #ecf0f1;
-      }
-      .simple-picture {
-        margin: 10px 0;
-        text-align: center;
-      }
-      .simple-quest-image {
-        max-width: 100%;
-        max-height: 200px;
-        border-radius: 8px;
-        object-fit: cover;
-      }
-      .simple-footer {
-        display: flex;
-        justify-content: space-between;
-        font-size: 14px;
-        color: #95a5a6;
-      }
-    `;
-
-    const html = await this.generateHtml(element, simpleCss);
+    const page = cardPage(element, await this.settings.getTheme(holonId));
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
-      '.simple-quest-card'
+      QUEST_CARD_SELECTOR
     );
     return _ssResult !== null ? path : null;
   }
 
   async getBulletinTable(users, quests, holonId) {
-    const language = await this.settings.getLanguage(holonId);
-    const rows = [];
+    const { t, kicker } = await this.imageContext(holonId);
 
     // Get quest-based offers and requests
     const questOffers = quests.filter(
@@ -1374,97 +1280,46 @@ class UI {
     }
 
     // Generate rows for users who have any wants or offers
+    const rows = [];
     for (const [, userData] of userMap) {
-      const totalWants =
-        userData.profileWants.length + userData.questRequests.length;
-      const totalOffers =
-        userData.profileOffers.length + userData.questOffers.length;
-
-      if (totalWants > 0 || totalOffers > 0) {
-        // Combine profile wants and quest requests
-        const allWants = [...userData.profileWants, ...userData.questRequests];
-        const wantsList =
-          allWants.length > 0
-            ? allWants
-                .map(
-                  want =>
-                    `<span class="item-text" style="font-size: 18px;">${want}</span>`
-                )
-                .join('<br/>')
-            : '<span class="no-items" style="font-size: 18px;">-</span>';
-
-        // Combine profile offers and quest offers
-        const allOffers = [...userData.profileOffers, ...userData.questOffers];
-        const offersList =
-          allOffers.length > 0
-            ? allOffers
-                .map(
-                  offer =>
-                    `<span class="item-text" style="font-size: 18px;">${offer}</span>`
-                )
-                .join('<br/>')
-            : '<span class="no-items" style="font-size: 18px;">-</span>';
-
-        const row = `<tr class="bulletin-row">
-          <td class="name-cell-compact">
-            <div class="user-info-compact" style="font-size: 18px;">
-              <div class="user-name-compact" style="font-size: 20px; font-weight: bold;">${getDisplayName(userData.user)}</div>
-            </div>
-          </td>
-          <td class="wants-cell-expanded">
-            <div class="items-container-expanded" style="font-size: 18px;">
-              ${wantsList}
-            </div>
-          </td>
-          <td class="offers-cell-expanded">
-            <div class="items-container-expanded" style="font-size: 18px;">
-              ${offersList}
-            </div>
-          </td>
-        </tr>`;
-
-        rows.push(row);
-      }
+      const wants = [...userData.profileWants, ...userData.questRequests];
+      const offers = [...userData.profileOffers, ...userData.questOffers];
+      if (wants.length === 0 && offers.length === 0) continue;
+      const name = getDisplayName(userData.user);
+      rows.push({
+        lead: avatar(name),
+        title: name,
+        groups: [
+          {
+            label: t('needs'),
+            tags: wants.map(w => chip(String(w), { tone: 'open' })),
+          },
+          {
+            label: t('offers'),
+            tags: offers.map(o => chip(String(o), { tone: 'done' })),
+          },
+        ],
+      });
     }
 
-    // Handle empty case
-    if (rows.length === 0) {
-      rows.push(`<tr class="empty-row">
-        <td colspan="3" class="empty-cell">
-          <div class="empty-message">No offers or requests found. Create some with /offer [description] or /request [description]</div>
-        </td>
-      </tr>`);
-    }
-
-    const element = `<div class="status-table-container" style="font-size: 18px;">
-      <div class="table-wrapper">
-        <table class="status-table bulletin-table" style="font-size: 18px;">
-          <colgroup>
-            <col style="width: 12%;">
-            <col style="width: 44%;">
-            <col style="width: 44%;">
-          </colgroup>
-          <thead>
-            <tr>
-              <th class="name-header-compact" style="font-size: 20px; font-weight: bold; text-align: center;">${i18next.t('name', { lng: language })}</th>
-              <th class="wants-header-expanded" style="font-size: 20px; font-weight: bold; text-align: center;">${i18next.t('Wants', { lng: language })}</th>
-              <th class="offers-header-expanded" style="font-size: 20px; font-weight: bold; text-align: center;">${i18next.t('Offers', { lng: language })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join('\n')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
+    const element = boardElement({
+      rootClass: 'status-table-container',
+      kicker,
+      ico: 'swap',
+      title: t('needs_offers'),
+      count: t('n_people', { n: rows.length }),
+      tone: 'done',
+      rows,
+      empty: t('no_needs_offers'),
+    });
 
     const path = './images/offersneeds' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.status-table-container'
     );
@@ -1472,61 +1327,47 @@ class UI {
   }
 
   async getCreditTable(creditMatrix, userArray, holonId) {
-    const language = await this.settings.getLanguage(holonId);
-    const rows = [];
-    userArray.forEach((user, index) => {
-      const credits = creditMatrix[index]
-        .map((credit, creditIndex) => {
-          const color =
-            credit > 0
-              ? 'color: #28a745;'
-              : credit < 0
-                ? 'color: #dc3545;'
-                : '';
-          return `<td style="text-align: center; white-space: normal; word-wrap: break-word; ${color}">${credit.toFixed(2)}</td>`;
-        })
-        .join('');
+    const { t, kicker } = await this.imageContext(holonId);
+
+    const rows = userArray.map((user, index) => {
       const total = creditMatrix[index].reduce((a, b) => a + b, 0);
-      const totalColor =
-        total > 0 ? 'color: #28a745;' : total < 0 ? 'color: #dc3545;' : '';
-      const row = `<tr>
-          <td style="text-align: center; white-space: normal; word-wrap: break-word;">${user}</td>
-          ${credits}
-          <td style="text-align: center; white-space: normal; word-wrap: break-word; ${totalColor}">${total.toFixed(2)}</td>
-        </tr>`;
-      rows.push(row);
+      return `<tr>
+        <td class="l"><span class="who">${avatar(String(user))}${html(user)}</span></td>
+        ${creditMatrix[index].map(signedCell).join('')}
+        ${signedCell(total, 'em')}
+      </tr>`;
+    });
+    const headers = userArray
+      .map(user => `<th class="v"><span>${html(user)}</span></th>`)
+      .join('');
+
+    const table = `<div class="hx-tablewrap"><table class="hx-table">
+      <thead><tr>
+        <th class="l">${html(t('person'))}</th>
+        ${headers}
+        <th>${html(t('total'))}</th>
+      </tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table></div>`;
+
+    const element = boardElement({
+      rootClass: 'status-table-container',
+      kicker,
+      ico: 'coins',
+      title: t('mutual_credit'),
+      count: t('n_people', { n: userArray.length }),
+      tone: 'info',
+      body: table,
+      width: Math.max(720, 320 + userArray.length * 84),
     });
 
-    const headers = userArray
-      .map(
-        (user, index) =>
-          `<th scope="col" style="writing-mode: vertical-rl; text-orientation: mixed; text-align: center; white-space: normal; word-wrap: break-word;">${user}</th>`
-      )
-      .join('');
-    const element = `<div class="status-table-container">
-      <div class="table-wrapper">
-        <table class="status-table">
-          <thead>
-            <tr>
-              <th scope="col" style="text-align: center; white-space: normal; word-wrap: break-word;">${i18next.t('User', { lng: language })}</th>
-              ${headers}
-              <th scope="col" style="text-align: center; white-space: normal; word-wrap: break-word;">${i18next.t('Total', { lng: language })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join('\n')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
-
     const path = './images/creditMatrix' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.status-table-container'
     );
@@ -1544,47 +1385,9 @@ class UI {
       return null;
     }
 
-    const language = await this.settings.getLanguage(holonId);
-    const settings = await this.settings.getSettings(holonId);
-    const isDark = (settings?.theme || 'dark') !== 'light';
+    const { language, t, kicker } = await this.imageContext(holonId);
 
-    // Holons-aligned palette. Dark mirrors holons's gray-900/800/700 stack
-    // with indigo accent; light keeps the prior light look.
-    const p = isDark
-      ? {
-          bg: '#111827', // page surface (gray-900)
-          cardBorder: 'rgba(255,255,255,0.06)',
-          cardShadow: '0 1px 3px rgba(0,0,0,0.4)',
-          titleColor: '#ffffff',
-          titleCompletedColor: '#9ca3af',
-          subtitleColor: '#9ca3af',
-          descColor: '#d1d5db',
-          countColor: '#9ca3af',
-          checkboxIdleBg: 'rgba(255,255,255,0.08)',
-          checkboxIdleFg: '#d1d5db',
-          pillBg: 'rgba(255,255,255,0.08)',
-          pillFg: '#d1d5db',
-          hologramBg: 'rgba(59,130,246,0.18)',
-          hologramFg: '#93c5fd',
-        }
-      : {
-          bg: '#f3f4f6',
-          cardBorder: 'rgba(0,0,0,0.06)',
-          cardShadow: '0 1px 3px rgba(0,0,0,0.08)',
-          titleColor: '#111827',
-          titleCompletedColor: '#4b5563',
-          subtitleColor: '#6b7280',
-          descColor: '#4b5563',
-          countColor: '#374151',
-          checkboxIdleBg: 'rgba(0,0,0,0.12)',
-          checkboxIdleFg: '#374151',
-          pillBg: 'rgba(0,0,0,0.1)',
-          pillFg: '#374151',
-          hologramBg: 'rgba(59,130,246,0.18)',
-          hologramFg: '#1e40af',
-        };
-
-    const cards = [];
+    const rows = [];
     for (const quest of quests) {
       let provenanceText = '';
       let isHologram = false;
@@ -1633,75 +1436,59 @@ class UI {
       }
 
       const completed = quest.status === 'completed';
-      const cardBg = colorFromCategory(quest.category, quest.type, isDark);
-      const checkboxBg = completed ? '#10b981' : p.checkboxIdleBg;
-      const checkboxFg = completed ? '#ffffff' : p.checkboxIdleFg;
-      const checkIcon = completed
-        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>'
+      const lead = completed
+        ? tick(true)
         : quest.type === 'event' || quest.when
-          ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'
+          ? leadIcon('calendar')
           : quest.type === 'recurring' || quest.status === 'recurring'
-            ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>'
-            : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>';
-
-      const titleStyle = completed
-        ? `text-decoration: line-through; color: ${p.titleCompletedColor};`
-        : `color: ${p.titleColor};`;
-
-      const categoryPill = quest.category
-        ? `<span style="display:inline-block;padding:2px 8px;border-radius:6px;font-size:13px;background:${p.pillBg};color:${p.pillFg};font-weight:500;">${escapeHtml(quest.category)}</span>`
-        : '';
-
-      const hologramPill = isHologram
-        ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:9999px;font-size:13px;font-weight:500;background:${p.hologramBg};color:${p.hologramFg};">📡 ${escapeHtml(provenanceText)}</span>`
-        : '';
-
+            ? leadIcon('recurring')
+            : tick(false);
+      const tags = [
+        quest.category ? chip(String(quest.category)) : '',
+        isHologram
+          ? chip(provenanceText, { tone: 'holo', ico: 'hologram' })
+          : '',
+      ].filter(Boolean);
       const participantCount = quest.participants?.length || 0;
       const appreciationCount = quest.appreciation?.length || 0;
-      const counts = [
+      const trail = [
         participantCount
-          ? `<span style="white-space:nowrap;">👥 ${participantCount}</span>`
+          ? `<span class="hx-stat">${icon('users')}${participantCount}</span>`
           : '',
         appreciationCount
-          ? `<span style="white-space:nowrap;">👍 ${appreciationCount}</span>`
+          ? `<span class="hx-stat">${icon('heart')}${appreciationCount}</span>`
           : '',
-      ]
-        .filter(Boolean)
-        .join('');
-
-      const description = quest.description
-        ? `<div style="font-size:14px;color:${p.descColor};line-height:1.4;max-height:2.8em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-top:4px;">${escapeHtml(quest.description)}</div>`
-        : '';
-
-      cards.push(`<div class="quest-card-item${isHologram ? ' hologram' : ''}" style="background-color:${cardBg};border-radius:12px;padding:14px 16px;margin:8px 0;border:1px solid ${p.cardBorder};box-shadow:${p.cardShadow};">
-  <div style="display:flex;align-items:center;gap:14px;">
-    <div style="width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:${checkboxBg};color:${checkboxFg};flex-shrink:0;">${checkIcon}</div>
-    <div style="flex:1;min-width:0;">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span style="font-size:18px;font-weight:700;${titleStyle}">${escapeHtml(quest.title || 'Untitled')}</span>
-        ${categoryPill}
-        ${hologramPill}
-      </div>
-      ${description}
-    </div>
-    <div style="display:flex;align-items:center;gap:12px;font-size:14px;color:${p.countColor};flex-shrink:0;">${counts}</div>
-  </div>
-</div>`);
+      ].join('');
+      rows.push({
+        lead,
+        title: quest.title || 'Untitled',
+        ...(quest.description ? { sub: String(quest.description) } : {}),
+        tags,
+        trail,
+        done: completed,
+      });
     }
 
-    const element = `<div class="quest-list-container" style="background:${p.bg};padding:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;width:1100px;box-sizing:border-box;">
-  <div style="font-size:22px;font-weight:700;color:${p.titleColor};margin-bottom:8px;">${escapeHtml(i18next.t('Quests', { lng: language }))}</div>
-  <div style="font-size:13px;color:${p.subtitleColor};margin-bottom:14px;">👥 ${escapeHtml(i18next.t('People', { lng: language }))} · 👍 ${escapeHtml(i18next.t('Appreciation', { lng: language }))}</div>
-  ${cards.join('\n')}
-</div>`;
+    const open = quests.filter(q => q.status !== 'completed').length;
+    const element = boardElement({
+      rootClass: 'quest-list-container',
+      kicker,
+      ico: 'task',
+      title: t('tasks'),
+      count: t('n_open', { n: open }),
+      tone: 'open',
+      rows,
+      empty: t('no_open_tasks'),
+      width: 800,
+    });
 
     const path = './images/quests' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.quest-list-container'
     );
@@ -1709,70 +1496,36 @@ class UI {
   }
 
   async getRolesTable(roles, holonId) {
-    const language = await this.settings.getLanguage(holonId);
-    const rows = [];
+    const { t, kicker } = await this.imageContext(holonId);
 
-    if (roles.length === 0) {
-      // Handle empty case
-      rows.push(`<tr class="empty-row">
-        <td colspan="2" class="empty-cell">
-          <div class="empty-message" style="font-size: 18px; text-align: center;">No roles found. Create one with /addrole [role name]</div>
-        </td>
-      </tr>`);
-    } else {
-      for (let i = 0; i < roles.length; i++) {
-        const role = roles[i];
-        const participantsList =
-          role.participants && role.participants.length > 0
-            ? role.participants
-                .map(
-                  participant =>
-                    `<span class="participant-name" style="font-size: 18px;">${getDisplayName(participant)}</span>`
-                )
-                .join(' ')
-            : '<span class="no-participants" style="font-size: 18px;">-</span>';
+    const rows = roles.map(role => ({
+      lead: leadIcon('role'),
+      title: role.title,
+      ...(role.description ? { sub: String(role.description) } : {}),
+      tags:
+        role.participants && role.participants.length > 0
+          ? role.participants.map(p => personChip(getDisplayName(p)))
+          : [chip(t('nobody_holds'), { tone: 'open' })],
+    }));
 
-        const row = `<tr class="role-row">
-            <td class="role-cell">
-              <div class="role-info" style="font-size: 18px; text-align: center;">
-                <span class="role-title" style="font-size: 22px; font-weight: bold;">${role.title}</span>
-                ${role.description ? `<div class="role-description" style="font-size: 16px;">${role.description}</div>` : ''}
-              </div>
-            </td>
-            <td class="participants-cell">
-              <div class="participants-info" style="font-size: 18px; text-align: center;">
-                ${participantsList}
-              </div>
-            </td>
-          </tr>`;
-
-        rows.push(row);
-      }
-    }
-
-    const element = `<div class="status-table-container" style="font-size: 18px; background: transparent !important; border: none !important; box-shadow: none !important;">
-      <div class="table-wrapper">
-        <table class="status-table" style="font-size: 18px; background: transparent !important; border: none !important;">
-          <thead>
-            <tr>
-              <th class="role-header" style="font-size: 20px; font-weight: bold; text-align: center;">${i18next.t('Roles', { lng: language })}</th>
-              <th class="participants-header" style="font-size: 20px; font-weight: bold; text-align: center;">${i18next.t('People', { lng: language })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join('\n')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
+    const element = boardElement({
+      rootClass: 'status-table-container',
+      kicker,
+      ico: 'role',
+      title: t('roles'),
+      count: t('n_roles', { n: roles.length }),
+      tone: 'active',
+      rows,
+      empty: t('no_roles'),
+    });
 
     const path = './images/roles' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.status-table-container'
     );
@@ -1780,63 +1533,37 @@ class UI {
   }
 
   async getRequestsTable(requests, holonId) {
-    const language = await this.settings.getLanguage(holonId);
+    const { t, kicker } = await this.imageContext(holonId);
 
-    const rows = [];
+    const rows = requests.map(request => {
+      const name = getDisplayName(request.initiator);
+      return {
+        lead: avatar(name),
+        title: request.title,
+        sub: request.initiator?.username
+          ? `${name} · @${request.initiator.username}`
+          : name,
+      };
+    });
 
-    if (requests.length === 0) {
-      // Handle empty case
-      rows.push(`<tr class="empty-row">
-        <td colspan="2" class="empty-cell">
-          <div class="empty-message">No requests found. Create one with /request [description]</div>
-        </td>
-      </tr>`);
-    } else {
-      for (let i = 0; i < requests.length; i++) {
-        const request = requests[i];
-        const row = `<tr class="request-row">
-            <td class="name-cell">
-              <div class="user-info">
-                <div class="user-details">
-                  <span class="user-name">${getDisplayName(request.initiator)}</span>
-                  ${request.initiator && request.initiator.username ? `<span class="user-handle">@${request.initiator.username}</span>` : ''}
-                </div>
-              </div>
-            </td>
-            <td class="request-cell">
-              <div class="request-info">
-                <span class="request-title">${request.title}</span>
-              </div>
-            </td>
-          </tr>`;
-
-        rows.push(row);
-      }
-    }
-
-    const element = `<div class="status-table-container">
-      <div class="table-wrapper">
-        <table class="status-table">
-          <thead>
-            <tr>
-              <th class="name-header" style="text-align: center;">${i18next.t('Person', { lng: language })}</th>
-              <th class="request-header" style="text-align: center;">${i18next.t('Request', { lng: language })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join('\n')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
+    const element = boardElement({
+      rootClass: 'status-table-container',
+      kicker,
+      ico: 'request',
+      title: t('requests'),
+      count: t('n_items', { n: requests.length }),
+      tone: 'open',
+      rows,
+      empty: t('no_requests'),
+    });
 
     const path = './images/requests' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.status-table-container'
     );
@@ -1844,68 +1571,61 @@ class UI {
   }
 
   async getOffersTable(offers, holonId) {
-    const language = await this.settings.getLanguage(holonId);
+    const { t, kicker } = await this.imageContext(holonId);
 
-    const rows = [];
+    const rows = offers.map(offer => {
+      const name = getDisplayName(offer.initiator);
+      // What is left of an offer, its mode and price (@holons/core/offers).
+      const qty = offer.supply
+        ? `${offer.remaining}${offer.supply.unit && offer.supply.unit !== 'one' ? ' ' + offer.supply.unit : '×'}${offer.mode && offer.mode !== 'give' ? ' · ' + offer.mode : ''}${offer.price != null ? ' · ' + offer.price + ' ' + (offer.currency || '') : ''}`
+        : '';
+      return {
+        lead: avatar(name),
+        title: offer.title,
+        sub: offer.initiator?.username
+          ? `${name} · @${offer.initiator.username}`
+          : name,
+        ...(qty ? { tags: [chip(qty.trim(), { tone: 'done' })] } : {}),
+      };
+    });
 
-    if (offers.length === 0) {
-      // Handle empty case
-      rows.push(`<tr class="empty-row">
-        <td colspan="2" class="empty-cell">
-          <div class="empty-message">No offers found. Create one with /offer [description]</div>
-        </td>
-      </tr>`);
-    } else {
-      for (let i = 0; i < offers.length; i++) {
-        const offer = offers[i];
-        const row = `<tr class="offer-row">
-            <td class="name-cell">
-              <div class="user-info">
-                <div class="user-details">
-                  <span class="user-name">${getDisplayName(offer.initiator)}</span>
-                  ${offer.initiator && offer.initiator.username ? `<span class="user-handle">@${offer.initiator.username}</span>` : ''}
-                </div>
-              </div>
-            </td>
-            <td class="offer-cell">
-              <div class="offer-info">
-                <span class="offer-title">${offer.title}</span>
-                ${offer.supply ? `<span class="offer-qty">${offer.remaining}${offer.supply.unit && offer.supply.unit !== 'one' ? ' ' + offer.supply.unit : '×'}${offer.mode && offer.mode !== 'give' ? ' · ' + offer.mode : ''}${offer.price != null ? ' · ' + offer.price + ' ' + (offer.currency || '') : ''}</span>` : ''}
-              </div>
-            </td>
-          </tr>`;
-
-        rows.push(row);
-      }
-    }
-
-    const element = `<div class="status-table-container">
-      <div class="table-wrapper">
-        <table class="status-table">
-          <thead>
-            <tr>
-              <th class="name-header" style="text-align: center;">${i18next.t('Person', { lng: language })}</th>
-              <th class="offer-header" style="text-align: center;">${i18next.t('Offer', { lng: language })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join('\n')}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
+    const element = boardElement({
+      rootClass: 'status-table-container',
+      kicker,
+      ico: 'offer',
+      title: t('offers'),
+      count: t('n_items', { n: offers.length }),
+      tone: 'done',
+      rows,
+      empty: t('no_offers'),
+    });
 
     const path = './images/offers' + holonId + '.png';
-    const html = await this.generateHtml(
+    const page = await this.generateHtml(
       element,
       await this.settings.getTheme(holonId)
     );
     const _ssResult = await this.screenshotHtml(
-      html,
+      page,
       path,
       '.status-table-container'
     );
     return _ssResult !== null ? path : null;
+  }
+
+  /**
+   * What every image needs from the holon: its language (and the words in
+   * it, @holons/chat-ui/images) and its name for the image's kicker line.
+   */
+  async imageContext(holonId) {
+    const settings = await this.settings.getSettings(holonId).catch(() => null);
+    const language = settings?.language || 'en';
+    return {
+      language,
+      t: imageText(language),
+      kicker: typeof settings?.name === 'string' ? settings.name : '',
+      theme: settings?.theme === 'light' ? 'light' : 'dark',
+    };
   }
 
   async generateHtml(element, theme) {
@@ -1951,7 +1671,8 @@ class UI {
       let initialViewport = { width: 1200, height: 800, deviceScaleFactor: 1 };
 
       if (klass === 'table') {
-        initialViewport = { width: 1400, height: 1200, deviceScaleFactor: 1 };
+        // 2x like the quest card; the resize below caps very large boards.
+        initialViewport = { width: 1400, height: 1200, deviceScaleFactor: 2 };
       } else if (klass === 'quest-card') {
         // 2x: the card is small, and a 1x picture looks soft on phones.
         initialViewport = { width: 800, height: 600, deviceScaleFactor: 2 };
@@ -2152,6 +1873,9 @@ class UI {
   }
 
   async getZoneDistributionChart(a, b, c, nzones = 6, holonId) {
+    const { t, kicker, theme } = await this.imageContext(holonId);
+    const pal = PALETTES[theme];
+
     // Calculate zone weights and percentages
     let totalWeight = 0;
     const zoneData = [];
@@ -2164,232 +1888,91 @@ class UI {
       zoneData.push({ zone, weight });
     }
 
-    // Generate SVG chart
-    const chartWidth = 1200;
-    const chartHeight = 500;
-    const padding = 80;
-    const barWidth = ((chartWidth - 2 * padding) / nzones) * 0.8;
-    const maxBarHeight = chartHeight - 2 * padding;
+    // The chart, drawn in the image kit's palette.
+    const W = 860;
+    const H = 380;
+    const left = 56;
+    const right = 16;
+    const top = 20;
+    const bottom = 64;
+    const plotW = W - left - right;
+    const plotH = H - top - bottom;
+    const slot = plotW / nzones;
+    const barW = Math.min(72, slot * 0.62);
 
-    // Generate bars and function curve
+    const grid = [];
+    for (let i = 0; i <= 4; i++) {
+      const y = top + (plotH / 4) * i;
+      grid.push(
+        `<line x1="${left}" y1="${y}" x2="${W - right}" y2="${y}" stroke="${pal.line}" stroke-dasharray="${i === 4 ? '' : '4 6'}"/>` +
+          `<text x="${left - 10}" y="${y + 4}" text-anchor="end" fill="${pal.muted}" font-size="12">${(100 - i * 25).toFixed(0)}%</text>`
+      );
+    }
+
     const bars = [];
-    const curvePoints = [];
-    const labels = [];
-
-    for (let i = 0; i < zoneData.length; i++) {
-      const zoneInfo = zoneData[i];
-      const percentage =
-        totalWeight > 0
-          ? ((zoneInfo.weight / totalWeight) * 100).toFixed(1)
-          : '0.0';
-      const barHeight =
-        maxWeight > 0 ? (zoneInfo.weight / maxWeight) * maxBarHeight : 0;
-      const x =
-        padding +
-        (i * (chartWidth - 2 * padding)) / nzones +
-        (chartWidth - 2 * padding) / nzones / 2;
-      const y = chartHeight - padding - barHeight;
-
-      // Generate gradient colors
-      const hue = 240 + (i / nzones) * 120; // Blue to cyan spectrum
-      const saturation = 70 + (zoneInfo.weight / maxWeight) * 30;
-      const lightness = 50 + (zoneInfo.weight / maxWeight) * 20;
-
-      bars.push(`
-        <rect x="${x - barWidth / 2}" y="${y}" width="${barWidth}" height="${barHeight}" 
-              fill="hsl(${hue}, ${saturation}%, ${lightness}%)" 
-              stroke="rgba(255,255,255,0.3)" stroke-width="1"
-              rx="4" ry="4" class="bar-rect"/>
-      `);
-
-      // Function curve points
-      const curveY =
-        maxWeight > 0
-          ? chartHeight - padding - (zoneInfo.weight / maxWeight) * maxBarHeight
-          : chartHeight - padding;
-      curvePoints.push(`${x},${curveY}`);
-
-      // Labels
-      labels.push(`
-        <text x="${x}" y="${chartHeight - padding + 25}" text-anchor="middle" 
-              fill="#e0e0e0" font-size="14" font-weight="bold">Zone ${zoneInfo.zone}</text>
-        <text x="${x}" y="${chartHeight - padding + 45}" text-anchor="middle" 
-              fill="#a0a0a0" font-size="12">${percentage}%</text>
-      `);
+    const points = [];
+    for (const { zone, weight } of zoneData) {
+      const share = totalWeight > 0 ? (weight / totalWeight) * 100 : 0;
+      const h = maxWeight > 0 ? (weight / maxWeight) * plotH : 0;
+      const cx = left + slot * zone + slot / 2;
+      const y = top + plotH - h;
+      points.push(`${cx},${y}`);
+      bars.push(
+        `<rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${Math.max(h, 0)}" rx="10" fill="url(#zoneBar)"/>` +
+          `<text x="${cx}" y="${top + plotH + 24}" text-anchor="middle" fill="${pal.ink2}" font-size="13" font-weight="700">${html(t('zone', { n: zone }))}</text>` +
+          `<text x="${cx}" y="${top + plotH + 44}" text-anchor="middle" fill="${pal.muted}" font-size="12">${share.toFixed(1)}%</text>`
+      );
     }
+    const dots = points
+      .map(pt => {
+        const [x, y] = pt.split(',');
+        return `<circle cx="${x}" cy="${y}" r="5" fill="${pal.surface}" stroke="${pal.infoInk}" stroke-width="3"/>`;
+      })
+      .join('');
 
-    // Generate smooth curve path
-    const curvePath = `M ${curvePoints.join(' L ')}`;
+    const chart = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="inherit">
+      <defs>
+        <linearGradient id="zoneBar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#818cf8"/>
+          <stop offset="1" stop-color="#6366f1" stop-opacity="0.55"/>
+        </linearGradient>
+      </defs>
+      ${grid.join('')}
+      ${bars.join('')}
+      <path d="M ${points.join(' L ')}" fill="none" stroke="${pal.infoInk}" stroke-width="3" stroke-linejoin="round"/>
+      ${dots}
+    </svg>`;
 
-    // Generate grid lines
-    const gridLines = [];
-    for (let i = 0; i <= 5; i++) {
-      const y = padding + (maxBarHeight / 5) * i;
-      const percentage = (((5 - i) / 5) * 100).toFixed(0);
-      gridLines.push(`
-        <line x1="${padding}" y1="${y}" x2="${chartWidth - padding}" y2="${y}" 
-              stroke="rgba(255,255,255,0.1)" stroke-width="1" stroke-dasharray="5,5"/>
-        <text x="${padding - 10}" y="${y + 4}" text-anchor="end" fill="#808080" font-size="12">${percentage}%</text>
-      `);
-    }
+    const peak =
+      totalWeight > 0 ? ((maxWeight / totalWeight) * 100).toFixed(1) : '0';
+    const stats = [
+      [totalWeight, t('total_weight')],
+      [nzones, t('zone_count')],
+      [maxWeight, t('max_weight')],
+      [`${peak}%`, t('peak_share')],
+    ]
+      .map(
+        ([v, label]) =>
+          `<div class="hx-statcard"><b>${html(v)}</b><span>${html(label)}</span></div>`
+      )
+      .join('');
 
-    const formulaDisplay = `f(x) = ${a}x² + ${b}x + ${c}`;
-
-    const element = `
-      <div class="chart-container">
-        <div class="header">
-          <div class="formula">📐 ${formulaDisplay}</div>
-        </div>
-        
-        <svg width="${chartWidth}" height="${chartHeight}" class="main-chart">
-          <defs>
-            <linearGradient id="curveGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" style="stop-color:#ff6b6b;stop-opacity:0.8" />
-              <stop offset="50%" style="stop-color:#4ecdc4;stop-opacity:0.8" />
-              <stop offset="100%" style="stop-color:#45b7d1;stop-opacity:0.8" />
-            </linearGradient>
-            <filter id="glow">
-              <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
-              <feMerge> 
-                <feMergeNode in="coloredBlur"/>
-                <feMergeNode in="SourceGraphic"/>
-              </feMerge>
-            </filter>
-          </defs>
-          
-          <!-- Grid -->
-          ${gridLines.join('')}
-          
-          <!-- Bars -->
-          ${bars.join('')}
-          
-          <!-- Function curve -->
-          <path d="${curvePath}" fill="none" stroke="url(#curveGradient)" 
-                stroke-width="4" filter="url(#glow)"/>
-          
-          <!-- Curve points -->
-          ${curvePoints
-            .map((point, i) => {
-              const [x, y] = point.split(',');
-              return `<circle cx="${x}" cy="${y}" r="6" fill="#ffffff" stroke="url(#curveGradient)" 
-                           stroke-width="3"/>`;
-            })
-            .join('')}
-          
-          <!-- Labels -->
-          ${labels.join('')}
-          
-          <!-- Axis labels -->
-          <text x="${chartWidth / 2}" y="${chartHeight - 15}" text-anchor="middle" 
-                fill="#ffffff" font-size="16" font-weight="bold">Zone Index</text>
-          <text x="25" y="${chartHeight / 2}" text-anchor="middle" 
-                fill="#ffffff" font-size="16" font-weight="bold" transform="rotate(-90, 25, ${chartHeight / 2})">Reward Weight</text>
-        </svg>
-        
-        <div class="stats-grid">
-          <div class="stat-card">
-            <div class="stat-value">${totalWeight}</div>
-            <div class="stat-label">Total Weight</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">${nzones}</div>
-            <div class="stat-label">Zone Count</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">${maxWeight}</div>
-            <div class="stat-label">Max Weight</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">${totalWeight > 0 ? ((maxWeight / totalWeight) * 100).toFixed(1) : 0}%</div>
-            <div class="stat-label">Peak Share</div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const chartTheme = `
-      body {
-        margin: 0;
-        padding: 20px;
-        background: linear-gradient(135deg, #0c0c0c 0%, #1a1a1a 50%, #2d2d2d 100%);
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Inter', sans-serif;
-      }
-      
-      .chart-container {
-        max-width: 1300px;
-        margin: 0 auto;
-        padding: 30px;
-        background: linear-gradient(145deg, #1e1e1e, #2a2a2a);
-        border-radius: 20px;
-        color: white;
-        box-shadow: 
-          0 20px 40px rgba(0,0,0,0.4),
-          inset 0 1px 0 rgba(255,255,255,0.1);
-        border: 1px solid rgba(255,255,255,0.1);
-      }
-      
-      .header {
-        text-align: center;
-        margin-bottom: 20px;
-      }
-      
-      .formula {
-        font-size: 20px;
-        font-family: 'SF Mono', 'Monaco', 'Cascadia Code', monospace;
-        padding: 15px 25px;
-        background: linear-gradient(135deg, rgba(255,107,107,0.1), rgba(78,205,196,0.1));
-        border: 1px solid rgba(255,255,255,0.2);
-        border-radius: 12px;
-        font-weight: 600;
-        letter-spacing: 0.5px;
-        display: inline-block;
-      }
-      
-      .main-chart {
-        display: block;
-        margin: 20px auto;
-        background: rgba(0,0,0,0.3);
-        border-radius: 15px;
-        padding: 10px;
-        border: 1px solid rgba(255,255,255,0.1);
-      }
-      
-             .stats-grid {
-         display: grid;
-         grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-         gap: 20px;
-         margin-top: 30px;
-       }
-       
-       .stat-card {
-         background: linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05));
-         border: 1px solid rgba(255,255,255,0.2);
-         border-radius: 15px;
-         padding: 20px;
-         text-align: center;
-         backdrop-filter: blur(10px);
-       }
-      
-      .stat-value {
-        font-size: 24px;
-        font-weight: 700;
-        color: #4ecdc4;
-        margin-bottom: 8px;
-      }
-      
-      .stat-label {
-        font-size: 14px;
-        color: #a0a0a0;
-        font-weight: 500;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-      }
-      
-      
-    `;
+    const element = boardElement({
+      rootClass: 'chart-container',
+      kicker,
+      ico: 'chart',
+      title: t('reward_zones'),
+      subtitle: `f(x) = ${a}x² + ${b}x + ${c}`,
+      tone: 'info',
+      body: `<div class="hx-figure">${chart}</div><div class="hx-stats">${stats}</div>`,
+      width: 940,
+    });
 
     const path = `./images/zone_distribution_${holonId}.png`;
-    const html = await this.generateHtml(element, chartTheme);
+    const page = await this.generateHtml(
+      element,
+      await this.settings.getTheme(holonId)
+    );
 
     // Retry logic for screenshot generation
     const maxRetries = 3;
@@ -2398,7 +1981,7 @@ class UI {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         const _ssResult = await this.screenshotHtml(
-          html,
+          page,
           path,
           '.chart-container'
         );

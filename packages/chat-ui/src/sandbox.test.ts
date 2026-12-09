@@ -282,7 +282,14 @@ describe('sandbox: writes, attribution and boards', () => {
       input: { holon: 'someone_else' },
     });
     expect(r.isError).toBe(false);
+    // Both reads (the language from settings, then the quests) are pinned
+    // to the bound holon, whatever the model asked for.
     expect(source.calls).toEqual([
+      {
+        name: 'lens_get_all',
+        input: { lens: 'settings', holon: HOLON },
+        actor: memberActor,
+      },
       {
         name: 'lens_get_all',
         input: { lens: 'quests', holon: HOLON },

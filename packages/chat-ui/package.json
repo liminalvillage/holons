@@ -10,6 +10,7 @@
     "./testing": "./src/testing.ts",
     "./runtime": "./src/runtime/index.ts",
     "./questCard": "./src/render/questCard.ts",
+    "./images": "./src/render/images.ts",
     "./premium": "./src/premium.ts"
   },
   "scripts": {

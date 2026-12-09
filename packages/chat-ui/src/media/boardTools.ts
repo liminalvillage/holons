@@ -63,6 +63,10 @@ export interface BoardContext {
   /** Now as a naive local ISO timestamp in the group's timezone. */
   nowLocal(): string;
   render?: (svg: string) => Promise<Uint8Array>;
+  /** The holon's language for the board's words (read from its settings). */
+  language?: () => Promise<string>;
+  /** Image theme (default dark). */
+  theme?: 'dark' | 'light';
 }
 
 /** Answer a board tool call: read, select (core), draw, attach. */
@@ -72,11 +76,15 @@ export async function runBoardTool(
 ): Promise<ToolResult> {
   const render = ctx.render ?? svgToPng;
   try {
+    const opts = {
+      language: (await ctx.language?.().catch(() => 'en')) ?? 'en',
+      theme: ctx.theme ?? 'dark',
+    };
     let svg: string;
     let summary: string;
     if (call.name === SEND_TASK_BOARD) {
       const board = taskBoard(await ctx.readLens('quests'));
-      svg = taskBoardSvg(ctx.holonName, board);
+      svg = taskBoardSvg(ctx.holonName, board, opts);
       summary = `${board.rows.length + board.more} open task(s)`;
     } else if (call.name === SEND_CALENDAR) {
       const raw = Number(call.input.days);
@@ -88,11 +96,11 @@ export async function runBoardTool(
         ctx.nowLocal(),
         days
       );
-      svg = calendarSvg(ctx.holonName, days, board);
+      svg = calendarSvg(ctx.holonName, days, board, opts);
       summary = `${board.rows.length + board.more} item(s) in the next ${days} days`;
     } else if (call.name === SEND_ROLES) {
       const board = rolesBoard(await ctx.readLens('roles'));
-      svg = rolesSvg(ctx.holonName, board);
+      svg = rolesSvg(ctx.holonName, board, opts);
       summary = `${board.rows.length + board.more} role(s)`;
     } else {
       return {

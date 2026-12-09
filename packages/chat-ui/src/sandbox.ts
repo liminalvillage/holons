@@ -47,6 +47,11 @@ export interface SandboxSession {
   dispatch: ToolDispatcher;
   /** Every dispatched call and its outcome (for the turn harness). */
   audit: ToolAudit[];
+  /**
+   * The holon's language (its settings), for the words on rendered images;
+   * 'en' when it cannot be read. Read once per session.
+   */
+  language(): Promise<string>;
 }
 
 export interface BoardOptions {
@@ -55,6 +60,8 @@ export interface BoardOptions {
   nowLocal(): string;
   /** SVG → PNG override (tests). */
   render?: (svg: string) => Promise<Uint8Array>;
+  /** Image theme (default dark). */
+  theme?: 'dark' | 'light';
 }
 
 const LENS_READER = 'lens_get_all';
@@ -111,6 +118,20 @@ export function createSandboxSession(input: {
     return parseItems(res.content);
   };
 
+  let languageRead: Promise<string> | null = null;
+  const language = (): Promise<string> =>
+    (languageRead ??= byName.has(LENS_READER)
+      ? readLens('settings')
+          .then(items => {
+            for (const item of items) {
+              const lang = (item as { language?: unknown } | null)?.language;
+              if (typeof lang === 'string' && lang.trim()) return lang.trim();
+            }
+            return 'en';
+          })
+          .catch(() => 'en')
+      : Promise.resolve('en'));
+
   const dispatch: ToolDispatcher = async (
     call: ToolCall
   ): Promise<ToolResult> => {
@@ -142,7 +163,12 @@ export function createSandboxSession(input: {
       return res;
     }
     if (media && boards && isBoardTool(call.name)) {
-      const res = await runBoardTool(call, { ...boards, media, readLens });
+      const res = await runBoardTool(call, {
+        ...boards,
+        media,
+        readLens,
+        language,
+      });
       audit.push({ name: call.name, ok: !res.isError });
       input.onToolCall?.(call.name, res.isError ? 'error' : 'ok');
       return res;
@@ -199,7 +225,7 @@ export function createSandboxSession(input: {
   }
   if (input.linkCode && !byName.has(LINK_CODE_TOOL.name))
     tools.push(LINK_CODE_TOOL);
-  return { tools, dispatch, audit };
+  return { tools, dispatch, audit, language };
 }
 
 /**
