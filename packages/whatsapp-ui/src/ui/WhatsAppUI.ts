@@ -89,7 +89,13 @@ export interface IncomingMessage {
   };
   message?: MessageLike | null;
   pushName?: string | null;
+  /** Baileys marks a message it could not decrypt with stub type 2 (CIPHERTEXT). */
+  messageStubType?: number | null;
+  messageStubParameters?: string[] | null;
 }
+
+/** `proto.WebMessageInfo.StubType.CIPHERTEXT`: arrived, not decryptable. */
+const CIPHERTEXT_STUB = 2;
 
 /** The slice of the Baileys socket the UI uses (mockable). */
 export interface SocketLike {
@@ -260,7 +266,17 @@ export class WhatsAppUI {
 
   async handleMessage(msg: IncomingMessage): Promise<void> {
     const jid = msg.key.remoteJid;
-    if (!jid || msg.key.fromMe || !msg.message) return;
+    if (!jid || msg.key.fromMe) return;
+    if (!msg.message) {
+      // Baileys answers with a retry receipt and drops it without a word;
+      // a run of these is the bot "not replying" while it looks connected.
+      if (msg.messageStubType === CIPHERTEXT_STUB)
+        this.deps.log?.warn('Could not decrypt a message', {
+          group: isGroupJid(jid),
+          reason: msg.messageStubParameters?.[0] ?? 'unknown',
+        });
+      return;
+    }
     if (jid === 'status@broadcast' || parseJid(jid)?.server === 'newsletter')
       return;
     if (isGroupJid(jid)) return this.handleGroupMessage(jid, msg);
@@ -274,18 +290,31 @@ export class WhatsAppUI {
     msg: IncomingMessage
   ): Promise<void> {
     const ctx = contextInfoOf(msg.message);
-    const addressed = isAddressedToBot(ctx, { ids: this.botIds() });
+    const botIds = this.botIds();
+    const addressed = isAddressedToBot(ctx, { ids: botIds });
     if (
       !shouldRespondInGroup({
         addressed,
         requireMention: this.deps.requireMention,
         fromMe: false,
       })
-    )
+    ) {
+      // A mention that names no id of ours is the usual way a bot goes
+      // quiet (its LID unknown after a reconnect): say so, without content.
+      if (ctx?.mentionedJid?.length)
+        this.deps.log?.info('Group mention not addressed to the bot', {
+          mentions: ctx.mentionedJid.length,
+          botIds: botIds.length,
+          botLid: Boolean(this.sock?.user?.lid),
+        });
       return;
+    }
 
     let group = await this.deps.directory.get(jid);
-    if (!group) return;
+    if (!group) {
+      this.deps.log?.warn('Ignoring a message from a group I cannot read');
+      return;
+    }
     const senderIds = idsOf(msg.key.participant, msg.key.participantAlt);
     let participant = findParticipant(group.participants, senderIds);
     if (!participant) {
@@ -318,6 +347,7 @@ export class WhatsAppUI {
       ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
     });
+    this.deps.log?.info('Group turn', { replied: Boolean(reply) });
     if (reply) await this.send(jid, msg, reply);
   }
 
