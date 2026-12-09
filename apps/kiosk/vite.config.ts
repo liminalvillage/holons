@@ -54,5 +54,8 @@ export default defineConfig(({ command }) => ({
     // Pure-logic specs only (e.g. the swipe deck's geometry) — no DOM needed.
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // Specs never touch the live namespace: the kiosk's fallback is "Holons"
+    // (prod), which core refuses under HOLONS_ENV=development (CI).
+    env: { VITE_KIOSK_APP: "HolonsDebug", HOLONS_APP: "HolonsDebug" },
   },
 }));
