@@ -56,8 +56,10 @@ export interface SandboxSession {
 
 export interface BoardOptions {
   holonName: string;
-  /** Now as a naive local ISO timestamp in the group's timezone. */
-  nowLocal(): string;
+  /** The group's IANA timezone: boards read stored times on its clock. */
+  timeZone?: string;
+  /** The current instant (tests pin it). */
+  now?: () => Date;
   /** SVG → PNG override (tests). */
   render?: (svg: string) => Promise<Uint8Array>;
   /** Image theme (default dark). */

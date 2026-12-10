@@ -266,7 +266,8 @@ describe('sandbox: writes, attribution and boards', () => {
       media,
       boards: {
         holonName: 'Garden',
-        nowLocal: () => '2026-11-29T12:00:00',
+        timeZone: 'Europe/Rome',
+        now: () => new Date('2026-11-29T11:00:00Z'),
         render: async svg => {
           svgs.push(svg);
           return new Uint8Array([1]);
@@ -306,7 +307,7 @@ describe('sandbox: writes, attribution and boards', () => {
       holonId: HOLON,
       actor: memberActor,
       media: new TurnMedia(),
-      boards: { holonName: 'G', nowLocal: () => '2026-01-01T00:00:00' },
+      boards: { holonName: 'G' },
     });
     expect(s.tools.map(t => t.name)).not.toContain('send_task_board');
   });

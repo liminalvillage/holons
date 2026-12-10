@@ -27,6 +27,7 @@ describe('rendered boards', () => {
           title: 'Fix <the> gate',
           status: 'ongoing',
           people: ['Ada'],
+          kind: 'task',
         },
       ],
       more: 2,
@@ -49,7 +50,15 @@ describe('rendered boards', () => {
     const svg = taskBoardSvg(
       'Orto',
       {
-        rows: [{ id: '1', title: 'Potare', status: 'ongoing', people: [] }],
+        rows: [
+          {
+            id: '1',
+            title: 'Potare',
+            status: 'ongoing',
+            people: [],
+            kind: 'task',
+          },
+        ],
         more: 0,
       },
       { language: 'it', theme: 'light' }
@@ -67,7 +76,13 @@ describe('rendered boards', () => {
     const png = await svgToPng(
       taskBoardSvg('Garden', {
         rows: [
-          { id: '1', title: 'Fix the gate', status: 'ongoing', people: [] },
+          {
+            id: '1',
+            title: 'Fix the gate',
+            status: 'ongoing',
+            people: [],
+            kind: 'task',
+          },
         ],
         more: 0,
       })

@@ -18,8 +18,13 @@
 
 import { isQuestSettled } from './dependencies.js';
 import { isAgendaQuest, questKind } from './kind.js';
-import { isRecurring, nextOpenOccurrence, type QuestOccurrence } from './recurrence.js';
-import { localDayNumber, questSchedule } from './schedule.js';
+import {
+  isRecurring,
+  nextOpenOccurrence,
+  questOccurrences,
+  type QuestOccurrence,
+} from './recurrence.js';
+import { dayNumberIn, questSchedule, scheduleDays } from './schedule.js';
 import type { Quest } from './types.js';
 
 /** Done — as opposed to cancelled or deleted, which also settle a quest. */
@@ -53,10 +58,15 @@ export interface TaskWallPlacement {
 
 /**
  * The quest's place on the task wall at `now`, or null when it has none.
- * Days are compared in the viewer's timezone, so an event earlier today is
- * still "today" and stays until the day is over.
+ * Days are compared in the viewer's timezone (`timeZone`, else the
+ * process's own), so an event earlier today is still "today" and stays until
+ * the day is over.
  */
-export function taskWallPlacement(quest: Quest, now: Date): TaskWallPlacement | null {
+export function taskWallPlacement(
+  quest: Quest,
+  now: Date,
+  timeZone?: string,
+): TaskWallPlacement | null {
   if (isQuestSettled(quest)) return null;
   const kind = questKind(quest);
   if (kind !== 'task' && kind !== 'event') return null;
@@ -71,10 +81,57 @@ export function taskWallPlacement(quest: Quest, now: Date): TaskWallPlacement | 
   }
 
   if (kind === 'task') return { due: schedule.start, occurrence: null };
-  if (!schedule.start) return null;
-  // `days` is the inclusive span, so the last day is `days - 1` after the first.
-  const lastDay = localDayNumber(schedule.start) + schedule.days - 1;
-  return lastDay >= localDayNumber(now) ? { due: schedule.start, occurrence: null } : null;
+  const span = scheduleDays(schedule, timeZone);
+  if (!span) return null;
+  return span.last >= dayNumberIn(now, timeZone)
+    ? { due: schedule.start, occurrence: null }
+    : null;
+}
+
+/** One dated appearance of a quest on the agenda. */
+export interface AgendaEntry {
+  /** Its start in stored form: the quest's `when`, or the occurrence's. */
+  when: string;
+  start: Date;
+  /** The occurrence it stands for, when the quest recurs. */
+  occurrence: QuestOccurrence | null;
+}
+
+const DAY_MS = 86_400_000;
+/** Repeats of one series the agenda looks through (a daily task, a year back). */
+const MAX_AGENDA_REPEATS = 400;
+
+/**
+ * Where a quest sits on the look-ahead agenda — the calendar from TODAY
+ * (in `timeZone`, else the process's zone) through `days` days on: what a
+ * chat board or a "what's coming up" answer lists. Open quests only (a
+ * settled one is history, not agenda); an event that started earlier today
+ * is still on it until the day is over, like on the task wall. A recurring
+ * series contributes each open repeat inside the window.
+ */
+export function agendaEntries(
+  quest: Quest,
+  now: Date,
+  days: number,
+  timeZone?: string,
+): AgendaEntry[] {
+  if (!showsOnCalendar(quest) || isQuestSettled(quest)) return [];
+  const today = dayNumberIn(now, timeZone);
+  const inWindow = (span: { first: number; last: number } | null) =>
+    !!span && span.last >= today && span.first <= today + days;
+
+  if (isRecurring(quest)) {
+    const window = {
+      start: new Date(now.getTime() - 2 * DAY_MS),
+      end: new Date(now.getTime() + (days + 2) * DAY_MS),
+    };
+    return questOccurrences(quest, window, MAX_AGENDA_REPEATS)
+      .filter((o) => !o.completed && inWindow(scheduleDays(questSchedule(o.schedule), timeZone)))
+      .map((o) => ({ when: o.when, start: o.start, occurrence: o }));
+  }
+  const schedule = questSchedule(quest);
+  if (!schedule.start || !inWindow(scheduleDays(schedule, timeZone))) return [];
+  return [{ when: String(quest.when), start: schedule.start, occurrence: null }];
 }
 
 /**

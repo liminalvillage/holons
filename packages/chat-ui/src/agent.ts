@@ -259,7 +259,7 @@ export class SandboxAgent {
         ? {
             boards: {
               holonName: input.holonName ?? input.holonId,
-              nowLocal: () => localIso(this.deps.timeZone),
+              timeZone: this.deps.timeZone,
               theme: this.deps.cardTheme ?? 'dark',
               ...(this.deps.renderBoard
                 ? { render: this.deps.renderBoard }

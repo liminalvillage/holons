@@ -255,7 +255,10 @@ export function taskBoardSvg(
             .join(' · '),
           badge: taken ? t('in_progress') : t('open'),
           badgeTone: taken ? 'active' : 'open',
-          lead: { kind: 'tick', color: taken ? p.accent : p.open },
+          lead:
+            r.kind === 'event'
+              ? { kind: 'icon', name: 'calendar', color: p.infoInk }
+              : { kind: 'tick', color: taken ? p.accent : p.open },
         } satisfies Line;
       }),
       more: board.more,
