@@ -37,6 +37,8 @@ import {
     taskAssignees,
     taskPriority,
     dueAt,
+    isTaskQuest,
+    isQuestSettled,
     type Quest as CoreQuest,
 } from '@holons/core/tasks';
 import { searchHolon } from '@holons/core/search';
@@ -389,8 +391,8 @@ export default class Quests {
                 const holonDB = await this.getHolonDB(holonId);
                 const userTasks = (await holonDB.getAll(holonId, 'quests'))
                     .filter(q => q.initiator?.id === sender.id &&
-                           q.type === 'task' &&
-                           q.status === 'ongoing');
+                           isTaskQuest(q) &&
+                           !isQuestSettled(q));
                 
                 if (userTasks.length >= settings.maxTasks) {
                     return ctx.reply(i18next.t('task_limit_reached', {
@@ -1962,9 +1964,9 @@ export default class Quests {
             // Get all ongoing quests in this chat
             const allQuests = await this.db.getAll(holonId, 'quests');
             const openQuests = allQuests.filter(q =>
-                q.status === 'ongoing' &&
+                !isQuestSettled(q) &&
                 q.id !== quest.id &&
-                (q.type === 'task' || q.type === 'quest' || q.type === 'todo' || q.type === 'mission') &&
+                isTaskQuest(q) &&
                 // Filter out quests that are already dependencies
                 !(quest.dependencies && quest.dependencies.includes(q.id))
             );

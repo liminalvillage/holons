@@ -33,7 +33,6 @@ const LOADERS: Partial<Record<LensId, () => Promise<SchemaModule>>> = {
     import("@holons/core/schemas/murmurations/person_schema-v0.2.0.json"),
   holons: () =>
     import("@holons/core/schemas/murmurations/holons_schema-v0.0.1.json"),
-  events: () => import("@holons/core/schemas/events.json"),
   library: () => import("@holons/core/schemas/library.json"),
   roles: () => import("@holons/core/schemas/roles.json"),
   announcements: () => import("@holons/core/schemas/announcements.json"),

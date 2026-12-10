@@ -15,7 +15,8 @@ import {
   getQuestHolon,
 } from './utilities.js';
 import QRCode from 'qrcode';
-import { hostsOf } from '@holons/core/tasks';
+import { agendaEntries, hostsOf, taskWallPlacement } from '@holons/core/tasks';
+import { boardWhen } from '@holons/core/sandbox';
 import { normalizeOffer, remainingSupply } from '@holons/core/offers';
 import { miniAppButton } from './MiniApps.js';
 import {
@@ -33,6 +34,9 @@ import {
   QUEST_CARD_SELECTOR,
   tick,
 } from '@holons/chat-ui/images';
+
+/** How far ahead /eventboard looks — a lunation and change. */
+const AGENDA_DAYS = 60;
 
 const DASHBOARD_ADDRESS =
   process.env.DASHBOARD_ADDRESS || 'https://dashboard.holons.io';
@@ -776,15 +780,19 @@ class UI {
       let quests =
         (await this.db.holosphere.getAll(holonId.toString(), 'quests')) ?? [];
 
-      // Filter by type and status. Federated holograms (source holon !==
-      // current) are kept — they render with the cyan-glow style so they're
-      // visually distinct from local tasks (matches holons's Tasks view).
+      // What the wall shows is core's rule (taskWallPlacement), the same the
+      // kiosk, web and the WhatsApp/Signal boards use: open tasks plus events
+      // still to come (today's until the day is over), a recurring series
+      // once. Unresolved hologram pointers are kept — they render with the
+      // cyan-glow style so they're visually distinct from local tasks.
+      const timeZone =
+        (await this.settings.getTimezone(holonId).catch(() => null)) ||
+        undefined;
+      const now = new Date();
       quests = quests.filter(
         quest =>
-          (quest.type === 'task' ||
-            quest.type === 'hologram' ||
-            quest.type === 'recurring') &&
-          (quest.status === 'ongoing' || quest.status === 'scheduled')
+          quest.type === 'hologram' ||
+          taskWallPlacement(quest, now, timeZone) !== null
       );
 
       // If in a topic, filter further by message_thread_id
@@ -2098,18 +2106,20 @@ class UI {
       const isTopic = ctx.message.is_topic_message;
       const threadId = isTopic ? ctx.message.message_thread_id : null;
 
-      // Get events from events collection
-      let events =
-        (await this.db.holosphere.getAll(holonId.toString(), 'events')) || [];
-
-      // Filter for ongoing/scheduled events
-      events = events.filter(event => {
-        const eventHolonId = event.holon || event.chat;
-        return (
-          (event.status === 'ongoing' || event.status === 'scheduled') &&
-          (!eventHolonId || eventHolonId.toString() === holonId.toString())
-        );
-      });
+      // Every surface (this bot's /event too) writes events and dated tasks
+      // to `quests`: list them by core's agenda rule — the same look-ahead
+      // the WhatsApp calendar board draws, today's included.
+      const timeZone =
+        (await this.settings.getTimezone(holonId).catch(() => null)) ||
+        undefined;
+      const now = new Date();
+      const quests =
+        (await this.db.holosphere.getAll(holonId.toString(), 'quests')) || [];
+      let events = [];
+      for (const quest of quests) {
+        const [next] = agendaEntries(quest, now, AGENDA_DAYS, timeZone);
+        if (next) events.push({ ...quest, when: next.when });
+      }
 
       // If in a topic, filter by message_thread_id
       if (isTopic && threadId) {
@@ -2146,14 +2156,15 @@ class UI {
           typeof event.title === 'string'
             ? event.title.substring(0, 50)
             : 'Untitled Event';
-        const sourceHolon = event.holon || event.chat || holonId;
+        const sourceHolon =
+          event._hologram?.sourceHolon || event.holon || event.chat || holonId;
         const dateStr = event.when
-          ? ` (${new Date(event.when).toLocaleDateString()})`
+          ? ` (${boardWhen(String(event.when), timeZone).slice(0, 10)})`
           : '';
         return [
           Markup.button.callback(
             title + dateStr,
-            'view_event_' + sourceHolon + '_' + event.id
+            ('view_original_quest_' + sourceHolon + '_' + event.id).slice(0, 64)
           ),
         ];
       });

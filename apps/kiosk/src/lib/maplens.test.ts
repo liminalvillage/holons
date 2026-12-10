@@ -38,8 +38,8 @@ import {
 } from "./maplens";
 
 describe("lens catalog", () => {
-  it("carries the dashboard's 18 lenses with their colours", () => {
-    expect(LENSES).toHaveLength(18);
+  it("carries the dashboard map lenses with their colours (events ride on quests)", () => {
+    expect(LENSES).toHaveLength(17);
     expect(lensColor("quests")).toBe("#f44336");
     expect(lensColor("canvases")).toBe("#455a64");
   });
@@ -166,7 +166,7 @@ describe("countsAsPresent", () => {
       false,
     );
     // The same completed record on another lens still counts.
-    expect(countsAsPresent("events", { title: "t", status: "completed" })).toBe(
+    expect(countsAsPresent("offers", { title: "t", status: "completed" })).toBe(
       true,
     );
   });
@@ -337,7 +337,6 @@ describe("quick add", () => {
       "currencies",
       "people",
       "holons",
-      "events",
       "library",
       "roles",
       "announcements",
@@ -361,7 +360,6 @@ describe("quick add", () => {
   });
 
   it("carries the constants a lens's record needs whatever is typed", () => {
-    expect(lensScaffold("events")).toEqual({ type: "event" });
     expect(lensScaffold("library")).toEqual({ type: "other" });
     expect(lensScaffold("checklists")).toEqual({
       type: "checklist",
@@ -375,10 +373,11 @@ describe("quick add", () => {
       id: "a1",
       name: "Orchard",
     });
-    expect(newLensItem("events", "Market", "e1")).toEqual({
-      id: "e1",
-      title: "Market",
-      type: "event",
+    expect(newLensItem("checklists", "Tools", "c1")).toEqual({
+      id: "c1",
+      title: "Tools",
+      type: "checklist",
+      items: [],
     });
   });
 

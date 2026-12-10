@@ -5981,7 +5981,9 @@ export default class Settings {
         const idx = parts.indexOf('_' + l + '_');
         if (idx !== -1) {
           targetHolonId = parts.substring(0, idx);
-          lens = l;
+          // Events moved onto the shared quests lens (same ids): a link
+          // minted for the old `events` lens opens the quest record.
+          lens = l === 'events' ? 'quests' : l;
           itemId = parts.substring(idx + l.length + 2);
           break;
         }

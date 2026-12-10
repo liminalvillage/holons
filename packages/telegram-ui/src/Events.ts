@@ -25,8 +25,15 @@ import {
     toggleParticipant,
     toggleAppreciation,
     hostsOf,
+    agendaEntries,
+    isEventQuest,
+    isQuestSettled,
     type Quest as CoreQuest,
 } from '@holons/core/tasks';
+import { boardWhen } from '@holons/core/sandbox';
+
+/** How far ahead /events looks — a lunation and change. */
+const EVENT_LIST_DAYS = 60;
 import { DEFAULT_EQUATION } from '@holons/core/scoring';
 import { hostTelegramPicture } from './Pictures.js';
 import { miniAppButton } from './MiniApps.js';
@@ -118,7 +125,7 @@ export default class Events {
             });
 
             try {
-                await this.db.put(String(eventHolon), 'events', event);
+                await this.db.put(String(eventHolon), 'quests', event);
             } catch (persistErr) {
                 log.warn(`Events.ensureMainTelegramMessage: created ${sent.message_id} but failed to persist: ${persistErr?.message || persistErr}`);
             }
@@ -298,9 +305,10 @@ export default class Events {
             event.holon = ctx.platform === 'discord' ? nctx.channel.id : nctx.chat.id;
         }
 
-        // Persist via @holons/core/tasks so the bot/web/text UIs share one
-        // persistence path. The bot's events live in the `events` lens.
-        await saveTasksToHolon(this.db, holonId.toString(), [event as CoreQuest], 'events');
+        // Persist via @holons/core/tasks so every surface shares one
+        // persistence path: events are quests of type 'event', on the shared
+        // `quests` lens the kiosk, web, chat bots and MCP read.
+        await saveTasksToHolon(this.db, holonId.toString(), [event as CoreQuest]);
 
         // Update buttons and pin message
         const eventHolon = Events.getEventHolon(event);
@@ -347,7 +355,7 @@ export default class Events {
             let event;
 
             try {
-                event = await this.db.get(holonId.toString(), 'events', eventID);
+                event = await this.db.get(holonId.toString(), 'quests', eventID);
             } catch (err) {
                 log.error(`Failed to fetch event: ${holonId}/events/${eventID}`, err);
             }
@@ -368,7 +376,7 @@ export default class Events {
 
             // Save event using the same holonId we fetched from
             try {
-                await this.db.put(holonId.toString(), 'events', event);
+                await this.db.put(holonId.toString(), 'quests', event);
             } catch (err) {
                 log.error(`Failed to save event after participation: ${holonId}/events/${eventID}`, err);
             }
@@ -385,7 +393,7 @@ export default class Events {
     async complete(ctx) {
         const [, , holonId, eventID] = ctx.callbackQuery.data.split('_');
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 
@@ -421,9 +429,7 @@ export default class Events {
         const equation =
             (await this.settings?.getValueEquation(holonId).catch(() => null)) || DEFAULT_EQUATION;
         const plan = planTaskCompletion(event, equation, { holonId });
-        // Name the lens: the executor saves the completed record, and without
-        // it every completed event left a second copy in `quests`.
-        await executeCompletionPlan(this.db, this.users.getEventStore(), holonId, plan, { lens: 'events' });
+        await executeCompletionPlan(this.db, this.users.getEventStore(), holonId, plan);
 
         ctx.reply(`Event "${event.title}" completed! 🎊`, { reply_to_message_id: eventID }).catch(() => {});
     }
@@ -437,7 +443,7 @@ export default class Events {
 
         let event;
         try {
-            event = await this.db.get(holonId.toString(), 'events', eventID);
+            event = await this.db.get(holonId.toString(), 'quests', eventID);
         } catch {}
 
         const eventHolonId = Events.getEventHolon(event);
@@ -476,7 +482,7 @@ export default class Events {
             await this.scheduler.cancelReminder(event.reminderId);
         }
 
-        await this.db.delete(holonId.toString(), 'events', eventID);
+        await this.db.delete(holonId.toString(), 'quests', eventID);
         await ctx.telegram.unpinChatMessage(holonId, eventID).catch(() => {});
         await ctx.deleteMessage(eventID).catch(() => {});
     }
@@ -489,7 +495,7 @@ export default class Events {
         const holonId = ctx.callbackQuery.message.chat.id;
 
         try {
-            const event = await this.db.get(holonId.toString(), 'events', eventID);
+            const event = await this.db.get(holonId.toString(), 'quests', eventID);
             if (!await this.eventExists(event, ctx, eventID)) return;
 
             const language = await this.getLanguage(holonId);
@@ -499,12 +505,11 @@ export default class Events {
             if (event.reminderId && this.scheduler) {
                 await this.scheduler.cancelReminder(event.reminderId);
                 delete event.reminderId;
-                await this.db.put(holonId.toString(), 'events', event);
+                await this.db.put(holonId.toString(), 'quests', event);
                 await this.updateMessage(ctx, event, language);
             }
 
-            // Show calendar (scheduler needs to support events path)
-            await this.scheduler?.showCalendar(ctx, eventID, 'events');
+            await this.scheduler?.showCalendar(ctx, eventID);
             await ctx.answerCbQuery().catch(() => {});
         } catch (error) {
             log.error('Error showing calendar for event', error);
@@ -520,8 +525,20 @@ export default class Events {
         const language = await this.getLanguage(holonId);
 
         try {
-            const events = await this.db.getAll(holonId.toString(), 'events');
-            const openEvents = events.filter(e => e.status === 'ongoing' || e.status === 'scheduled');
+            // Events share the quests lens with tasks: list the open ones,
+            // undated first, then from today on (core's agenda rule — what the
+            // kiosk calendar and the WhatsApp board show).
+            const timeZone = (await this.settings?.getTimezone(holonId).catch(() => null)) || undefined;
+            const now = new Date();
+            const quests = (await this.db.getAll(holonId.toString(), 'quests')) || [];
+            const openEvents = [];
+            for (const q of quests) {
+                if (!isEventQuest(q) || isQuestSettled(q)) continue;
+                if (!q.when) { openEvents.push({ ...q, when: '' }); continue; }
+                const [next] = agendaEntries(q, now, EVENT_LIST_DAYS, timeZone);
+                if (next) openEvents.push({ ...q, when: boardWhen(next.when, timeZone) });
+            }
+            openEvents.sort((a, b) => String(a.when).localeCompare(String(b.when)));
 
             // The calendar Mini App, when this bot has it registered (MiniApps.ts):
             // the listing's way in — offered on an empty list too.
@@ -537,7 +554,7 @@ export default class Events {
 
             let message = `*${i18next.t('events', { lng: language, defaultValue: 'Events' })}*:\n\n`;
             openEvents.forEach(e => {
-                const dateStr = e.when ? new Date(e.when).toLocaleDateString() : '';
+                const dateStr = e.when ? String(e.when).slice(0, 10) : '';
                 message += `- ${e.title} ${dateStr ? `(${dateStr})` : ''} - ${e.participants?.length || 0} participants\n`;
             });
 
@@ -553,7 +570,7 @@ export default class Events {
     async showMoreActions(ctx) {
         const [,, holonId, eventID] = ctx.callbackQuery.data.split('_');
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 
@@ -568,7 +585,7 @@ export default class Events {
     async hideMoreActions(ctx) {
         const [,, holonId, eventID] = ctx.callbackQuery.data.split('_');
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 
@@ -765,7 +782,7 @@ export default class Events {
         // Save event (unless already saved by caller)
         if (!skipSave) {
             try {
-                await this.db.put(eventHolon.toString(), 'events', event);
+                await this.db.put(eventHolon.toString(), 'quests', event);
             } catch (err) {
                 log.error(`Failed to save event in updateMessage: ${eventHolon}/${event.id}`, err);
             }
@@ -856,7 +873,7 @@ export default class Events {
     async handleRecurringButton(ctx) {
         const [, , holonId, eventID] = ctx.callbackQuery.data.split('_');
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 
@@ -884,7 +901,7 @@ export default class Events {
         const eventID = parts[5];
 
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 
@@ -932,7 +949,7 @@ export default class Events {
     async handleBackFromRecurring(ctx) {
         const [, , , holonId, eventID] = ctx.callbackQuery.data.split('_');
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 
@@ -946,7 +963,7 @@ export default class Events {
     async publish(ctx) {
         const [, , holonId, eventID] = ctx.callbackQuery.data.split('_');
         const language = await this.getLanguage(holonId);
-        const event = await this.db.get(holonId.toString(), 'events', eventID);
+        const event = await this.db.get(holonId.toString(), 'quests', eventID);
 
         if (!await this.eventExists(event, ctx, eventID)) return;
 

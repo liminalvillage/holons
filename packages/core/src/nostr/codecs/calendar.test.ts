@@ -31,7 +31,7 @@ const meeting = {
 };
 
 describe('calendar codec: events shared from a person\'s own calendar', () => {
-  for (const lens of ['quests', 'events'] as const) {
+  for (const lens of ['quests'] as const) {
     it(`does not project a ${lens} record with a calendarLink`, () => {
       expect(calendarCodec(lens).project(HOLON, { ...meeting, calendarLink }, ctx)).toBeNull();
     });

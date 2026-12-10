@@ -157,8 +157,8 @@ class H3 {
         // A hex cell is open (nobody speaks for it): both halves are written.
         await linkHolons(this.db, holonId, hex, {
           lensConfig: {
-            inbound: ['quests', 'events'],
-            outbound: ['quests', 'events'],
+            inbound: ['quests'],
+            outbound: ['quests'],
           },
           askPartner: false,
         });

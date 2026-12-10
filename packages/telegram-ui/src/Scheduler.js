@@ -20,6 +20,8 @@ import utc from 'dayjs/plugin/utc.js';
 import timezone from 'dayjs/plugin/timezone.js';
 import { log } from '../utils/logger.js';
 import { getQuestHolon } from './utilities.js';
+import { isEventQuest } from '@holons/core/tasks';
+import { toStoredInstant } from '@holons/core/datetime';
 import { notifyNostr } from './createHoloSphere.js';
 import { askArgs, askMissing, withArgs } from './AskMissing.js';
 
@@ -302,7 +304,7 @@ class Scheduler {
           };
 
           // Dispatch by task.type: events spawn events, everything else spawns a quest.
-          const isEvent = originalTask.type === 'event';
+          const isEvent = isEventQuest(originalTask);
           if (isEvent && !this.events) {
             console.error(
               'Recurring event task fired but Events module is not wired into Scheduler'
@@ -320,7 +322,7 @@ class Scheduler {
             return;
           }
 
-          const lens = isEvent ? 'events' : 'quests';
+          const lens = 'quests';
           let itemHolonId = isEvent
             ? (item.holon ?? null)
             : getQuestHolon(item);
@@ -542,7 +544,9 @@ class Scheduler {
       const language = await this.settings.getLanguage(holonId);
 
       // Update the quest's when field with the selected date
-      quest.when = selectedDate;
+      // A Date object would serialize to `{}` (lost date, broken ICS): store
+      // the canonical UTC instant.
+      quest.when = toStoredInstant(selectedDate);
 
       // Save the updated quest
       await this.db.put(holonId, 'quests', quest);
@@ -619,15 +623,15 @@ class Scheduler {
     await this.showCalendar(holonId, messageId);
   }
 
-  async showCalendar(ctx, itemId, lens = 'quests') {
+  async showCalendar(ctx, itemId) {
     try {
       const holonId = ctx.callbackQuery.message.chat.id;
       const messageId = ctx.callbackQuery.message.message_id;
+      // Tasks and events share the quests lens.
+      const lens = 'quests';
 
-      // Store item ID and lens for later retrieval
+      // Store item ID for later retrieval
       this.calendar.questIds.set(holonId, itemId);
-      this.calendar.itemLens = this.calendar.itemLens || new Map();
-      this.calendar.itemLens.set(holonId, lens);
 
       // Get the item (quest or event) to keep its message
       const item = await this.db.get(holonId, lens, itemId);
@@ -705,9 +709,9 @@ class Scheduler {
       const selectedDate = localSelectedDayjs.toDate();
       // -------------------------------------------
 
-      // Get item ID and lens from calendar
+      // Get item ID from calendar (tasks and events share the quests lens)
       const itemId = this.calendar.questIds.get(holonId);
-      const lens = this.calendar.itemLens?.get(holonId) || 'quests';
+      const lens = 'quests';
 
       if (!itemId) {
         console.log('No item ID found');
@@ -725,7 +729,9 @@ class Scheduler {
 
       // Update item
       item.status = 'scheduled';
-      item.when = selectedDate; // Store the UTC Date object
+      // A Date object would serialize to `{}` (lost date, broken ICS): store
+      // the canonical UTC instant.
+      item.when = toStoredInstant(selectedDate);
       await this.db.put(holonId, lens, item);
 
       // Schedule reminder using the scheduler instead of setTimeout
@@ -734,8 +740,8 @@ class Scheduler {
       // Get language
       const language = await this.settings.getLanguage(holonId);
 
-      // Update message based on lens type
-      if (lens === 'events' && this.events) {
+      // Update message based on what the item is
+      if (isEventQuest(item) && this.events) {
         const markup = this.events.markup(item, language);
         await this.events.updateEventMessage(
           ctx,
@@ -757,11 +763,10 @@ class Scheduler {
         );
       }
 
-      // Clear stored item ID and lens
+      // Clear stored item ID
       this.calendar.questIds.delete(holonId);
-      this.calendar.itemLens?.delete(holonId);
 
-      const itemType = lens === 'events' ? 'Event' : 'Task';
+      const itemType = isEventQuest(item) ? 'Event' : 'Task';
       await ctx.answerCbQuery(`${itemType} scheduled successfully!`);
     } catch (error) {
       console.error('Error in time selection:', error);
@@ -868,7 +873,7 @@ class Scheduler {
             };
 
             // Try direct message approach first
-            const itemType = lens === 'events' ? 'Event' : 'Reminder';
+            const itemType = isEventQuest(freshItem) ? 'Event' : 'Reminder';
             try {
               await this.bot.telegram.sendMessage(
                 freshItemHolon,
@@ -889,8 +894,8 @@ class Scheduler {
                 directError
               );
 
-              // Fall back to using the remind method (only for quests)
-              if (lens === 'quests') {
+              // Fall back to using the remind method (only for tasks)
+              if (!isEventQuest(freshItem)) {
                 try {
                   await this.quests.remind(mockCtx, freshItem);
                   console.log(
@@ -935,7 +940,6 @@ class Scheduler {
         id: reminderId,
         questId: item.id,
         holonId: itemHolon,
-        lens: lens, // Store the lens for loading
         when: reminderDate.toISOString(), // Convert Date to string for Nostr serialization
         cronExpression: cronExpression,
         title: item.title || 'Reminder',
@@ -1331,8 +1335,9 @@ class Scheduler {
               continue;
             }
 
-            // Check if item still exists (support both quests and events)
-            const lens = reminder.lens || 'quests';
+            // Check if item still exists. Tasks and events share the quests
+            // lens; a stored `lens` field from older reminders is ignored.
+            const lens = 'quests';
 
             // Validate holonId before database call
             if (!reminder.holonId) {
@@ -1377,7 +1382,7 @@ class Scheduler {
                 reminder.cronExpression,
                 async () => {
                   try {
-                    const itemLens = reminder.lens || 'quests';
+                    const itemLens = 'quests';
                     console.log(
                       `Executing reminder for ${itemLens} ${reminder.questId}`
                     );
@@ -1426,8 +1431,9 @@ class Scheduler {
                     };
 
                     // Try direct message approach first
-                    const itemType =
-                      itemLens === 'events' ? 'Event' : 'Reminder';
+                    const itemType = isEventQuest(freshItem)
+                      ? 'Event'
+                      : 'Reminder';
                     try {
                       await this.bot.telegram.sendMessage(
                         reminder.holonId,
@@ -1447,8 +1453,8 @@ class Scheduler {
                         directError
                       );
 
-                      // Fall back to using the remind method (only for quests)
-                      if (itemLens === 'quests') {
+                      // Fall back to using the remind method (only for tasks)
+                      if (!isEventQuest(freshItem)) {
                         try {
                           await this.quests.remind(mockCtx, freshItem);
                           console.log(

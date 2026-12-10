@@ -19,7 +19,6 @@ import { chatCodec } from './codecs/chat.js';
 /** All lenses that have a standard-kind projection. */
 export const PROJECTION_CODECS: Readonly<Record<string, LensCodec<any>>> = {
   quests: calendarCodec('quests'),
-  events: calendarCodec('events'),
   offers: classifiedCodec,
   users: profileCodec,
   checklists: setCodec('checklists'),

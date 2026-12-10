@@ -886,7 +886,7 @@ class Server {
 
     const language =
       (await settings?.getLanguage(holon).catch(() => null)) || 'en';
-    const event = await database.get(holon, 'events', eventId);
+    const event = await database.get(holon, 'quests', eventId);
     if (!event) {
       log.info(`refresh: event ${eventId} not found in holon ${holon}`);
       return;

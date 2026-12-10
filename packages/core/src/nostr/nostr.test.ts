@@ -47,7 +47,7 @@ describe('tags', () => {
     expect(parseProjectionList(undefined)).toEqual([...PROJECTABLE_LENSES]); // on by default
     expect(parseProjectionList('')).toEqual([...PROJECTABLE_LENSES]);
     expect(parseProjectionList('all')).toEqual([...PROJECTABLE_LENSES]);
-    expect(parseProjectionList('quests, events,bogus')).toEqual(['quests', 'events']);
+    expect(parseProjectionList('quests, events,bogus')).toEqual(['quests']); // events lens retired
   });
 });
 
@@ -123,11 +123,11 @@ describe('calendar codec', () => {
     expect(a).toContain(`${CALENDAR_DATE_KIND}:${PUB}:holons:quests:${HOLON}:734`);
     expect(a).toContain(`${CLASSIFIED_KIND}:${PUB}:holons:quests:${HOLON}:734`);
   });
-  it('events lens uses until/where aliases', () => {
-    const out = PROJECTION_CODECS.events.project(HOLON, { id: 'e1', title: 'Dinner', when: '2026-09-01T18:00:00Z', until: '2026-09-01T20:00:00Z', where: 'Kitchen' }, ctx)!;
+  it('an event on quests uses the bot\'s until/where aliases', () => {
+    const out = PROJECTION_CODECS.quests.project(HOLON, { id: 'e1', type: 'event', title: 'Dinner', when: '2026-09-01T18:00:00Z', until: '2026-09-01T20:00:00Z', where: 'Kitchen' }, ctx)!;
     expect(tag(out.primary.tags, 'end')).toBeDefined();
     expect(tag(out.primary.tags, 'location')![1]).toBe('Kitchen');
-    expect(tag(out.primary.tags, 'd')![1]).toBe(`holons:events:${HOLON}:e1`);
+    expect(tag(out.primary.tags, 'd')![1]).toBe(`holons:quests:${HOLON}:e1`);
   });
 });
 

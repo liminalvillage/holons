@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// `quests` / `events` → NIP-52 calendar events (31923 time-based, 31922
+// `quests` (tasks and events alike) → NIP-52 calendar events (31923 time-based, 31922
 // date-based) plus one 31925 RSVP companion per participant. Quests of
 // `type:'need'` are classifieds, not calendar entries — see classified.ts.
 
@@ -271,7 +271,7 @@ function mergeCalendar(current: CalendarRecord, r: Reversed<CalendarRecord>, ctx
   return null;
 }
 
-export function calendarCodec(lens: 'quests' | 'events'): LensCodec<CalendarRecord> {
+export function calendarCodec(lens: 'quests'): LensCodec<CalendarRecord> {
   return {
     lens,
     kinds: [CALENDAR_TIME_KIND, CALENDAR_DATE_KIND, CALENDAR_RSVP_KIND, REACTION_KIND, ...classifiedCodec.kinds],

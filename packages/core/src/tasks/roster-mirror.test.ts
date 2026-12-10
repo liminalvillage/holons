@@ -80,13 +80,6 @@ describe('attachRosterMirror', () => {
     expect(await raw(hs, '9', 'quests', 'd1')).toMatchObject({ soul: `${APP}/${GROUP}/quests/d1` });
   });
 
-  it('keeps an event of the events lens in the same lens', async () => {
-    const hs = fresh();
-    await hs.put(GROUP, 'events', card({ id: 'e1', type: 'event', participants: [ADA] }));
-    expect(await raw(hs, '7', 'events', 'e1')).toMatchObject({ soul: `${APP}/${GROUP}/events/e1` });
-    expect(await raw(hs, '7', 'quests', 'e1')).toBeNull();
-  });
-
   it('drops the hologram of whoever is taken off', async () => {
     const hs = fresh();
     const full = card({ participants: [ADA, BO] });
