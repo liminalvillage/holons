@@ -18,6 +18,7 @@ import {
 import type { Role } from "@holons/core/roles";
 import type { Checklist } from "@holons/core/checklists";
 import {
+  JOIN_PAGES,
   joinGate,
   type JoinGate,
   type JoinGateInput,
@@ -74,13 +75,21 @@ import {
   type CalendarMode,
   type YearShape,
   type TabPref,
+  resolveExtensionPref,
+  setExtensionPref,
 } from "./config";
 import { scopeLocal } from "./scope";
 import { shelfCategories, splitSpecs } from "./stock";
 import { applyTabOrder, mergeTabOrder, moveId } from "./taborder";
+import { modules as extensionModules } from "virtual:holons-view-extensions";
+import {
+  viewExtensionsOf,
+  viewLabel,
+  type ViewExtension,
+} from "@holons/core/extensions";
 import { holonColors } from "./palette";
 import { t, type MessageKey } from "./i18n";
-import type { IconName } from "./icons";
+import { isIconName, type IconName } from "./icons";
 
 // ── Connection / source data ───────────────────────────────────────────────
 
@@ -714,7 +723,7 @@ export function closeDetail(): void {
 // Labels are catalog keys resolved with `$t` where they render, so a language
 // switch re-labels the tabs live (a module const must never freeze a
 // translated string).
-export const TABS = [
+const BUILTIN_TABS = [
   { id: "tasks", labelKey: "tabs.tasks", icon: "pencil" },
   { id: "calendar", labelKey: "tabs.calendar", icon: "calendar" },
   { id: "shifts", labelKey: "tabs.shifts", icon: "hourglass" },
@@ -731,7 +740,95 @@ export const TABS = [
   icon: IconName;
 }[];
 
-export type TabId = (typeof TABS)[number]["id"];
+/** A tab this repository holds. */
+export type BuiltinTabId = (typeof BUILTIN_TABS)[number]["id"];
+
+/** Any tab on the strip: ours, or one a view extension adds (its own id). */
+// eslint-disable-next-line @typescript-eslint/ban-types
+export type TabId = BuiltinTabId | (string & {});
+
+/** One tab of the strip. Ours are named by a catalog key, an extension's by itself. */
+export interface Tab {
+  id: TabId;
+  icon: IconName;
+  labelKey?: MessageKey;
+  label?: ViewExtension["label"];
+}
+
+/**
+ * Other words a link may use for a tab: `/lists` opens Checklists, `/quests`
+ * opens Tasks, `/need` (or `/needs`) opens Needs & Offers. Read on the way
+ * in only — the address bar always shows the tab's own id.
+ */
+export const TAB_ALIASES: Readonly<Record<string, BuiltinTabId>> = {
+  lists: "checklists",
+  quests: "tasks",
+  need: "offers",
+  needs: "offers",
+};
+
+/**
+ * The screens this build was given from outside the repository
+ * (`HOLONS_VIEW_EXTENSIONS`, see `@holons/core/extensions`) — none unless the
+ * deployment names some. An extension can never take a word the kiosk's own
+ * paths use.
+ */
+export const EXTENSION_VIEWS: readonly ViewExtension[] = viewExtensionsOf(
+  extensionModules,
+  [
+    ...BUILTIN_TABS.map((t) => t.id),
+    ...Object.keys(TAB_ALIASES),
+    ...JOIN_PAGES,
+    "choose",
+  ],
+);
+
+/** The extension behind a tab, or null for one of ours. */
+export function extensionOf(id: string | null): ViewExtension | null {
+  return EXTENSION_VIEWS.find((v) => v.id === id) ?? null;
+}
+
+/** Every tab there is: ours, then the extensions'. */
+export const TABS: readonly Tab[] = [
+  ...BUILTIN_TABS,
+  ...EXTENSION_VIEWS.map((v) => ({
+    id: v.id,
+    label: v.label,
+    icon: v.icon && isIconName(v.icon) ? v.icon : ("grid" as IconName),
+  })),
+];
+
+/** A tab's name in the language on screen. */
+export function tabLabel(
+  tab: Pick<Tab, "labelKey" | "label"> | undefined,
+  translate: (key: MessageKey) => string,
+  language: string,
+): string {
+  if (tab?.labelKey) return translate(tab.labelKey);
+  return tab?.label ? viewLabel({ label: tab.label }, language) : "";
+}
+
+/** Which extension screens the holon on screen has (asked when it changes). */
+export const extensionHas = writable<Record<string, boolean>>({});
+
+/** The caretaker's choice per extension tab; absent = `auto` (shown where the holon has it). */
+export const extensionPrefs = writable<Record<string, TabPref>>(
+  Object.fromEntries(
+    EXTENSION_VIEWS.map((v) => [v.id, resolveExtensionPref(v.id)]),
+  ),
+);
+
+/** The extension tabs on the strip right now. */
+export const extensionsShown = derived(
+  [extensionHas, extensionPrefs],
+  ([$has, $prefs]) =>
+    new Set(
+      EXTENSION_VIEWS.filter((v) => {
+        const pref = $prefs[v.id] ?? "auto";
+        return pref === "on" || (pref === "auto" && $has[v.id] === true);
+      }).map((v) => v.id),
+    ),
+);
 
 /**
  * The caretaker's tab order (persisted per device, see `resolveTabOrder`):
@@ -896,6 +993,7 @@ export const visibleTabs = derived(
     offersEnabled,
     appService,
     featureOverrides,
+    extensionsShown,
   ],
   ([
     $tabs,
@@ -911,6 +1009,7 @@ export const visibleTabs = derived(
     $offers,
     $app,
     $overrides,
+    $extensions,
   ]) =>
     // The holon's module toggles gate first (core's community feature
     // table); a Mini App is then its one service, whatever this
@@ -931,7 +1030,8 @@ export const visibleTabs = derived(
             (t.id !== "status" || $status) &&
             (t.id !== "flows" || $flows) &&
             (t.id !== "stock" || $stock) &&
-            (t.id !== "offers" || $offers),
+            (t.id !== "offers" || $offers) &&
+            (!extensionOf(t.id) || $extensions.has(t.id)),
         ),
 );
 
@@ -1006,6 +1106,11 @@ export function setTabShown(id: TabId, on: boolean): void {
       setCalendarEnabled(on);
       calendarEnabled.set(on);
       break;
+    default:
+      if (extensionOf(id)) {
+        setExtensionPref(id, pref);
+        extensionPrefs.update((all) => ({ ...all, [id]: pref }));
+      }
   }
 }
 

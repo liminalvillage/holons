@@ -20,6 +20,8 @@ import DnaIcon from "./icons/DnaIcon.svelte";
 import PurchasesIcon from "./icons/PurchasesIcon.svelte";
 import VouchersIcon from "./icons/VouchersIcon.svelte";
 
+import { extensionNav } from "$lib/extensions";
+
 export const data = [
   {
     title: "Schedule",
@@ -125,4 +127,7 @@ export const data = [
   // 	icon: DocumentationIcon,
   // 	link: '/admin/documentation'
   // }
+  // Pages this build was given from outside the repository
+  // (HOLONS_VIEW_EXTENSIONS); none unless the deployment names some.
+  ...extensionNav,
 ];

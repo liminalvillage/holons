@@ -39,6 +39,8 @@
     holonId,
     viewSettings,
     TABS,
+    extensionOf,
+    tabLabel,
     type TabId,
     taskViewMode,
     taskSort,
@@ -70,7 +72,7 @@
   } from "$lib/config";
   import { LAYOUT_SEGMENTS } from "$lib/pills";
   import type { IconName } from "$lib/icons";
-  import { t, type MessageKey, type Translator } from "$lib/i18n";
+  import { t, lang, type MessageKey, type Translator } from "$lib/i18n";
   import PillSwitch from "./PillSwitch.svelte";
   import FilterSheet from "./FilterSheet.svelte";
   import Icon from "./Icon.svelte";
@@ -345,9 +347,12 @@
   };
   $: lens = LENS_OF_TAB[$activeTab] ?? null;
   // Named after the tab on screen (Calendar and Tasks share the quests lens).
-  $: lensLabel = $t(
-    TABS.find((x) => x.id === $activeTab)?.labelKey ?? "tabs.tasks",
-  );
+  $: lensLabel =
+    tabLabel(
+      TABS.find((x) => x.id === $activeTab),
+      $t,
+      $lang,
+    ) || $t("tabs.tasks");
   let locked = false;
   let privacyOpen = false;
   $: void readLock($holonId, lens);
@@ -402,7 +407,14 @@
   const ownPacked = (i: number, k: number, count: number) => i >= count - k;
 </script>
 
-<div class="gpills" bind:clientWidth={bandWidth}>
+<!-- A screen from outside the repository keeps its own controls: the band's
+     Filters (people, tags, sort — the kiosk's own lenses) says nothing about
+     it, so it steps aside while the band keeps its place. -->
+<div
+  class="gpills"
+  class:foreign={extensionOf($activeTab) !== null}
+  bind:clientWidth={bandWidth}
+>
   {#if oneRow}
     <div class="row spread">
       <button
@@ -638,6 +650,9 @@
   .gear:active {
     transform: scale(0.92);
     background: var(--paper-deep);
+  }
+  .gpills.foreign .filters {
+    visibility: hidden;
   }
   /* The Filters button: a paper pill like the segmented pills, the word
      dropping on small screens or when the band packs; teal and counted

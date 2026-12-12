@@ -31,7 +31,7 @@
   } from "$lib/stores";
   import { page } from "$app/stores";
   import { hrefForPage } from "$lib/tabroute";
-  import type { TabId } from "$lib/stores";
+  import { tabLabel, type TabId } from "$lib/stores";
   import { moveId } from "$lib/taborder";
   import { noteColor } from "$lib/palette";
   import { currentUser, displayName } from "$lib/auth";
@@ -40,7 +40,7 @@
   import { joinAsks } from "$lib/joinasks";
   import { requestClose } from "$lib/dock";
   import { resolveAddTipSeen, markAddTipSeen } from "$lib/config";
-  import { t, locale } from "$lib/i18n";
+  import { t, lang, locale } from "$lib/i18n";
   import { onMount, tick } from "svelte";
   import StatusConfirm from "./StatusConfirm.svelte";
 
@@ -781,8 +781,10 @@
               class="xbtn"
               role="button"
               tabindex="0"
-              aria-label={$t("tabbar.removeTab", { tab: $t(tab.labelKey) })}
-              title={$t("tabbar.removeTab", { tab: $t(tab.labelKey) })}
+              aria-label={$t("tabbar.removeTab", {
+                tab: tabLabel(tab, $t, $lang),
+              })}
+              title={$t("tabbar.removeTab", { tab: tabLabel(tab, $t, $lang) })}
               on:pointerdown|stopPropagation
               on:click|stopPropagation={() => removeTab(tab.id)}
               on:keydown={(e) => {
@@ -795,7 +797,7 @@
             >
           {/if}
           <span class="glyph"><Icon name={tab.icon} /></span>
-          <span class="label">{$t(tab.labelKey)}</span>
+          <span class="label">{tabLabel(tab, $t, $lang)}</span>
           <!-- Pin affordance: the active tab always shows a pin — muted while
              unpinned (tap to park the kiosk here), accent once pinned. A
              stopped pointerdown keeps it from arming the long-press timer. -->
@@ -806,8 +808,8 @@
               role="button"
               tabindex="0"
               aria-label={$pinnedTab === tab.id
-                ? $t("tabbar.unpinTab", { tab: $t(tab.labelKey) })
-                : $t("tabbar.pinTab", { tab: $t(tab.labelKey) })}
+                ? $t("tabbar.unpinTab", { tab: tabLabel(tab, $t, $lang) })
+                : $t("tabbar.pinTab", { tab: tabLabel(tab, $t, $lang) })}
               title={$pinnedTab === tab.id
                 ? $t("tabbar.unpinView")
                 : $t("tabbar.pinView")}
@@ -879,7 +881,7 @@
             on:click={() => addTab(tab.id)}
           >
             <span class="glyph"><Icon name={tab.icon} /></span>
-            <span>{$t(tab.labelKey)}</span>
+            <span>{tabLabel(tab, $t, $lang)}</span>
           </button>
         {/each}
       </div>
