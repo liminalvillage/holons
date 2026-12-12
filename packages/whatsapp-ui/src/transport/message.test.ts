@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   contextInfoOf,
   extractText,
+  documentInfo,
+  hasDocument,
   hasImage,
+  quotedDocument,
   imageSize,
   isVoiceNote,
   quotedAudio,
@@ -42,6 +45,52 @@ describe('message reading', () => {
       stripBotMentions('@393515758241 add milk', ['393515758241', '777'])
     ).toBe('add milk');
     expect(stripBotMentions('hey @777, tasks?', ['777'])).toBe('hey , tasks?');
+  });
+});
+
+describe('documents', () => {
+  it('spots a PDF, its name and size, its caption and mention, and a quoted one', () => {
+    const pdf = {
+      documentMessage: {
+        mimetype: 'application/pdf',
+        fileName: ' quote.pdf ',
+        fileLength: 4096,
+        caption: '@777 keep this',
+        contextInfo: { mentionedJid: ['777@lid'] },
+      },
+    };
+    expect(hasDocument(pdf)).toBe(true);
+    expect(hasDocument({ documentWithCaptionMessage: { message: pdf } })).toBe(
+      true
+    );
+    expect(documentInfo(pdf)).toEqual({ name: 'quote.pdf', size: 4096 });
+    expect(extractText(pdf)).toBe('@777 keep this');
+    expect(contextInfoOf(pdf)?.mentionedJid).toEqual(['777@lid']);
+    // A spreadsheet is a document too, but not one the bot keeps.
+    expect(
+      hasDocument({ documentMessage: { mimetype: 'application/vnd.ms-excel' } })
+    ).toBe(false);
+    expect(documentInfo({ conversation: 'hi' })).toEqual({ size: 0 });
+
+    const reply = {
+      extendedTextMessage: {
+        text: 'keep this',
+        contextInfo: {
+          stanzaId: 'abc',
+          participant: '111@lid',
+          quotedMessage: pdf,
+        },
+      },
+    };
+    expect(quotedDocument({ remoteJid: 'g@g.us' }, reply)?.key).toEqual({
+      remoteJid: 'g@g.us',
+      id: 'abc',
+      participant: '111@lid',
+      fromMe: false,
+    });
+    expect(
+      quotedDocument({ remoteJid: 'g@g.us' }, { conversation: 'hi' })
+    ).toBeNull();
   });
 });
 

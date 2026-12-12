@@ -40,6 +40,15 @@ and registers tools exactly as a domain file under `src/tools/` does. An
 extension that is named and does not load is reported like a domain that did
 not load (a chat bot then refuses to start rather than run without it).
 
+An extension may also export `observeChat(deps)`, returning a function the
+chat bots (Telegram, WhatsApp, Signal) call with every text message of a
+group that is bound to a holon — `{ platform, chatId, holonId, text,
+senderName, at }`, addressed to the bot or not. Nothing in this repository
+keeps group conversation; what an extension does with it is the extension's
+business and the deployment's choice in loading it. On Telegram the bot only
+receives the whole conversation when privacy mode is off or it is a group
+admin.
+
 In a chat, an extension's tools go through the same sandbox as every other
 tool (`@holons/core/sandbox`): a tool must take a `holon` field to be
 usable, is denied if another field can name a different holon, and is

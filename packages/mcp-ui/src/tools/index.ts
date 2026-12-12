@@ -141,6 +141,62 @@ export async function registerToolExtensions(
   return failures;
 }
 
+/** A group message as a chat surface heard it, addressed to the bot or not. */
+export interface HeardInChat {
+  /** 'telegram', 'whatsapp', 'signal'. */
+  platform: string;
+  chatId: string;
+  /** The holon the group is, or is bound to. Unbound groups are never reported. */
+  holonId: string;
+  text: string;
+  senderName?: string;
+  at: number;
+}
+export type ChatObserver = (heard: HeardInChat) => void;
+
+/**
+ * An extension may also ask to hear the groups the bots sit in: it exports
+ * `observeChat(deps)` and is handed every group message of a bound group.
+ * What it does with them is its own business and the deployment's choice in
+ * loading it; nothing in this repository keeps group conversation.
+ */
+export interface ChatExtension {
+  observeChat?(deps: Pick<ToolDeps, 'getHoloSphere'>): ChatObserver | Promise<ChatObserver>;
+}
+
+/**
+ * The observers of every loaded extension, as one function that never
+ * throws into the chat it listens to. Null when no extension listens, so a
+ * surface can skip the work of reporting.
+ */
+export async function chatObservers(
+  deps: Pick<ToolDeps, 'getHoloSphere'>,
+  specs: readonly string[] = toolExtensions(),
+  load: (spec: string) => Promise<unknown> = importExtension,
+): Promise<ChatObserver | null> {
+  const observers: ChatObserver[] = [];
+  for (const spec of specs) {
+    try {
+      const mod = (await load(spec)) as ChatExtension & { default?: ChatExtension };
+      const make = mod?.observeChat ?? mod?.default?.observeChat;
+      if (typeof make === 'function') observers.push(await make(deps));
+    } catch (err) {
+      // A module that did not load was already reported with its tools.
+      console.error(`[holons tools] extension "${spec}" cannot listen to chats: ${((err as Error)?.message ?? String(err)).split('\n')[0]}`);
+    }
+  }
+  if (!observers.length) return null;
+  return (heard) => {
+    for (const observe of observers) {
+      try {
+        observe(heard);
+      } catch {
+        /* an observer never breaks the chat */
+      }
+    }
+  };
+}
+
 async function importExtension(spec: string): Promise<unknown> {
   if (spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec)) {
     const { pathToFileURL } = await import('node:url');

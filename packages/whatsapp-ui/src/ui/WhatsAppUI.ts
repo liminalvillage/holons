@@ -41,6 +41,7 @@ import {
   type GroupHistories,
   type HostOutcome,
   type InboundAudio,
+  type InboundDocument,
   type InboundPicture,
   type KnownChat,
   type MediaFetchOptions,
@@ -49,8 +50,12 @@ import {
   type PremiumGate,
   type ReplyInput,
   type Transcriber,
+  type HeardInChat,
 } from '@holons/chat-ui';
-import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
+import {
+  MAX_CHAT_DOCUMENT_BYTES,
+  MAX_CHAT_IMAGE_BYTES,
+} from '@holons/core/media';
 import {
   idsOf,
   isGroupJid,
@@ -61,10 +66,13 @@ import {
 import {
   contextInfoOf,
   extractText,
+  documentInfo,
+  hasDocument,
   hasImage,
   imageSize,
   isVoiceNote,
   quotedAudio,
+  quotedDocument,
   quotedImage,
   quotedInfo,
   stripBotMentions,
@@ -150,6 +158,8 @@ export interface WhatsAppUIDeps {
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
   /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
   premium?: PremiumGate;
+  /** A loaded extension that listens to group chats (`ToolSource.observe`). */
+  observe?: (heard: HeardInChat) => void;
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
@@ -157,6 +167,8 @@ export interface WhatsAppUIDeps {
   download?: (msg: IncomingMessage) => Promise<Buffer>;
   /** Host a received photo (Blossom via `@holons/chat-ui`); off when absent. */
   hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+  /** Host a PDF a member sent (absent = documents are not taken). */
+  hostDocument?: (bytes: Uint8Array) => Promise<HostOutcome>;
   /** Host a received voice note, so a task can link the recording. */
   hostAudio?: (bytes: Uint8Array) => Promise<HostOutcome>;
   /** Where reply pictures may be fetched from (MEDIA_SERVERS) and how. */
@@ -196,6 +208,7 @@ export class WhatsAppUI {
       membership: deps.membership,
       agent: deps.agent,
       ...(deps.premium ? { premium: deps.premium } : {}),
+      ...(deps.observe ? { observe: deps.observe } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });
@@ -361,6 +374,7 @@ export class WhatsAppUI {
       ...(quoted ? { quoted } : {}),
       ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
+      documents: () => this.inboundDocuments(msg),
     });
     this.deps.log?.info('Group turn', { replied: Boolean(reply) });
     if (reply) await this.send(jid, msg, reply);
@@ -419,6 +433,44 @@ export class WhatsAppUI {
         participants: info.participants,
       };
     });
+  }
+
+  /** The PDF sent with the message, or the one it replies to, hosted. */
+  private async inboundDocuments(
+    msg: IncomingMessage
+  ): Promise<InboundDocument[]> {
+    const own = hasDocument(msg.message) ? msg : null;
+    const source = (own ??
+      quotedDocument(msg.key, msg.message)) as IncomingMessage | null;
+    if (!source || !source.message) return [];
+    if (!this.deps.download || !this.deps.hostDocument)
+      return [{ failed: 'documents are not enabled on this bot' }];
+    const { name, size } = documentInfo(source.message);
+    if (size > MAX_CHAT_DOCUMENT_BYTES)
+      return [{ failed: 'the document is too large' }];
+    try {
+      const bytes = await this.deps.download(source);
+      const hosted = await this.deps.hostDocument(new Uint8Array(bytes));
+      if (hosted.ok) return [{ url: hosted.url, ...(name ? { name } : {}) }];
+      this.deps.log?.warn('Could not host a received document', {
+        reason: hosted.reason,
+      });
+      return [
+        {
+          failed:
+            hosted.reason === 'not-a-document'
+              ? 'only PDF documents can be kept'
+              : hosted.reason === 'too-large'
+                ? 'the document is too large'
+                : 'the media server did not take it',
+        },
+      ];
+    } catch (err) {
+      this.deps.log?.warn('Could not download a received document', {
+        error: String(err),
+      });
+      return [{ failed: 'it could not be downloaded' }];
+    }
   }
 
   /** The photo sent with the message, or the one it replies to, hosted. */
@@ -614,6 +666,7 @@ export class WhatsAppUI {
       ...(quoted ? { quoted } : {}),
       ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
+      documents: () => this.inboundDocuments(msg),
     });
     this.deps.log?.info('Private turn', { replied: Boolean(reply) });
     if (reply) await this.send(jid, msg, reply);

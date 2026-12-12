@@ -522,6 +522,63 @@ describe('WhatsAppUI — pictures', () => {
     ).toEqual(['text', 'img:', 'img:QR']);
   });
 
+  it('hosts a PDF sent with a request, or the one a request replies to, and hands its link to the agent', async () => {
+    const DOC = 'https://blossom.holons.io/abc.pdf';
+    const hostDocument = vi.fn(
+      async (): Promise<HostOutcome> => ({
+        ok: true,
+        url: DOC,
+        type: 'application/pdf',
+      })
+    );
+    const t = setup({ extra: { hostDocument } });
+    const pdf = { mimetype: 'application/pdf', fileName: 'quote.pdf' };
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'd1' },
+      message: {
+        documentMessage: {
+          ...pdf,
+          caption: `@${BOT_PN} keep this in the brain`,
+          contextInfo: mention,
+        },
+      },
+    });
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'd2' },
+      message: {
+        extendedTextMessage: {
+          text: `@${BOT_PN} and this one`,
+          contextInfo: {
+            ...mention,
+            stanzaId: 'd0',
+            participant: ADA,
+            quotedMessage: { documentMessage: pdf },
+          },
+        },
+      },
+    });
+    expect(hostDocument).toHaveBeenCalledTimes(2);
+    expect(t.replies.map(r => [r.text, r.documents])).toEqual([
+      ['keep this in the brain', [{ url: DOC, name: 'quote.pdf' }]],
+      ['and this one', [{ url: DOC, name: 'quote.pdf' }]],
+    ]);
+    // Without a host for documents the member is told, not ignored.
+    const off = setup();
+    await off.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'd3' },
+      message: {
+        documentMessage: {
+          ...pdf,
+          caption: `@${BOT_PN} keep this`,
+          contextInfo: mention,
+        },
+      },
+    });
+    expect(off.replies[0].documents).toEqual([
+      { failed: 'documents are not enabled on this bot' },
+    ]);
+  });
+
   it('hosts a photo sent with a request and hands its URL to the agent', async () => {
     const hostImage = vi.fn(
       async (): Promise<HostOutcome> => ({

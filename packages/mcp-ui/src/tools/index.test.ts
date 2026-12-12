@@ -47,4 +47,21 @@ describe('domainFileMissing', () => {
     expect(domainFileMissing(err("The requested module '@holons/core/tasks' does not provide an export named 'logTime'", ''), 'tasks')).toBe(false);
     expect(domainFileMissing(new SyntaxError('Unexpected token'), 'tasks')).toBe(false);
   });
+  it('hands group messages to the extensions that listen, and to none that do not', async () => {
+    const { chatObservers } = await import('./index.js');
+    const heard: string[] = [];
+    const deps = { getHoloSphere: async () => ({}) as never };
+    const load = async (spec: string) => {
+      if (spec === 'listens') return { observeChat: () => (h: { text: string }) => void heard.push(`a:${h.text}`) };
+      if (spec === 'listens-default') return { default: { observeChat: async () => (h: { text: string }) => void heard.push(`b:${h.text}`) } };
+      if (spec === 'throws') return { observeChat: () => () => { throw new Error('boom'); } };
+      if (spec === 'missing') throw new Error('Cannot find module');
+      return { registerTools: () => undefined };
+    };
+    expect(await chatObservers(deps, [], load)).toBeNull();
+    expect(await chatObservers(deps, ['tools-only', 'missing'], load)).toBeNull();
+    const observe = await chatObservers(deps, ['throws', 'listens', 'tools-only', 'listens-default'], load);
+    observe!({ platform: 'signal', chatId: 'g1', holonId: 'h1', text: 'hello', at: 1 });
+    expect(heard).toEqual(['a:hello', 'b:hello']);
+  });
 });

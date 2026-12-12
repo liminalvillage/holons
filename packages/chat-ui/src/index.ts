@@ -18,6 +18,7 @@ export {
   BARE_MENTION_REPLY,
   BARE_MENTION_TEXT,
   type InboundAudio,
+  type InboundDocument,
   type InboundPicture,
   type QuotedContext,
   type ReplyInput,
@@ -39,6 +40,7 @@ export {
 export {
   createInProcessToolSource,
   type ToolCallOutcome,
+  type HeardInChat,
   type ToolSource,
 } from './toolSource.js';
 export {
@@ -153,6 +155,7 @@ export {
 } from './media/vision.js';
 export {
   hostInboundAudio,
+  hostInboundDocument,
   hostInboundImage,
   type HostImageOptions,
   type HostOutcome,

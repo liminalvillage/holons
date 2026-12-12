@@ -99,6 +99,17 @@ export type InboundPicture =
   /** Received but could not be stored (why, in plain words). */
   | { failed: string };
 
+/** A document (a PDF) that came with the message or the one it replies to. */
+export type InboundDocument =
+  | {
+      /** Where it is hosted. */
+      url: string;
+      /** The file's name as it was sent, when the transport gave one. */
+      name?: string;
+    }
+  /** Received but could not be stored (why, in plain words). */
+  | { failed: string };
+
 /** A voice note in this turn: sent with the message or the one it replies to. */
 export type InboundAudio =
   | {
@@ -132,6 +143,8 @@ export interface ReplyInput {
   text: string;
   /** Photos sent with the message. */
   pictures?: InboundPicture[];
+  /** Documents (PDFs) sent with the message, hosted. */
+  documents?: InboundDocument[];
   /** Voice notes sent with (or replied to by) the message. */
   audio?: InboundAudio[];
   /** The message this one replies to. */
@@ -240,6 +253,13 @@ export class SandboxAgent {
           : `The member attached a photo but it could not be stored (${p.failed}); tell them if they wanted it saved.`
       );
     }
+    for (const d of input.documents ?? []) {
+      lines.push(
+        'url' in d
+          ? `The member attached a document${d.name ? ` ("${d.name}")` : ''}, uploaded at ${d.url}. You cannot read it yourself; pass this URL to a tool that takes a document's link when they ask for it to be kept or used.`
+          : `The member attached a document but it could not be stored (${d.failed}); tell them.`
+      );
+    }
     lines.push(...contextLines(input));
     return lines.join('\n');
   }
@@ -278,7 +298,11 @@ export class SandboxAgent {
     const preamble = this.preamble(input);
     const said =
       input.text ||
-      (input.pictures?.length ? '(sent a photo without a message)' : '');
+      (input.pictures?.length
+        ? '(sent a photo without a message)'
+        : input.documents?.length
+          ? '(sent a document without a message)'
+          : '');
 
     // The member's photos, for the model to look at (this turn only).
     const seen = (input.pictures ?? [])

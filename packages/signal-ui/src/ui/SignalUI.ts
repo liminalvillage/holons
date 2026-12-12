@@ -26,7 +26,10 @@ import {
   type InviteMode,
   type LinkCodeDB,
 } from '@holons/core/sandbox';
-import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
+import {
+  MAX_CHAT_DOCUMENT_BYTES,
+  MAX_CHAT_IMAGE_BYTES,
+} from '@holons/core/media';
 import {
   ChatSandbox,
   MAX_REPLY_IMAGES,
@@ -42,6 +45,7 @@ import {
   type ChatReply,
   type GroupHistories,
   type HostOutcome,
+  type InboundDocument,
   type InboundPicture,
   type KnownChat,
   type Log,
@@ -50,11 +54,13 @@ import {
   type PremiumGate,
   type ReplyInput,
   type Transcriber,
+  type HeardInChat,
 } from '@holons/chat-ui';
 import {
   isAddressedToBot,
   isAudio,
   isImage,
+  isPdf,
   parseReceive,
   phoneDigits,
   textWithoutBotMentions,
@@ -108,10 +114,14 @@ export interface SignalUIDeps {
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
   /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
   premium?: PremiumGate;
+  /** A loaded extension that listens to group chats (`ToolSource.observe`). */
+  observe?: (heard: HeardInChat) => void;
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
   /** Host a received photo (Blossom); off when absent. */
   hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+  /** Host a PDF a member sent (absent = documents are not taken). */
+  hostDocument?: (bytes: Uint8Array) => Promise<HostOutcome>;
   media?: MediaFetchOptions;
   log?: Log;
 }
@@ -158,6 +168,7 @@ export class SignalUI {
       membership: deps.membership,
       agent: deps.agent,
       ...(deps.premium ? { premium: deps.premium } : {}),
+      ...(deps.observe ? { observe: deps.observe } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });
@@ -219,8 +230,8 @@ export class SignalUI {
       await this.syncGroups(true);
       if (!msg.text && !msg.attachments.length) return;
     }
-    // Remember photos (ids only) so a later reply to them can use them.
-    const photos = msg.attachments.filter(isImage);
+    // Remember photos and PDFs (ids only) so a later reply to them can use them.
+    const photos = msg.attachments.filter(a => isImage(a) || isPdf(a));
     if (photos.length)
       this.recent.remember(groupId, msg.sourceUuid, msg.timestamp, photos);
     const addressed =
@@ -273,6 +284,7 @@ export class SignalUI {
         ? { voice: () => this.transcribe(audio.id, audio.contentType) }
         : {}),
       pictures: () => this.inboundPictures(msg),
+      documents: () => this.inboundDocuments(msg),
     });
     if (reply) await this.send(group.apiId, msg, reply);
   }
@@ -424,6 +436,7 @@ export class SignalUI {
         ? { voice: () => this.transcribe(audio.id, audio.contentType) }
         : {}),
       pictures: () => this.inboundPictures(msg),
+      documents: () => this.inboundDocuments(msg),
     });
     if (reply) await this.send(msg.sourceUuid, msg, reply);
     else if (operator)
@@ -455,6 +468,47 @@ export class SignalUI {
    * Photos attached to the message — or, when it has none and replies to a
    * message with photos (still remembered for this group), those — hosted.
    */
+  /** The PDF sent with the message, or the one it replies to, hosted. */
+  private async inboundDocuments(
+    msg: SignalMessage
+  ): Promise<InboundDocument[]> {
+    let source: Attachment[] = msg.attachments.filter(isPdf);
+    if (!source.length && msg.quote && msg.groupId)
+      source = this.recent.find(msg.groupId, msg.quote).filter(isPdf);
+    const a = source[0];
+    if (!a) return [];
+    if (!this.deps.hostDocument)
+      return [{ failed: 'documents are not enabled on this bot' }];
+    if (a.size > MAX_CHAT_DOCUMENT_BYTES)
+      return [{ failed: 'the document is too large' }];
+    try {
+      const bytes = await this.deps.api.attachment(a.id);
+      const hosted = await this.deps.hostDocument(new Uint8Array(bytes));
+      if (hosted.ok)
+        return [
+          { url: hosted.url, ...(a.filename ? { name: a.filename } : {}) },
+        ];
+      this.deps.log?.warn('Could not host a received document', {
+        reason: hosted.reason,
+      });
+      return [
+        {
+          failed:
+            hosted.reason === 'not-a-document'
+              ? 'only PDF documents can be kept'
+              : hosted.reason === 'too-large'
+                ? 'the document is too large'
+                : 'the media server did not take it',
+        },
+      ];
+    } catch (err) {
+      this.deps.log?.warn('Could not download a received document', {
+        error: String(err),
+      });
+      return [{ failed: 'it could not be downloaded' }];
+    }
+  }
+
   private async inboundPictures(msg: SignalMessage): Promise<InboundPicture[]> {
     let source: Attachment[] = msg.attachments.filter(isImage);
     if (!source.length && msg.quote && msg.groupId)

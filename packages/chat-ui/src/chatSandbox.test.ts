@@ -18,6 +18,7 @@ import {
 } from './chatSandbox.js';
 import { GroupHistories } from './history.js';
 import { MembershipSync, type MembershipOps } from './membership.js';
+import type { HeardInChat } from './toolSource.js';
 import { memoryStore } from './testing.js';
 
 const ADA: ChatParticipant = { id: 'ada', admin: true, name: 'Ada' };
@@ -30,6 +31,7 @@ function setup(
     personal?: boolean;
     linkCodes?: ReturnType<typeof memoryStore>;
     keyOf?: (id: string) => string;
+    observe?: (heard: HeardInChat) => void;
   } = {}
 ) {
   const ops: MembershipOps = {
@@ -75,6 +77,7 @@ function setup(
     createHolon: vi.fn(async () => `holon_${++n}`),
     ...(personal ? { personal } : {}),
     ...(opts.linkCodes ? { linkCodes: opts.linkCodes } : {}),
+    ...(opts.observe ? { observe: opts.observe } : {}),
   });
   return { sandbox, ops, replies, agent, bindings, personal };
 }
@@ -178,6 +181,38 @@ describe('ChatSandbox', () => {
     ]);
   });
 
+  it('tells a listening extension what is said in a bound group, and nothing of an unbound one', async () => {
+    const heard: HeardInChat[] = [];
+    const t = setup({ observe: h => void heard.push(h) });
+    // Not bound yet: overheard talk founds nothing and is reported to nobody.
+    t.sandbox.overhear('g1', 'before the group had a holon', 'Ada');
+    await new Promise(r => setTimeout(r, 0));
+    expect(heard).toEqual([]);
+    expect(await t.bindings.get('g1')).toBeNull();
+
+    await t.sandbox.handleGroupMessage(turn({ text: 'add a task' }));
+    t.sandbox.overhear('g1', 'we are out of olive oil', 'Ada');
+    t.sandbox.overhear('g1', '/help');
+    t.sandbox.overhear('other', 'another group, not bound');
+    await new Promise(r => setTimeout(r, 0));
+    expect(
+      heard.map(h => [h.platform, h.chatId, h.holonId, h.senderName, h.text])
+    ).toEqual([
+      ['signal', 'g1', 'holon_1', undefined, 'add a task'],
+      ['signal', 'g1', 'holon_1', 'Ada', 'we are out of olive oil'],
+    ]);
+    // An observer that throws does not break the turn.
+    const bad = setup({
+      observe: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(await bad.sandbox.handleGroupMessage(turn())).toEqual({
+      text: 'ok holon_1',
+      images: [],
+    });
+  });
+
   it('passes the recent talk along with a worded mention too', async () => {
     const t = setup();
     t.sandbox.overhear('g1', 'we are out of olive oil', 'Bo');
@@ -242,6 +277,24 @@ describe('ChatSandbox', () => {
       text: '',
       pictures: [{ url: 'https://blossom.holons.io/a.jpg' }],
     });
+  });
+
+  it('passes documents, with or without words', async () => {
+    const t = setup();
+    const documents = async () => [
+      { url: 'https://blossom.holons.io/b.pdf', name: 'quote.pdf' },
+    ];
+    await t.sandbox.handleGroupMessage(turn({ text: '', documents }));
+    await t.sandbox.handleGroupMessage(
+      turn({ text: 'remember this', documents })
+    );
+    expect(t.replies.map(r => [r.text, r.documents])).toEqual([
+      ['', [{ url: 'https://blossom.holons.io/b.pdf', name: 'quote.pdf' }]],
+      [
+        'remember this',
+        [{ url: 'https://blossom.holons.io/b.pdf', name: 'quote.pdf' }],
+      ],
+    ]);
   });
 
   it('without auto-create, asks for a link', async () => {

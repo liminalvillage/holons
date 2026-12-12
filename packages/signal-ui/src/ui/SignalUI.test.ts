@@ -313,6 +313,38 @@ describe('SignalUI — voice and pictures', () => {
     });
   });
 
+  it('hosts a PDF and hands its link to the agent, with its name', async () => {
+    const DOC = 'https://blossom.holons.io/abc.pdf';
+    const hostDocument = vi.fn(
+      async (): Promise<HostOutcome> => ({
+        ok: true,
+        url: DOC,
+        type: 'application/pdf',
+      })
+    );
+    const t = setup({ extra: { hostDocument } });
+    await t.ui.start();
+    await deliver(
+      t.ui,
+      groupFrame(ADA, 'keep this in the brain', {
+        attachments: [
+          {
+            id: 'q.pdf',
+            contentType: 'application/pdf',
+            size: 8,
+            filename: 'quote.pdf',
+          },
+        ],
+      })
+    );
+    expect(hostDocument).toHaveBeenCalledTimes(1);
+    expect(t.replies[0]).toMatchObject({
+      text: 'keep this in the brain',
+      documents: [{ url: DOC, name: 'quote.pdf' }],
+    });
+    expect(t.replies[0].pictures).toBeUndefined();
+  });
+
   it('sends reply pictures as attachments on the same message, behind the media guard', async () => {
     const t = setup({
       answer: () => ({

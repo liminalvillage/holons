@@ -182,6 +182,105 @@ describe('AIChat', () => {
     expect(again.reply).not.toHaveBeenCalled();
   });
 
+  it('takes a PDF sent to it (own or replied to) and leaves other files alone', async () => {
+    const t = await setup({ mode: 'off' });
+    const pdf = {
+      file_id: 'f1',
+      file_name: 'quote.pdf',
+      mime_type: 'application/pdf',
+      file_size: 900,
+    };
+    // This test bot has no media key: the member is told, the turn still runs.
+    const own = groupCtx(t.bot, '', {
+      text: undefined,
+      entities: undefined,
+      caption: '@HolonsBot keep this',
+      caption_entities: [{ type: 'mention', offset: 0, length: 10 }],
+      document: pdf,
+    });
+    expect(t.ai.isForMe(own)).toBe(true);
+    await t.ai.handle(own);
+    const replied = groupCtx(t.bot, '@HolonsBot keep that one', {
+      reply_to_message: { document: pdf, from: { id: 8 } },
+    });
+    await t.ai.handle(replied);
+    const sheet = groupCtx(t.bot, '@HolonsBot and this', {
+      document: { ...pdf, mime_type: 'application/vnd.ms-excel' },
+    });
+    await t.ai.handle(sheet);
+    expect(
+      t.agent.reply.mock.calls.map(([input]) => [input.text, input.documents])
+    ).toEqual([
+      ['keep this', [{ failed: 'documents are not enabled on this bot' }]],
+      ['keep that one', [{ failed: 'documents are not enabled on this bot' }]],
+      ['and this', undefined],
+    ]);
+    // In a private chat a PDF alone is a message for the assistant.
+    const dm = {
+      chat: { id: 7, type: 'private' },
+      from: { id: 7 },
+      message: { document: pdf },
+    };
+    expect(t.ai.isPrivateForMe(dm)).toBe(true);
+    expect(
+      t.ai.isPrivateForMe({
+        ...dm,
+        message: { document: { mime_type: 'application/zip' } },
+      })
+    ).toBe(false);
+  });
+
+  it('tells a listening extension what is said in a group, whoever it is said to', async () => {
+    const t = await setup({ mode: 'off' });
+    const heard = [];
+    t.ai.tools = { observe: h => heard.push(h) };
+    // The assistant's own handler (other modules registered theirs before it).
+    const onMessage = t.bot.handlers.on.message.at(-1);
+    const next = vi.fn(async () => undefined);
+    const plain = groupCtx(t.bot, 'we meet on thursday', {
+      entities: undefined,
+      date: 1797000000,
+    });
+    await onMessage(plain, next);
+    await onMessage(
+      groupCtx(t.bot, '/task@HolonsBot fix the gate', { entities: undefined }),
+      next
+    );
+    await onMessage(
+      { ...plain, from: { id: 5, is_bot: true, first_name: 'OtherBot' } },
+      next
+    );
+    await onMessage({ ...plain, chat: { id: 7, type: 'private' } }, next);
+    await onMessage(
+      groupCtx(t.bot, '', {
+        text: undefined,
+        entities: undefined,
+        caption: 'the new gate',
+      }),
+      next
+    );
+    expect(heard).toEqual([
+      {
+        platform: 'telegram',
+        chatId: String(GROUP),
+        holonId: String(GROUP),
+        text: 'we meet on thursday',
+        senderName: 'Ada',
+        at: 1797000000000,
+      },
+      expect.objectContaining({ text: 'the new gate', senderName: 'Ada' }),
+    ]);
+    // Unaddressed messages still go on to the rest of the bot.
+    expect(next).toHaveBeenCalledTimes(5);
+    // An observer that throws does not break the bot.
+    t.ai.tools = {
+      observe: () => {
+        throw new Error('boom');
+      },
+    };
+    await expect(onMessage(plain, next)).resolves.toBeUndefined();
+  });
+
   it('with premium it runs the agent as the sender, pinned to the group', async () => {
     const t = await setup();
     await t.premium.gate.grant(String(GROUP), 30, 'operator:test');

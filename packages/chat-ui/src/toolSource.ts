@@ -32,7 +32,23 @@ export interface ToolSource {
     input: Record<string, unknown>,
     actor: SandboxActor
   ): Promise<ToolCallOutcome>;
+  /**
+   * Set when a loaded extension listens to group chats (`observeChat`, see
+   * `@holons/mcp-ui` tools/index.ts): the surface reports every message of
+   * a bound group here. Absent: nobody listens, nothing to report.
+   */
+  observe?: (heard: HeardInChat) => void;
   close(): Promise<void>;
+}
+
+/** A group message as a chat surface heard it (the type of `@holons/mcp-ui`). */
+export interface HeardInChat {
+  platform: string;
+  chatId: string;
+  holonId: string;
+  text: string;
+  senderName?: string;
+  at: number;
 }
 
 interface McpContentPart {
@@ -90,9 +106,10 @@ export async function createInProcessToolSource(options: {
   const server = new McpServer({ name, version: '0.1.0' });
   // Loaded on demand: importing the bot's UI (or its tests) must not pull in
   // every tool module.
-  const { registerAllTools } =
+  const { registerAllTools, chatObservers } =
     await import('@holons/mcp-ui/src/tools/index.js');
   const failed = await registerAllTools(server, deps);
+  const observe = await chatObservers(deps);
   if (failed.length && options.strict !== false) {
     // A bot that starts with a domain missing would answer "I cannot do
     // that here" for everything in it. Refuse to start instead.
@@ -116,6 +133,7 @@ export async function createInProcessToolSource(options: {
 
   return {
     tools,
+    ...(observe ? { observe } : {}),
     async call(tool, input, actor) {
       try {
         const res = (await actors.run(actor, () =>

@@ -76,6 +76,8 @@ export interface Attachment {
   contentType: string;
   size: number;
   isVoiceNote: boolean;
+  /** The file's name as sent, when Signal gave one. */
+  filename?: string;
 }
 
 /** A message the bot may act on, normalised. */
@@ -174,6 +176,7 @@ export function parseReceive(frame: unknown): SignalMessage | null {
         contentType: String(a.contentType ?? 'application/octet-stream'),
         size: Number(a.size ?? 0),
         isVoiceNote: Boolean(a.isVoiceNote),
+        ...(a.filename?.trim() ? { filename: a.filename.trim() } : {}),
       })),
   };
 }
@@ -230,6 +233,10 @@ export function textWithoutBotMentions(
 
 export function isImage(a: Attachment): boolean {
   return /^image\/(jpeg|png|webp|gif)$/i.test(a.contentType);
+}
+
+export function isPdf(a: Attachment): boolean {
+  return /^application\/pdf\b/i.test(a.contentType);
 }
 
 export function isAudio(a: Attachment): boolean {

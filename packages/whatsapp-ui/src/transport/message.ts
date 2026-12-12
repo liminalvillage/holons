@@ -32,6 +32,13 @@ export interface MessageLike {
     caption?: string | null;
     contextInfo?: ContextInfoLike | null;
   } | null;
+  documentMessage?: {
+    caption?: string | null;
+    mimetype?: string | null;
+    fileName?: string | null;
+    fileLength?: number | string | { toNumber(): number } | null;
+    contextInfo?: ContextInfoLike | null;
+  } | null;
   audioMessage?: {
     ptt?: boolean | null;
     mimetype?: string | null;
@@ -71,6 +78,7 @@ export function extractText(message: MessageLike | null | undefined): string {
     m.extendedTextMessage?.text ??
     m.imageMessage?.caption ??
     m.videoMessage?.caption ??
+    m.documentMessage?.caption ??
     ''
   ).trim();
 }
@@ -85,6 +93,7 @@ export function contextInfoOf(
     m.imageMessage?.contextInfo ??
     m.videoMessage?.contextInfo ??
     m.audioMessage?.contextInfo ??
+    m.documentMessage?.contextInfo ??
     null
   );
 }
@@ -104,6 +113,31 @@ export function imageSize(message: MessageLike | null | undefined): number {
   if (len == null) return 0;
   if (typeof len === 'object') return Number(len.toNumber?.() ?? 0);
   return Number(len) || 0;
+}
+
+const isPdf = (m: MessageLike | null | undefined): boolean =>
+  /^application\/pdf\b/i.test(m?.documentMessage?.mimetype ?? '');
+
+/** Whether the message itself is a PDF document. */
+export function hasDocument(message: MessageLike | null | undefined): boolean {
+  return isPdf(unwrap(message));
+}
+
+/** A document's name as sent and its declared size in bytes (0 when unknown). */
+export function documentInfo(message: MessageLike | null | undefined): {
+  name?: string;
+  size: number;
+} {
+  const d = unwrap(message)?.documentMessage;
+  const len = d?.fileLength;
+  const size =
+    len == null
+      ? 0
+      : typeof len === 'object'
+        ? Number(len.toNumber?.() ?? 0)
+        : Number(len) || 0;
+  const name = d?.fileName?.trim();
+  return { ...(name ? { name } : {}), size };
 }
 
 /** The quoted message as a downloadable message (its key rebuilt from the context). */
@@ -144,6 +178,17 @@ export function quotedImage<K extends { remoteJid?: string | null }>(
   message: MessageLike | null | undefined
 ) {
   return quotedAs(key, message, m => Boolean(m.imageMessage));
+}
+
+/**
+ * The PDF a message replies to, as a downloadable message: "@bot keep this"
+ * sent as a reply to someone's document.
+ */
+export function quotedDocument<K extends { remoteJid?: string | null }>(
+  key: K,
+  message: MessageLike | null | undefined
+) {
+  return quotedAs(key, message, isPdf);
 }
 
 /**

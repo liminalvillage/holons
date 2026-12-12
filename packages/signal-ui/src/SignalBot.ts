@@ -14,6 +14,7 @@ import {
   coreMembershipOps,
   createInProcessToolSource,
   createTranscriber,
+  hostInboundDocument,
   hostInboundImage,
   chatKeys,
   type Log,
@@ -80,6 +81,7 @@ export class SignalBot {
     const api = new SignalRestClient(config.apiUrl, config.number);
     const directory = new SignalGroupDirectory(api, log);
     const ui = new SignalUI({
+      observe: this.tools.observe,
       number: config.number,
       botAci: config.botAci,
       admins: config.admins,
@@ -146,6 +148,9 @@ export class SignalBot {
       ),
       hostImage: config.pictures
         ? bytes => hostInboundImage(bytes, { signer, servers })
+        : undefined,
+      hostDocument: config.pictures
+        ? bytes => hostInboundDocument(bytes, { signer, servers })
         : undefined,
       media: { servers },
       log,

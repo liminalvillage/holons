@@ -68,6 +68,7 @@ import {
   BARE_MENTION_TEXT,
   WORDLESS_REPLY_TEXT,
   type InboundAudio,
+  type InboundDocument,
   type InboundPicture,
   type QuotedContext,
   type ReplyInput,
@@ -78,6 +79,7 @@ import { textReply, type ChatReply } from './media/reply.js';
 import type { MembershipSync } from './membership.js';
 import type { PremiumGate } from './premium.js';
 import type { Log, SandboxActor } from './types.js';
+import type { HeardInChat } from './toolSource.js';
 
 /** A group the bot is in, as the operator surface lists it. */
 export interface KnownChat {
@@ -130,6 +132,12 @@ export interface ChatSandboxDeps {
   /** Recent unaddressed group talk (default: a fresh in-memory window). */
   recent?: RecentChatter;
   /**
+   * An extension that listens to group chats (`ToolSource.observe`): told
+   * every message of a bound group, addressed to the bot or not. Absent =
+   * nobody listens.
+   */
+  observe?: (heard: HeardInChat) => void;
+  /**
    * Private chats → the personal holon the bot founded for the account
    * (`PERSONAL_HOLONS_LENS`). Absent: private chats answer only commands.
    */
@@ -156,6 +164,8 @@ export interface GroupTurn {
   voice?: () => Promise<string | null>;
   /** Photos sent with (or quoted by) the message, hosted. */
   pictures?: () => Promise<InboundPicture[]>;
+  /** Documents (PDFs) sent with the message or the one it replies to, hosted. */
+  documents?: () => Promise<InboundDocument[]>;
   /**
    * Voice notes sent with (or quoted by) the message: transcribed and hosted.
    * Supersedes `voice` for the member's own voice note when present.
@@ -180,6 +190,7 @@ export interface PrivateTurn extends DirectTurn {
   senderName?: string;
   voice?: GroupTurn['voice'];
   pictures?: GroupTurn['pictures'];
+  documents?: GroupTurn['documents'];
   audio?: GroupTurn['audio'];
   quoted?: QuotedContext;
 }
@@ -362,6 +373,31 @@ export class ChatSandbox {
   overhear(chatId: string, text: string, from?: string): void {
     if (/^[/!]\w/.test(text.trim())) return;
     this.recent.record(chatId, text, from);
+    this.report(chatId, text, from);
+  }
+
+  /**
+   * Tell a listening extension what was said, when the group is bound to a
+   * holon. Never founds, never waits, never throws into the chat.
+   */
+  private report(chatId: string, text: string, from?: string): void {
+    const observe = this.deps.observe;
+    if (!observe || !text.trim()) return;
+    const at = this.now();
+    void this.deps.bindings
+      .get(chatId)
+      .then(binding => {
+        if (!binding) return;
+        observe({
+          platform: this.deps.provider,
+          chatId,
+          holonId: binding.holonId,
+          text,
+          ...(from ? { senderName: from } : {}),
+          at,
+        });
+      })
+      .catch(() => undefined);
   }
 
   /**
@@ -401,11 +437,19 @@ export class ChatSandbox {
    * conversation a bare mention can point at).
    */
   private async whatWasSaid(
-    turn: Pick<GroupTurn, 'text' | 'voice' | 'pictures' | 'audio' | 'quoted'>,
+    turn: Pick<
+      GroupTurn,
+      'text' | 'voice' | 'pictures' | 'documents' | 'audio' | 'quoted'
+    >,
     talk: boolean
   ): Promise<
     | { reply: ChatReply }
-    | { text: string; audio: InboundAudio[]; pictures: InboundPicture[] }
+    | {
+        text: string;
+        audio: InboundAudio[];
+        pictures: InboundPicture[];
+        documents: InboundDocument[];
+      }
   > {
     const audio = turn.audio ? await turn.audio() : [];
     let text = turn.text;
@@ -429,13 +473,14 @@ export class ChatSandbox {
       text = heard;
     }
     const pictures = turn.pictures ? await turn.pictures() : [];
+    const documents = turn.documents ? await turn.documents() : [];
     if (!text && (audio.length || turn.quoted?.text || turn.quoted?.taskId))
       text = WORDLESS_REPLY_TEXT;
-    if (!text && !pictures.length) {
+    if (!text && !pictures.length && !documents.length) {
       if (!talk) return { reply: textReply(BARE_MENTION_REPLY) };
       text = BARE_MENTION_TEXT;
     }
-    return { text, audio, pictures };
+    return { text, audio, pictures, documents };
   }
 
   /**
@@ -457,7 +502,7 @@ export class ChatSandbox {
     const chatId = privateChatId(turn.participant);
     const said = await this.whatWasSaid(turn, false);
     if ('reply' in said) return said.reply;
-    const { text, audio, pictures } = said;
+    const { text, audio, pictures, documents } = said;
     return this.deps.agent.reply({
       chatId,
       holonId,
@@ -469,6 +514,7 @@ export class ChatSandbox {
       },
       text,
       ...(pictures.length ? { pictures } : {}),
+      ...(documents.length ? { documents } : {}),
       ...(audio.length ? { audio } : {}),
       ...(turn.quoted ? { quoted: turn.quoted } : {}),
       ...(this.linkCodesEnabled()
@@ -570,6 +616,11 @@ export class ChatSandbox {
       return textReply(this.unboundText());
     }
     this.syncOnce(binding, turn.participants);
+    this.report(
+      turn.chatId,
+      turn.text,
+      turn.participant.name ?? turn.senderName ?? undefined
+    );
 
     // Premium before any paid work (speech to text, the model).
     if (
@@ -586,7 +637,7 @@ export class ChatSandbox {
     const recent = this.recent.get(turn.chatId);
     const said = await this.whatWasSaid(turn, recent.length > 0);
     if ('reply' in said) return said.reply;
-    const { text, audio, pictures } = said;
+    const { text, audio, pictures, documents } = said;
 
     const actor: SandboxActor = {
       id: this.deps.membership.memberKey(turn.participant),
@@ -600,6 +651,7 @@ export class ChatSandbox {
       actor,
       text,
       ...(pictures.length ? { pictures } : {}),
+      ...(documents.length ? { documents } : {}),
       ...(audio.length ? { audio } : {}),
       ...(turn.quoted ? { quoted: turn.quoted } : {}),
       ...(recent.length ? { recent } : {}),
