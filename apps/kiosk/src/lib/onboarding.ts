@@ -64,6 +64,26 @@ export function fieldLabel(
     : f.label;
 }
 
+/**
+ * The hues of the strand, one per step in order — the palette a DNA page
+ * colours its genes with (gold, terracotta, rose, green, teal, sage, plum,
+ * slate). A hue is a ground: as text it is mixed into the ink, never raw.
+ */
+const STRAND_HUES = [
+  "#d6a15b",
+  "#c9774f",
+  "#a8606f",
+  "#4a9d5f",
+  "#3f8a8c",
+  "#7b9e6b",
+  "#8e6c8a",
+  "#5f7590",
+] as const;
+
+/** The hue of the step at `index` (0-based); the palette repeats. */
+export const stepHue = (index: number): string =>
+  STRAND_HUES[Math.max(0, index) % STRAND_HUES.length];
+
 /** Where the session key stands with a holon's onboarding. */
 export type MyOnboarding =
   | { state: "nokey" }
