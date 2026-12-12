@@ -30,6 +30,20 @@ permission to use, modify, self-host, or contribute to Holons under the AGPL.
 The authoritative terms are in [`LICENSE.md`](./LICENSE.md); this summary is
 only an orientation.
 
+## AI systems and provenance
+
+[`AI-PROVENANCE.md`](./AI-PROVENANCE.md) is an addendum to the AGPL side of
+the license. It covers code that is read, copied or adapted by or with an AI
+system:
+
+- **Binding:** the origin notice must be preserved in any work that contains
+  or adapts Holons code, and the origin may not be misrepresented — including
+  by presenting adapted code as the original output of an AI system. These are
+  additional terms of the kinds AGPL §7(b) and §7(c) allow, so the license
+  remains AGPL-3.0-or-later.
+- **Requested:** a pull request adding the derived work to
+  [`DERIVED-WORKS.md`](./DERIVED-WORKS.md). This is not a license condition.
+
 ## SPDX identifiers
 
 Every source file should carry an SPDX header so the license is
