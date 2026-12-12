@@ -94,5 +94,57 @@ export async function registerAllTools(server: McpServer, deps: ToolDeps): Promi
       console.error(`[holons tools] "${domain}" did not load, its tools are missing: ${error.split('\n')[0]}`);
     }
   }
+  failures.push(...(await registerToolExtensions(server, deps)));
   return failures;
+}
+
+/**
+ * Tool extensions: modules that live outside this repository and add their
+ * own tools to every agent surface (the MCP server, and the chat and voice
+ * assistants that mount these registrations in process). The deployment names
+ * them in `HOLONS_TOOL_EXTENSIONS` — package specifiers or absolute paths,
+ * comma-separated. Empty (the default) loads nothing.
+ */
+export function toolExtensions(raw: string | undefined | null = process.env.HOLONS_TOOL_EXTENSIONS): string[] {
+  return [...new Set(String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
+}
+
+/** What an extension module exports. */
+export interface ToolExtension {
+  registerTools(server: McpServer, deps: ToolDeps): void | Promise<void>;
+}
+
+/**
+ * Load each named extension and let it register its tools. An extension the
+ * deployment asked for and did not get is a failure like a domain that did
+ * not load: reported, never silent.
+ */
+export async function registerToolExtensions(
+  server: McpServer,
+  deps: ToolDeps,
+  specs: readonly string[] = toolExtensions(),
+  load: (spec: string) => Promise<unknown> = importExtension,
+): Promise<ToolDomainFailure[]> {
+  const failures: ToolDomainFailure[] = [];
+  for (const spec of specs) {
+    try {
+      const mod = (await load(spec)) as Partial<ToolExtension> & { default?: Partial<ToolExtension> };
+      const register = mod?.registerTools ?? mod?.default?.registerTools;
+      if (typeof register !== 'function') throw new Error('the module exports no registerTools(server, deps)');
+      await register(server, deps);
+    } catch (err) {
+      const error = (err as Error)?.message ?? String(err);
+      failures.push({ domain: `extension:${spec}`, error });
+      console.error(`[holons tools] extension "${spec}" did not load, its tools are missing: ${error.split('\n')[0]}`);
+    }
+  }
+  return failures;
+}
+
+async function importExtension(spec: string): Promise<unknown> {
+  if (spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec)) {
+    const { pathToFileURL } = await import('node:url');
+    return import(/* @vite-ignore */ pathToFileURL(spec).href);
+  }
+  return import(/* @vite-ignore */ spec);
 }

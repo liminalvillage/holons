@@ -161,6 +161,14 @@ describe('join requests and policy: an admin\'s word', () => {
     expect(scopeToolCall(joinApprove, { pubkey: 'ab' }, H, admin)).toEqual({ ok: true, input: { pubkey: 'ab', holon: H } });
   });
 
+  it('reserves every policy setter to admins, an extension\'s included', () => {
+    const extensionPolicy = tool('brain_policy_set', { holon: S, share: { type: 'array' } }, ['holon']);
+    expect(classifySandboxTool(extensionPolicy).access).toBe('admin');
+    expect(scopeToolCall(extensionPolicy, { share: [] }, H, member).ok).toBe(false);
+    expect(scopeToolCall(extensionPolicy, { share: [] }, H, admin)).toEqual({ ok: true, input: { share: [], holon: H } });
+    expect(classifySandboxTool(tool('brain_policy_get', { holon: S }, ['holon'])).access).toBe('member');
+  });
+
   it('still denies seating and unseating by hand: membership is the chat roster', () => {
     for (const name of ['holon_member_add', 'holon_member_remove', 'holon_create', 'holon_apply', 'holon_leave']) {
       expect(classifySandboxTool(tool(name, { holon: S, key: S })).access).toBe('denied');

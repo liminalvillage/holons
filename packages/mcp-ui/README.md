@@ -24,6 +24,26 @@ node packages/mcp-ui/dist/index.js --port 3200
 - `HOLONS_ACTOR_ID` — default acting user id for write tools
 - `HOLONS_ACTOR_NAME` — default acting user display name
 - `HOLONS_ACTOR_USERNAME` — default acting user @handle
+- `HOLONS_TOOL_EXTENSIONS` — tool extensions to load: package specifiers or absolute paths, comma-separated (default: none)
+
+## Tool extensions
+
+A module outside this repository can add its own tools to every agent
+surface — this server, and the chat and voice assistants that mount the same
+registrations in process. Name it in `HOLONS_TOOL_EXTENSIONS`; it exports
+
+```ts
+export function registerTools(server: McpServer, deps: ToolDeps): void | Promise<void>;
+```
+
+and registers tools exactly as a domain file under `src/tools/` does. An
+extension that is named and does not load is reported like a domain that did
+not load (a chat bot then refuses to start rather than run without it).
+
+In a chat, an extension's tools go through the same sandbox as every other
+tool (`@holons/core/sandbox`): a tool must take a `holon` field to be
+usable, is denied if another field can name a different holon, and is
+reserved to admins when its name ends in `_policy_set`.
 
 ## Tool catalog
 

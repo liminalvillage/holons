@@ -1,7 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 import { describe, expect, it } from 'vitest';
-import { domainFileMissing } from './index.js';
+import { domainFileMissing, registerToolExtensions, toolExtensions, type ToolDeps } from './index.js';
+
+describe('tool extensions', () => {
+  const server = {} as never;
+  const deps = {} as ToolDeps;
+
+  it('names none by default and reads a comma-separated list once each', () => {
+    expect(toolExtensions('')).toEqual([]);
+    expect(toolExtensions(undefined)).toEqual([]);
+    expect(toolExtensions(' @acme/tools , /opt/x/tools.js,@acme/tools ')).toEqual(['@acme/tools', '/opt/x/tools.js']);
+  });
+
+  it('hands each extension the server and the deps', async () => {
+    const seen: unknown[] = [];
+    const failures = await registerToolExtensions(server, deps, ['a', 'b'], async (spec) =>
+      spec === 'a'
+        ? { registerTools: (s: unknown, d: unknown) => void seen.push(['a', s === server, d === deps]) }
+        : { default: { registerTools: async () => void seen.push(['b']) } },
+    );
+    expect(failures).toEqual([]);
+    expect(seen).toEqual([['a', true, true], ['b']]);
+  });
+
+  it('reports an extension that is missing or exports nothing to register', async () => {
+    const failures = await registerToolExtensions(server, deps, ['gone', 'empty'], async (spec) => {
+      if (spec === 'gone') throw new Error("Cannot find package 'gone'");
+      return {};
+    });
+    expect(failures.map((f) => f.domain)).toEqual(['extension:gone', 'extension:empty']);
+    expect(failures[1].error).toMatch(/registerTools/);
+  });
+});
 
 describe('domainFileMissing', () => {
   const err = (message: string, code = 'ERR_MODULE_NOT_FOUND') => Object.assign(new Error(message), { code });
