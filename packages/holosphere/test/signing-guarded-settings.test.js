@@ -55,6 +55,17 @@ describe('signing: guarded settings fields', () => {
     expect(all).toEqual(got);
   });
 
+  test('what the holon shares of its knowledge is the ambassador\'s word', async () => {
+    const holo = make(ambassadorSk);
+    await holo.ready();
+    const t = Math.floor(Date.now() / 1000);
+    plant(holo, ambassadorSk, { id: HOLON, name: 'Grove', brain: { share: ['offers'], reach: 1 } }, t);
+    // A member writes last and opens everything, as far as it goes.
+    plant(holo, memberSk, { id: HOLON, name: 'Grove', brain: { share: ['offers', 'needs', 'library', 'concepts'], reach: 9 } }, t + 5);
+    expect((await holo.get(HOLON, 'settings', HOLON)).brain).toEqual({ share: ['offers'], reach: 1 });
+    expect(GUARDED_SETTINGS_FIELDS).toContain('brain');
+  });
+
   test('a lens that is not settings is untouched, and so is a holon whose authority knows no roles', async () => {
     const holo = make(ambassadorSk);
     await holo.ready();
