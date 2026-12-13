@@ -33,7 +33,9 @@ async function main() {
     const trust = (process.env.HOLONS_MCP_TRUST_PROXY ?? '').trim();
     const trustProxy = !trust ? undefined : trust === 'true' ? true : /^\d+$/.test(trust) ? Number(trust) : trust;
     const httpServer = http.createServer(createHttpHandler(createServer, { allowedHosts, oauth: oauth ?? undefined, trustProxy }));
-    httpServer.listen(port, () => {
+    // Behind a reverse proxy, HOLONS_MCP_HOST=127.0.0.1 keeps the port off the network.
+    const host = (process.env.HOLONS_MCP_HOST ?? '').trim() || undefined;
+    httpServer.listen(port, host, () => {
       if (oauth) {
         console.error(`holons-mcp-ui listening on port ${port}: Streamable HTTP at ${new URL('/mcp', oauth.publicUrl).href}, OAuth on; each user signs with their own signer`);
       } else {

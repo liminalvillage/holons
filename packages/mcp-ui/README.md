@@ -84,6 +84,7 @@ tool whose name is not a clear read or write goes into `EXCEPTIONS` there.
 - `HOLONS_WEB_URL` — a Holons web app with `@holons/signer`: offers "Sign in with Holons"
 - `HOLONS_MCP_GRANT_TTL_S` — how long a grant lasts (default 30 days)
 - `HOLONS_MCP_TRUST_PROXY` — Express `trust proxy` behind a reverse proxy
+- `HOLONS_MCP_HOST` — address to listen on (default: all; `127.0.0.1` behind a reverse proxy)
 - `HOLONS_TOOL_EXTENSIONS` — tool extensions to load: package specifiers or absolute paths, comma-separated (default: none)
 
 ## Tool extensions
