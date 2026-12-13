@@ -1413,10 +1413,15 @@ class HoloSphere {
 
     // ================================ LIFECYCLE ================================
 
-    async close() {
+    /**
+     * Close the instance. Writes not yet taken by a relay get `drainMs`
+     * (default 5 s) to get there first; `close({ drainMs: 0 })` skips the wait.
+     */
+    async close({ drainMs } = {}) {
+        // Drain before anything is marked closed: the outbox lives in the store.
+        try { await this._relayTransport?.close({ drainMs }); } catch { /* ignore */ }
         this._closed = true;
         try { this._privacy?.stop(); } catch { /* ignore */ }
-        try { this._relayTransport?.close(); } catch { /* ignore */ }
         this._relayTransport = null;
         return Utils.close(this);
     }

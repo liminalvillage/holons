@@ -769,7 +769,8 @@ declare class HoloSphere {
 
     // Utility
     generateId(): string;
-    close(): Promise<void>;
+    /** Close the instance; writes no relay has taken yet get `drainMs` (default 5000) to get there first. */
+    close(options?: { drainMs?: number }): Promise<void>;
     getVersion(): string;
 }
 

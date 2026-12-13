@@ -112,6 +112,9 @@ const REOPEN_BACKOFF_MS = [3000, 10000, 30000, 60000];
 /** Watch/release bursts (a view mounting ten components) coalesce into one REQ. */
 const FIRE_DEBOUNCE_MS = 50;
 
+/** How long `close` waits for unacknowledged writes to reach the relays. */
+const DRAIN_MS = 5000;
+
 /** Backoff between outbox replays while no relay takes our events. */
 const OUTBOX_RETRY_MS = [5000, 15000, 60000, 300000];
 
@@ -504,7 +507,11 @@ export function createRelayTransport(holo, {
   // and a relay that already holds the event answers `duplicate`, which
   // counts as taken. `shut` names the relays that answered `restricted:` to
   // this key (see NOT_LET_IN), so the warning is given once a relay.
-  const outbox = { timer: null, attempts: 0, flushing: null, inflight: new Set(), owed: new Map(), shut: new Set() };
+  //
+  // `inflight` maps an event id to the promise of the wire attempt now out
+  // for it, so a flush (and `close`) can wait for a first attempt instead of
+  // skipping it.
+  const outbox = { timer: null, attempts: 0, flushing: null, inflight: new Map(), owed: new Map(), shut: new Set() };
 
   function owedBy(event) {
     let set = outbox.owed.get(event.id);
@@ -538,7 +545,8 @@ export function createRelayTransport(holo, {
     const owed = owedBy(event);
     const targets = [...owed].filter((r) => !skip?.has(r));
     if (!targets.length) return 0;
-    outbox.inflight.add(event.id);
+    let settle;
+    outbox.inflight.set(event.id, new Promise((r) => { settle = r; }));
     let acked = 0;
     try {
       const p = await poolReady;
@@ -586,6 +594,7 @@ export function createRelayTransport(holo, {
       return acked;
     } finally {
       outbox.inflight.delete(event.id);
+      settle();
     }
   }
 
@@ -596,26 +605,30 @@ export function createRelayTransport(holo, {
   }
 
   /**
-   * Resend every event still awaiting a relay, oldest first. A relay that
-   * fails once is skipped for the rest of the pass, so a dead relay costs one
-   * attempt per pass rather than one per event; the retry timer comes back
-   * for it. Runs once at a time; a call during a run returns the running
-   * one. Resolves to the number of events that left the outbox.
+   * Resend every event still awaiting a relay, oldest first. Waits first for
+   * the attempts already out (a burst of puts has each first attempt in
+   * flight), then resends what they left. A relay that fails once is skipped
+   * for the rest of the pass, so a dead relay costs one attempt per pass
+   * rather than one per event; the retry timer comes back for it. Runs once
+   * at a time; a call during a run returns the running one. Resolves to the
+   * number of events that left the outbox during the pass.
    */
   function flushOutbox() {
     if (closed) return Promise.resolve(0);
     if (outbox.flushing) return outbox.flushing;
     if (outbox.timer) { clearTimeout(outbox.timer); outbox.timer = null; }
     outbox.flushing = (async () => {
+      const before = new Set(store.outboxList().map((e) => e.id));
+      await Promise.all([...outbox.inflight.values()]);
       const skip = new Set();
-      let left = 0;
       let progressed = false;
       for (const event of store.outboxList()) {
         if (closed || skip.size >= relays.length) break; // every relay is down this pass
-        if (outbox.inflight.has(event.id)) continue; // its own first attempt is still out
+        if (outbox.inflight.has(event.id)) continue; // a live write's first attempt, started since
         if (await send(event, skip)) progressed = true;
-        if (!outbox.owed.has(event.id)) left++;
       }
+      const still = new Set(store.outboxList().map((e) => e.id));
+      const left = [...before].filter((id) => !still.has(id)).length;
       // Back off only while the retries get nowhere: a relay that stays down
       // must not be retried every few seconds just because live writes keep
       // reaching the others.
@@ -1220,7 +1233,30 @@ export function createRelayTransport(holo, {
     liveCount: () => live.subs.length,
     /** Whether every wire of a lens has been caught up from a relay that ANSWERED (a timeout or a refused connection is not a catch-up). */
     isSynced: (holon, lens) => !!pairs.get(pairKey(normHolon(holon), lens))?.wires.every((w) => w.synced),
-    close() {
+    /**
+     * Wait, at most `ms`, for every event published here to be taken by the
+     * relays (or refused for good). Resolves to how many are still waiting;
+     * those stay in the store's outbox for the next run.
+     */
+    async drain(ms = DRAIN_MS) {
+      if (closed || (!store.outboxSize() && !outbox.inflight.size)) return store.outboxSize();
+      let timer;
+      const timeout = new Promise((r) => { timer = setTimeout(r, ms); });
+      try { await Promise.race([flushOutbox(), timeout]); } catch { /* counted below */ } finally { clearTimeout(timer); }
+      return store.outboxSize();
+    },
+    /**
+     * Shut the transport. Writes still on their way are given `drainMs`
+     * (default 5 s) to reach the relays first: `put` resolves once a record
+     * is stored locally, so a script that writes and closes would otherwise
+     * lose what it wrote, with an in-memory store, or leave it for the next
+     * run. Pass `drainMs: 0` to close at once.
+     */
+    async close({ drainMs = DRAIN_MS } = {}) {
+      if (!closed && drainMs > 0) {
+        const left = await this.drain(drainMs);
+        if (left) console.warn(`[nostr-transport] closing with ${left} event(s) no relay has taken yet; they stay in the outbox`);
+      }
       closed = true;
       if (live.timer) clearTimeout(live.timer);
       live.timer = null;
