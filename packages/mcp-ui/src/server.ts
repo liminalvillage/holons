@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { getHoloSphere, getSignerSecret } from './holosphere.js';
 import { resolveActor } from './identity.js';
+import { annotateTools } from './annotations.js';
 import { applyEdition, mcpEdition } from './edition.js';
 import { registerAllTools, type ToolDeps } from './tools/index.js';
 
@@ -12,6 +13,8 @@ export async function createServer(): Promise<McpServer> {
     description:
       'MCP server exposing every @holons/core function as an independently-callable tool.',
   });
+  // Every tool gets a title and read-only / destructive hints (annotations.ts).
+  annotateTools(server);
   applyEdition(server, mcpEdition());
   const deps: ToolDeps = {
     getHoloSphere,
