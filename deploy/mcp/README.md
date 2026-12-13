@@ -25,6 +25,24 @@ Claude ──https──▶ Caddy (relay droplet) ──▶ 127.0.0.1:3300 holon
   then `caddy adapt … > caddy.json`. The snap starts from `caddy.json` on a
   restart, so a stale one drops sites.
 
+## "Sign in with Holons" (business.holons.io)
+
+`HOLONS_WEB_URL=https://business.holons.io` in `/etc/holons-mcp.env` puts
+the button on the connect page. The business web app serves `/mcp/connect`
+and `/api/auth/mcp`, and its `HOLONS_MCP_PUBLIC_URL=https://mcp.holons.io`
+(in `/root/holons-business-env/web.env`) is the only MCP server it sends
+bunker URLs to.
+
+business.holons.io is pm2 `business-web`, started with
+`node --env-file=/root/holons-business-env/web.env`. Its build was made
+elsewhere and copied into `/root/holons-business/apps/web/build`. The source
+tree next to it is older than the build, so don't rebuild from it. The
+running build is `dev` at da292ceb4 plus the MCP web pages: local branch
+`deploy/business-mcp-2026-12-14` (676f709e4). It was built with
+`SVELTE_ADAPTER=node VITE_HOLONS_EDITION=org`, which reproduces the earlier
+build byte for byte apart from SvelteKit's version stamp. Earlier builds are
+kept as `build.bak-<date>` beside it.
+
 ## Deploy a new version
 
 ```sh
