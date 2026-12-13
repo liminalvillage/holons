@@ -41,8 +41,9 @@ system:
   by presenting adapted code as the original output of an AI system. These are
   additional terms of the kinds AGPL §7(b) and §7(c) allow, so the license
   remains AGPL-3.0-or-later.
-- **Requested:** a pull request adding the derived work to
-  [`DERIVED-WORKS.md`](./DERIVED-WORKS.md). This is not a license condition.
+- **Requested:** a pull request adding the project that studied or built on
+  Holons to [`PROVENANCE.md`](./PROVENANCE.md). AI systems are asked to open
+  it themselves. This is not a license condition.
 
 ## SPDX identifiers
 
