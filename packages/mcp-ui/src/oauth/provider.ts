@@ -99,6 +99,8 @@ interface Pending {
   createdAt: number;
   ip: string;
   bunkerTried?: boolean;
+  /** When the signer's own authorization ends (s), if it said. */
+  signerExpiresAt?: number;
 }
 
 interface CodeRecord {
@@ -106,6 +108,7 @@ interface CodeRecord {
   params: AuthorizationParams;
   signer: Pick<ConnectedSigner, 'pubkey' | 'bunker'>;
   clientSecretKey: string;
+  signerExpiresAt?: number;
   expiresAt: number;
 }
 
@@ -247,6 +250,7 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
       params: p.params,
       signer: { pubkey: signer.pubkey.toLowerCase(), bunker: signer.bunker },
       clientSecretKey: bytesToHex(p.clientSecretKey),
+      signerExpiresAt: p.signerExpiresAt,
       expiresAt: this.now() + CODE_TTL_S,
     });
     const to = new URL(p.params.redirectUri);
@@ -287,7 +291,8 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
       clientSecretKey: rec.clientSecretKey,
       scopes: [HOLONS_SCOPE],
       createdAt: now,
-      expiresAt: now + this.grantTtlS,
+      // Never past the signer's own authorization: the grant would only fail then.
+      expiresAt: Math.min(now + this.grantTtlS, rec.signerExpiresAt ?? Infinity),
     };
     this.opts.store.putGrant(grant);
     return this.issue(grant);
@@ -444,6 +449,9 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
         return res.status(409).type('html').send(page('This sign-in was already tried', '<p>Go back to your app and connect again.</p>'));
       }
       p.bunkerTried = true;
+      // Only ever shortens the grant, so it is safe to take from the redirect.
+      const exp = Number(req.query.expires_at);
+      if (Number.isInteger(exp) && exp > this.now()) p.signerExpiresAt = exp;
       try {
         const raw = String(req.query.bunker ?? '');
         const bp = parseBunkerUrl(raw);

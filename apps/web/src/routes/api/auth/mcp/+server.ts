@@ -87,6 +87,9 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
       },
     );
     back.searchParams.set("bunker", res.bunker);
+    // The MCP grant must not outlive the signer's: it ends when this does.
+    if (res.expiresAt)
+      back.searchParams.set("expires_at", String(res.expiresAt));
     return json({ redirect: back.href }, { headers: NO_STORE });
   } catch (err) {
     const msg = (err as Error)?.message ?? String(err);

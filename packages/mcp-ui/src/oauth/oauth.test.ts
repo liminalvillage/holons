@@ -284,6 +284,8 @@ describe('OAuth in front of /mcp', () => {
 
     const bunker = `bunker://${signerPubkey}?relay=wss%3A%2F%2Frelay.example&secret=once`;
     returnTo.searchParams.set('bunker', bunker);
+    // The tenant signer's authorization ends in two minutes: so must the grant.
+    returnTo.searchParams.set('expires_at', String(Math.floor(Date.now() / 1000) + 120));
     const back = await fetch(returnTo, { redirect: 'manual' });
     expect(back.status).toBe(302);
     const code = new URL(back.headers.get('location')!);
@@ -293,6 +295,15 @@ describe('OAuth in front of /mcp', () => {
     expect(Buffer.from(fake.keys.bunker!).equals(Buffer.from(fake.keys.nostrconnect!))).toBe(true);
     // Done: /info no longer answers, and a second bunker attempt is refused.
     expect((await fetch(`${pageUrl.href}/info`)).status).toBe(404);
+    const t = await (
+      await fetch(at('/token'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code: code.searchParams.get('code')!, code_verifier: verifier, client_id: clientId, redirect_uri: REDIRECT }),
+      })
+    ).json();
+    expect(t.expires_in).toBeLessThanOrEqual(120);
+    expect(t.expires_in).toBeGreaterThan(100);
   });
 
   async function startSignIn(): Promise<URL> {
