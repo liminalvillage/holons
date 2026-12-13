@@ -1,0 +1,10 @@
+# Appended to /var/snap/caddy/common/Caddyfile on the relay droplet.
+mcp.holons.io {
+    reverse_proxy 127.0.0.1:3300 {
+        flush_interval -1
+    }
+    log {
+        output file /var/snap/caddy/common/mcp-holons.io.log
+        format json
+    }
+}
