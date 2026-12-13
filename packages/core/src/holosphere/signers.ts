@@ -9,9 +9,9 @@
 // as the identity provider, or as a browser-held identity without the private
 // key ever crossing a module boundary.
 
-import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure';
 import { v2 as nip44 } from 'nostr-tools/nip44';
-import { hexToBytes } from '@noble/hashes/utils';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { parseBunkerUrl, type BunkerPointerLike } from '../auth/signer.js';
 import type { KeyCustody, ServiceKeyName } from '../auth/custody.js';
 import { createCustodyKeys } from '../auth/custody-keys.js';
@@ -82,6 +82,21 @@ export interface BunkerClientLike {
   close(): Promise<void>;
 }
 
+/**
+ * A remote signer's answer is only taken when it verifies and is signed by
+ * the key this session acts as: a signer that answers for someone else, or
+ * with a bad signature, is refused here rather than at the relays.
+ */
+function checkedSign(pubkey: string, sign: (t: SignableTemplate) => Promise<Event>) {
+  return async (t: SignableTemplate): Promise<Event> => {
+    const ev = await sign({ kind: t.kind, created_at: t.created_at, tags: t.tags, content: t.content });
+    if (!ev || ev.pubkey?.toLowerCase() !== pubkey || !verifyEvent(ev)) {
+      throw new Error('remote signer: the signature does not verify for this key');
+    }
+    return ev;
+  };
+}
+
 export interface BunkerConnectOptions {
   /** `bunker://<signer>?relay=…&secret=…`, as the web server's authorize call returns it. */
   bunker: string | BunkerPointerLike;
@@ -119,11 +134,83 @@ export async function remoteSignerFromBunker(opts: BunkerConnectOptions): Promis
   return {
     pubkey,
     clientSecretKey,
-    signEvent: (t) => client.signEvent({ kind: t.kind, created_at: t.created_at, tags: t.tags, content: t.content }),
+    signEvent: checkedSign(pubkey, (t) => client.signEvent(t)),
     nip44Encrypt: (peer, pt) => client.nip44Encrypt(peer, pt),
     nip44Decrypt: (peer, ct) => client.nip44Decrypt(peer, ct),
     close: () => client.close(),
   };
+}
+
+export interface NostrConnectOptions {
+  /** Relays this client listens on; the user's signer app answers there. */
+  relays: string[];
+  /** The client key the signer app will authorize (default: a fresh one). */
+  clientSecretKey?: Uint8Array;
+  /** The connection secret the signer app must echo (default: random). */
+  secret?: string;
+  /** Shown by the signer app: who is asking. */
+  name?: string;
+  url?: string;
+  /** NIP-46 permissions to request, e.g. `sign_event:30078`, `nip44_encrypt`. */
+  perms?: string[];
+  /** Give up after this many ms, or when the signal aborts. Default 10 minutes. */
+  maxWait?: number | AbortSignal;
+  /** Build the NIP-46 client: defaults to nostr-tools `BunkerSigner.fromURI`. */
+  createClient?: (
+    clientSecretKey: Uint8Array,
+    uri: string,
+    maxWait: number | AbortSignal,
+  ) => Promise<BunkerClientLike & { bp: BunkerPointerLike }>;
+}
+
+export interface NostrConnectSession {
+  /** `nostrconnect://…`: show it as a link or a QR code for the user's signer app. */
+  uri: string;
+  clientSecretKey: Uint8Array;
+  /**
+   * Resolves once a signer app accepted the URI. `bunker` is where to reach
+   * it again (`remoteSignerFromBunker({ bunker, clientSecretKey, connected: true })`).
+   */
+  connected: Promise<RemoteSigner & { clientSecretKey: Uint8Array; bunker: BunkerPointerLike; close: () => Promise<void> }>;
+}
+
+/**
+ * The other direction of NIP-46: instead of a `bunker://` URL from a server,
+ * this client publishes a `nostrconnect://` URI and waits for whichever signer
+ * the user holds (nsec.app, Amber, a tenant signer) to answer it. The user's
+ * key stays in their signer.
+ */
+export function remoteSignerFromNostrConnect(opts: NostrConnectOptions): NostrConnectSession {
+  if (!opts.relays?.length) throw new Error('remoteSignerFromNostrConnect: at least one relay is required');
+  const clientSecretKey = opts.clientSecretKey ?? generateSecretKey();
+  const secret = opts.secret ?? bytesToHex(generateSecretKey()).slice(0, 32);
+  const q = new URLSearchParams();
+  for (const r of opts.relays) q.append('relay', r);
+  q.set('secret', secret);
+  if (opts.perms?.length) q.set('perms', opts.perms.join(','));
+  if (opts.name) q.set('name', opts.name);
+  if (opts.url) q.set('url', opts.url);
+  const uri = `nostrconnect://${getPublicKey(clientSecretKey)}?${q.toString()}`;
+  const maxWait = opts.maxWait ?? 10 * 60_000;
+  const connected = (async () => {
+    const client = opts.createClient
+      ? await opts.createClient(clientSecretKey, uri, maxWait)
+      : await (async () => {
+          const { BunkerSigner } = await import('nostr-tools/nip46');
+          return (await BunkerSigner.fromURI(clientSecretKey, uri, {}, maxWait)) as unknown as BunkerClientLike & { bp: BunkerPointerLike };
+        })();
+    const pubkey = (await client.getPublicKey()).toLowerCase();
+    return {
+      pubkey,
+      clientSecretKey,
+      bunker: { pubkey: client.bp.pubkey, relays: client.bp.relays?.length ? client.bp.relays : opts.relays, secret: null },
+      signEvent: checkedSign(pubkey, (t) => client.signEvent(t)),
+      nip44Encrypt: (peer: string, pt: string) => client.nip44Encrypt(peer, pt),
+      nip44Decrypt: (peer: string, ct: string) => client.nip44Decrypt(peer, ct),
+      close: () => client.close(),
+    };
+  })();
+  return { uri, clientSecretKey, connected };
 }
 
 /**
