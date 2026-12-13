@@ -1,7 +1,8 @@
 // The factory is where a UI asks for a lens carried on a standard Nostr kind,
 // so no UI has to know the store's wire registry exists.
 import { describe, expect, it } from 'vitest';
-import { createHoloSphere } from './factory.js';
+import { createHoloSphere, DEFAULT_APP_NAME, withDefaults } from './factory.js';
+import { DEFAULT_RELAYS } from './relays.js';
 import { resolveTenant } from '../tenant/profile.js';
 
 const APP = 'factory-test';
@@ -146,5 +147,41 @@ describe('createHoloSphere: an org tenant seals on first write', () => {
     await hs.login(bytesToHex(stranger.sk));
     await expect(hs.put(H2, 'quests', { id: 'q1', title: 'x' })).rejects.toThrow(/not sealed/);
     await hs.close();
+  });
+});
+
+describe('createHoloSphere: defaults from the environment', () => {
+  // withDefaults is what createHoloSphere applies; testing it builds nothing
+  // that could reach the network.
+  it('names the app from HOLONS_APP, else Holons', () => {
+    expect(withDefaults({ env: { VITEST: 'true' } }).appName).toBe(DEFAULT_APP_NAME);
+    expect(withDefaults({ env: { VITEST: 'true', HOLONS_APP: 'HolonsDebug' } }).appName).toBe('HolonsDebug');
+    expect(withDefaults({ appName: 'mine', env: { HOLONS_APP: 'HolonsDebug', VITEST: 'true' } }).appName).toBe('mine');
+  });
+
+  it('takes the wire from the environment when no relays or tenant are named', () => {
+    expect(withDefaults({ env: {} }).relays).toEqual([...DEFAULT_RELAYS]);
+    expect(withDefaults({ env: { HOLOSPHERE_RELAYS: 'wss://one.example, wss://two.example' } }).relays).toEqual([
+      'wss://one.example',
+      'wss://two.example',
+    ]);
+  });
+
+  it('keeps what the caller named: relays (even none) or a tenant', () => {
+    expect(withDefaults({ relays: [], env: {} }).relays).toEqual([]);
+    expect(withDefaults({ relays: ['wss://mine.example'], env: { HOLOSPHERE_RELAYS: 'wss://env.example' } }).relays).toEqual([
+      'wss://mine.example',
+    ]);
+    const tenant = resolveTenant({ env: {} });
+    expect(withDefaults({ tenant, env: { HOLOSPHERE_RELAYS: 'wss://env.example' } }).relays).toBeUndefined();
+  });
+
+  it('stays local-only under a test runner unless relays are named', () => {
+    expect(withDefaults({ env: { VITEST: 'true' } }).relays).toBeUndefined();
+  });
+
+  it('accepts a bare app name, as the older bots call it', () => {
+    const hs = createHoloSphere('factory-string');
+    expect(hs.appName ?? (hs as unknown as { config?: { appName?: string } }).config?.appName).toBe('factory-string');
   });
 });
