@@ -19,11 +19,15 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ajv": "^8.20.0",
     "dotenv": "^17.2.3",
+    "express": "^5.2.1",
     "holosphere": "workspace:*",
+    "qrcode": "^1.5.4",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/node": "^22.19.17",
+    "@types/qrcode": "^1.5.6",
     "tsx": "^4.21.0",
     "typescript": "^5.7.3",
     "vitest": "^4.0.18"

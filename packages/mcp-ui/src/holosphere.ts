@@ -5,7 +5,7 @@
 // 'HolonsDebug'. Resolving on demand makes the root .env the single source of
 // truth (HOLONS_APP / HOLOSPHERE_RELAYS, with the legacy APPNAME as a
 // fallback), matching how the bot and web read it.
-import { createHoloSphere, resolveEnforce } from '@holons/core/holosphere';
+import { createHoloSphere, resolveEnforce, type RemoteSigner } from '@holons/core/holosphere';
 import { tenantFactoryOptions } from '@holons/core/tenant';
 import { generateNsec, nsecToHex, projectionOptionsFor } from '@holons/core/nostr';
 import { membersTrustedAuthors } from '@holons/core/holons';
@@ -40,15 +40,33 @@ export function getSignerSecret(): string | null {
 export async function getHoloSphere(): Promise<any> {
   if (hs) return hs;
   resolvedApp = resolveApp();
-  const dir = (process.env.HOLOSPHERE_STORE_DIR || '').trim();
   // HOLOSPHERE_NSEC (nsec1… or hex) signs every write; without it a throwaway
   // key is generated here (rather than inside holosphere) so the standard-kind
   // projections are addressed to the same pubkey.
   const privateKey = nsecToHex((process.env.HOLOSPHERE_NSEC || '').trim() || generateNsec());
   signerSecret = privateKey;
-  hs = await createHoloSphere({
-    appName: resolvedApp,
-    privateKey,
+  hs = await buildHoloSphere({ privateKey });
+  return hs;
+}
+
+/**
+ * A HoloSphere that signs as one user through their NIP-46 signer: one per
+ * OAuth grant on the HTTP server. It keeps its own in-memory store (a shared
+ * file store would mix two writers), and publishes no standard-kind
+ * projections: those are the server's mirror, signed by the server's key.
+ */
+export async function createUserHoloSphere(signer: RemoteSigner): Promise<any> {
+  resolvedApp ??= resolveApp();
+  return buildHoloSphere({ signer });
+}
+
+async function buildHoloSphere(identity: { privateKey: string } | { signer: RemoteSigner }): Promise<any> {
+  const app = resolvedApp ?? resolveApp();
+  const dir = 'privateKey' in identity ? (process.env.HOLOSPHERE_STORE_DIR || '').trim() : '';
+  let self: any;
+  self = await createHoloSphere({
+    appName: app,
+    ...identity,
     // The relays and, for an organisation tenant, its profile (HOLONS_EDITION…).
     ...tenantFactoryOptions({ env: process.env }),
     store: dir ? { adapter: 'file', dir } : { adapter: 'memory' },
@@ -64,18 +82,20 @@ export async function getHoloSphere(): Promise<any> {
     // Core registers its append-only logs (fund claims, mints, rights, votes —
     // kind 1808) itself: `flow_*` tools append to them and fold them;
     // `lens_put` to one is refused.
-    // Standard-kind projections for every lens (HOLOSPHERE_PROJECTIONS=off opts out).
     nostr: {
-      ...projectionOptionsFor({ appName: resolvedApp, privateKey, lenses: process.env.HOLOSPHERE_PROJECTIONS }),
+      // Standard-kind projections for every lens (HOLOSPHERE_PROJECTIONS=off opts out).
+      ...('privateKey' in identity
+        ? projectionOptionsFor({ appName: app, privateKey: identity.privateKey, lenses: process.env.HOLOSPHERE_PROJECTIONS })
+        : {}),
       // A member's kind-0 edit on any Nostr client folds back into their
       // `users` record here: a holon's seated keys are its trusted authors.
-      trustedAuthors: (holon: string) => (hs ? membersTrustedAuthors(hs)(holon) : Promise.resolve([])),
+      trustedAuthors: (holon: string) => (self ? membersTrustedAuthors(self)(holon) : Promise.resolve([])),
     },
     // Authorized reads (HOLOSPHERE_ENFORCE=off reads the open graph).
     enforce: resolveEnforce(process.env.HOLOSPHERE_ENFORCE),
     awaitReady: true,
   });
-  return hs;
+  return self;
 }
 
 export function getApp(): string {

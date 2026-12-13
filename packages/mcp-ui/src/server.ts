@@ -1,12 +1,23 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { getHoloSphere, getSignerSecret } from './holosphere.js';
-import { resolveActor } from './identity.js';
+import { resolveActor, type Actor } from './identity.js';
 import { annotateTools } from './annotations.js';
 import { applyEdition, mcpEdition } from './edition.js';
 import { registerAllTools, type ToolDeps } from './tools/index.js';
 
-export async function createServer(): Promise<McpServer> {
+/** Who a session acts as: a user's pubkey and the HoloSphere that signs as them. */
+export interface SessionIdentity {
+  pubkey: string;
+  holosphere: any;
+}
+
+/**
+ * A server for one session. Without `identity` it acts with this process's
+ * key (stdio, or HTTP without OAuth). With one, every tool reads and writes
+ * as that user through their signer, and the process key is never offered.
+ */
+export async function createServer(identity?: SessionIdentity): Promise<McpServer> {
   const server = new McpServer({
     name: 'holons-mcp-ui',
     version: '0.1.0',
@@ -16,7 +27,13 @@ export async function createServer(): Promise<McpServer> {
   // Every tool gets a title and read-only / destructive hints (annotations.ts).
   annotateTools(server);
   applyEdition(server, mcpEdition());
-  const deps: ToolDeps = {
+  const deps: ToolDeps = identity ? userDeps(identity) : processDeps();
+  await registerAllTools(server, deps);
+  return server;
+}
+
+function processDeps(): ToolDeps {
+  return {
     getHoloSphere,
     resolveActor,
     getSignerSecret,
@@ -29,6 +46,19 @@ export async function createServer(): Promise<McpServer> {
       return String(resolveActor().id).toLowerCase() === signer.pubkey ? signer : null;
     },
   };
-  await registerAllTools(server, deps);
-  return server;
+}
+
+/**
+ * Tools for a signed-in user. The actor is their pubkey and the HoloSphere
+ * signs through their signer. The tools that need a key in hand (synchronous
+ * signing: member logs, shift RSVPs, founding with a raw secret) get none
+ * and say so, rather than falling back to the process key.
+ */
+function userDeps(identity: SessionIdentity): ToolDeps {
+  return {
+    getHoloSphere: async () => identity.holosphere,
+    resolveActor: (override?: Partial<Actor>) => ({ ...resolveActor(override), id: identity.pubkey }),
+    getSignerSecret: () => null,
+    getActorSigner: () => null,
+  };
 }

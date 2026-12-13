@@ -22,16 +22,24 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import http from 'http';
 import { createServer } from './server.js';
 import { createHttpHandler } from './http.js';
+import { oauthFromEnv } from './oauth/config.js';
 
 async function main() {
   const portArg = process.argv.indexOf('--port');
   if (portArg !== -1 && process.argv[portArg + 1]) {
     const port = parseInt(process.argv[portArg + 1], 10);
     const allowedHosts = (process.env.HOLONS_MCP_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
-    const httpServer = http.createServer(createHttpHandler(createServer, { allowedHosts }));
+    const oauth = oauthFromEnv();
+    const trust = (process.env.HOLONS_MCP_TRUST_PROXY ?? '').trim();
+    const trustProxy = !trust ? undefined : trust === 'true' ? true : /^\d+$/.test(trust) ? Number(trust) : trust;
+    const httpServer = http.createServer(createHttpHandler(createServer, { allowedHosts, oauth: oauth ?? undefined, trustProxy }));
     httpServer.listen(port, () => {
-      console.error(`holons-mcp-ui listening on port ${port}: Streamable HTTP at /mcp, SSE at /sse`);
-      console.error('holons-mcp-ui: no authentication yet; whoever reaches this port acts with this server\'s key');
+      if (oauth) {
+        console.error(`holons-mcp-ui listening on port ${port}: Streamable HTTP at ${new URL('/mcp', oauth.publicUrl).href}, OAuth on; each user signs with their own signer`);
+      } else {
+        console.error(`holons-mcp-ui listening on port ${port}: Streamable HTTP at /mcp, SSE at /sse`);
+        console.error('holons-mcp-ui: no authentication (set HOLONS_MCP_PUBLIC_URL for OAuth); whoever reaches this port acts with this server\'s key');
+      }
     });
   } else {
     const transport = new StdioServerTransport();
