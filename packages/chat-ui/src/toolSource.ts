@@ -15,7 +15,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { ToolDeps } from '@holons/mcp-ui/src/tools/index.js';
-import type { NostrSigner } from '@holons/core/holosphere';
+import { signerFromSecretKey, type NostrSigner } from '@holons/core/holosphere';
 import type { SandboxTool } from '@holons/core/sandbox';
 import type { SandboxActor } from './types.js';
 
@@ -90,7 +90,8 @@ export async function createInProcessToolSource(options: {
       if (!a) throw new Error('no acting member for this tool call');
       return { id: a.id, first_name: a.name };
     },
-    getSignerSecret: () => options.signerSecret,
+    getSigner: () =>
+      options.signerSecret ? signerFromSecretKey(options.signerSecret) : null,
     // The member the current call acts for, as a signer: the key of the very
     // pubkey `resolveActor` returns, or nothing at all (outside a call, no
     // custody, a fallback id the custody never derived).

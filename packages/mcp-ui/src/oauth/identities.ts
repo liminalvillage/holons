@@ -11,6 +11,7 @@ import type { Grant } from './store.js';
 
 export interface GrantIdentity {
   pubkey: string;
+  signer: RemoteSigner;
   holosphere: any;
 }
 
@@ -66,6 +67,7 @@ export class IdentityPool {
         const holosphere = await this.opts.build(signer);
         return {
           pubkey: grant.pubkey,
+          signer,
           holosphere,
           close: async () => {
             await holosphere?.close?.().catch?.(() => {});
@@ -84,8 +86,8 @@ export class IdentityPool {
     if (e.timer) clearTimeout(e.timer);
     e.timer = undefined;
     try {
-      const { pubkey, holosphere } = await e.ready;
-      return { pubkey, holosphere };
+      const { pubkey, signer, holosphere } = await e.ready;
+      return { pubkey, signer, holosphere };
     } catch (err) {
       e.users--;
       throw err;

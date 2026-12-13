@@ -46,9 +46,11 @@ authorizes it on `/oauth/connect/<request>`:
 Each MCP session then acts as that user: its actor is their pubkey, and its
 HoloSphere signs every write through their signer. Sessions under one grant
 share one signer connection; revoking the grant (or its refresh token) ends
-them. A session belongs to its grant: another token cannot use it. Tools
-that need a key in hand (member logs, shift RSVPs, founding with a raw
-secret) refuse under OAuth rather than fall back to the server's key.
+them, and a grant from "Sign in with Holons" ends when the tenant signer's
+authorization does. A session belongs to its grant: another token cannot
+use it. The events tools sign themselves (founding a holon, a kind 0, a
+shift RSVP, a member-log entry) are signed by the user's signer too; the
+server's key is never used for an OAuth session.
 
 Grants hold their client keys, so they are stored encrypted
 (`HOLONS_MCP_STATE_DIR` + `HOLONS_MCP_STATE_KEY`, AES-256-GCM, tokens as

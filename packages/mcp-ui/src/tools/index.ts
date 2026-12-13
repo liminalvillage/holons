@@ -1,12 +1,16 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { NostrSigner } from '@holons/core/holosphere';
+import type { AnySigner } from '@holons/core/holosphere';
 import type { Actor } from '../identity.js';
 
 export interface ToolDeps {
   getHoloSphere: () => Promise<any>;
   resolveActor: (override?: Partial<Actor>) => Actor;
-  /** The instance's signing secret (64-hex), for events core signs outside holosphere (NIP-29 state, join requests). */
-  getSignerSecret?: () => string | null;
+  /**
+   * The key this server writes as for the caller, for events core signs
+   * outside holosphere (NIP-29 state, join requests, kind 0): its own key, or
+   * under OAuth the user's remote signer. Null when it has none.
+   */
+  getSigner?: () => AnySigner | null;
   /**
    * A signer for the member the current call acts for — the key whose pubkey
    * is `resolveActor().id` — for events that only count when the person signs
@@ -15,7 +19,7 @@ export interface ToolDeps {
    * then refuse, never fall back to the instance key. The secret stays inside
    * the signer's closure.
    */
-  getActorSigner?: () => NostrSigner | null;
+  getActorSigner?: () => AnySigner | null;
 }
 
 const DOMAINS = [

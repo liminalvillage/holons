@@ -9,7 +9,7 @@ import { registerAllTools, type ToolDeps } from './tools/index.js';
 const deps = {
   getHoloSphere: async () => ({}) as never,
   resolveActor: () => ({ id: 'test' }),
-  getSignerSecret: () => null,
+  getSigner: () => null,
   getActorSigner: () => null,
 } as unknown as ToolDeps;
 

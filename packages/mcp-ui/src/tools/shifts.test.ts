@@ -4,6 +4,7 @@
 // shift_list / shift_mine / shift_take / shift_drop over a fake holosphere
 // and a fake relay pool — no network. The signup must be signed by the
 // calling member's key, never the instance key.
+import { signerFromSecretKey } from '@holons/core/holosphere';
 import { describe, expect, it, vi } from 'vitest';
 import type { ZodTypeAny } from 'zod';
 
@@ -110,7 +111,7 @@ function setup(opts: { rsvps?: unknown[]; actor?: typeof ADA | null; signer?: ty
       if (!actor) throw new Error('no acting member');
       return { id: actor.pubkey, first_name: 'Ada' };
     },
-    getSignerSecret: () => '1'.repeat(64),
+    getSigner: () => signerFromSecretKey('1'.repeat(64)),
     getActorSigner: () => signer,
   };
   const { server, tools } = capture();

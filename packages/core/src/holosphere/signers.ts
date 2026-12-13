@@ -32,6 +32,18 @@ export interface NostrSigner {
   sign(template: SignableTemplate): Event;
 }
 
+/**
+ * Either kind of signer: a key in this process (`sign`, synchronous) or a
+ * remote one (`signEvent`: NIP-46, a browser extension). Functions that may
+ * run on either take this and sign through `signWith`.
+ */
+export type AnySigner = NostrSigner | RemoteSigner;
+
+/** Sign `t` with whichever kind of signer this is. */
+export async function signWith(signer: AnySigner, t: SignableTemplate): Promise<Event> {
+  return 'sign' in signer ? signer.sign(t) : ((await signer.signEvent(t)) as Event);
+}
+
 /** Wrap a caller-held 64-hex secret key (kiosk nsec/wallet login, tests). */
 export function signerFromSecretKey(hex: string): NostrSigner {
   if (!/^[0-9a-f]{64}$/i.test(hex)) {

@@ -91,6 +91,8 @@ export {
   remoteSignerFromSecretKey,
   remoteSignerFromBunker,
   remoteSignerFromNostrConnect,
+  signWith,
+  type AnySigner,
   type IdentityContext,
   type NostrSigner,
   type SignableTemplate,

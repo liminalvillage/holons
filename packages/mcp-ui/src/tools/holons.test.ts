@@ -42,7 +42,7 @@ describe('holon tools', () => {
     (hs as unknown as { publishNostrEvents: (e: unknown) => void }).publishNostrEvents = (e) => published.push(...((Array.isArray(e) ? e : [e]) as never[]));
     (hs as unknown as { subscribeNostr: () => () => void }).subscribeNostr = () => () => {};
     let secret = me.sk;
-    const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSignerSecret: () => secret };
+    const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSigner: () => signerFromSecretKey(secret) };
     const { server, tools } = capture();
     registerHolonsTools(server, deps);
 
@@ -96,7 +96,7 @@ describe('holon tools', () => {
     const hs = createHoloSphere({ appName: 'mcp-onboarding-test', privateKey: me.sk, store: { adapter: 'memory' } });
     (hs as unknown as { publishNostrEvents: () => void }).publishNostrEvents = () => {};
     (hs as unknown as { subscribeNostr: () => () => void }).subscribeNostr = () => () => {};
-    const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSignerSecret: () => me.sk };
+    const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSigner: () => signerFromSecretKey(me.sk) };
     const { server, tools } = capture();
     registerHolonsTools(server, deps);
     const H = payload(await tools.get('holon_create')!({ name: 'Orto' })).holon as string;
@@ -126,7 +126,7 @@ describe('holon tools', () => {
     const hs = createHoloSphere({ appName: 'mcp-onboarding-dna-test', privateKey: me.sk, store: { adapter: 'memory' } });
     (hs as unknown as { publishNostrEvents: () => void }).publishNostrEvents = () => {};
     (hs as unknown as { subscribeNostr: () => () => void }).subscribeNostr = () => () => {};
-    const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSignerSecret: () => me.sk };
+    const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSigner: () => signerFromSecretKey(me.sk) };
     const { server, tools } = capture();
     registerHolonsTools(server, deps);
     registerDnaTools(server, deps);

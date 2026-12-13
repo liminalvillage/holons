@@ -311,7 +311,7 @@ describe('seating and group state', () => {
     expect(published.find((e) => e.kind === GROUP_REMOVE_USER_KIND)!.tags).toContainEqual(['p', alice.pk]);
     expect(ptags(published.find((e) => e.kind === GROUP_MEMBERS_KIND)!).map((t) => t[1]).sort()).toEqual([founder.pk, bob.pk].sort());
 
-    const left = leaveHolon(hs, H, signer(bob.sk), { appName: APP });
+    const left = await leaveHolon(hs, H, signer(bob.sk), { appName: APP });
     expect(left.kind).toBe(9022);
     expect(published.at(-1)).toBe(left);
     await hs.close();

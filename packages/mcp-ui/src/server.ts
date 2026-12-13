@@ -1,14 +1,15 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { signerFromSecretKey } from '@holons/core/holosphere';
+import { signerFromSecretKey, type RemoteSigner } from '@holons/core/holosphere';
 import { getHoloSphere, getSignerSecret } from './holosphere.js';
 import { resolveActor, type Actor } from './identity.js';
 import { annotateTools } from './annotations.js';
 import { applyEdition, mcpEdition } from './edition.js';
 import { registerAllTools, type ToolDeps } from './tools/index.js';
 
-/** Who a session acts as: a user's pubkey and the HoloSphere that signs as them. */
+/** Who a session acts as: a user's pubkey, their signer, and the HoloSphere that signs through it. */
 export interface SessionIdentity {
   pubkey: string;
+  signer: RemoteSigner;
   holosphere: any;
 }
 
@@ -36,7 +37,10 @@ function processDeps(): ToolDeps {
   return {
     getHoloSphere,
     resolveActor,
-    getSignerSecret,
+    getSigner: () => {
+      const secret = getSignerSecret();
+      return secret ? signerFromSecretKey(secret) : null;
+    },
     // This server holds one key: it can sign as the actor only when the actor
     // IS that key (HOLONS_ACTOR_ID set to its pubkey). Anyone else: no signer.
     getActorSigner: () => {
@@ -49,16 +53,16 @@ function processDeps(): ToolDeps {
 }
 
 /**
- * Tools for a signed-in user. The actor is their pubkey and the HoloSphere
- * signs through their signer. The tools that need a key in hand (synchronous
- * signing: member logs, shift RSVPs, founding with a raw secret) get none
- * and say so, rather than falling back to the process key.
+ * Tools for a signed-in user. The actor is their pubkey, and everything is
+ * signed by their own signer: holosphere writes, and the events tools sign
+ * themselves (founding a holon, a kind 0, a shift RSVP). The process key is
+ * never offered.
  */
 function userDeps(identity: SessionIdentity): ToolDeps {
   return {
     getHoloSphere: async () => identity.holosphere,
     resolveActor: (override?: Partial<Actor>) => ({ ...resolveActor(override), id: identity.pubkey }),
-    getSignerSecret: () => null,
-    getActorSigner: () => null,
+    getSigner: () => identity.signer,
+    getActorSigner: () => identity.signer,
   };
 }

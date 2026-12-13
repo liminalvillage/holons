@@ -12,7 +12,7 @@
 // its own word (a record made for someone else, marked `onBehalfOf`).
 
 import { logTemplate } from '@holons/core/protocol';
-import type { NostrSigner } from '@holons/core/holosphere';
+import { signWith, type AnySigner } from '@holons/core/holosphere';
 import type { ToolDeps } from './index.js';
 
 interface Appendable {
@@ -38,7 +38,7 @@ export interface LoggedEvent {
  * custody, or the actor IS the instance key (then the instance signs, as
  * always).
  */
-export function memberSignerOf(deps: ToolDeps, hs: LogHost): NostrSigner | null {
+export function memberSignerOf(deps: ToolDeps, hs: LogHost): AnySigner | null {
   const signer = deps.getActorSigner?.() ?? null;
   if (!signer) return null;
   const own = String(hs.currentPubkey ?? '').toLowerCase();
@@ -46,14 +46,15 @@ export function memberSignerOf(deps: ToolDeps, hs: LogHost): NostrSigner | null 
 }
 
 /** Whether `signer` is the key of `party` (a member whose id is their key). */
-export function signsFor(signer: NostrSigner | null, party: unknown): signer is NostrSigner {
+export function signsFor(signer: AnySigner | null, party: unknown): signer is AnySigner {
   return !!signer && String(party ?? '').trim().toLowerCase() === String(signer.pubkey).toLowerCase();
 }
 
 /** Append to a log lens: signed by `signer` when given, else by the instance key. */
-export async function appendLog(hs: LogHost, holon: string, lens: string, a: Appendable, signer: NostrSigner | null): Promise<LoggedEvent> {
+export async function appendLog(hs: LogHost, holon: string, lens: string, a: Appendable, signer: AnySigner | null): Promise<LoggedEvent> {
   if (!signer) return hs.append(holon, lens, a.item, { refs: a.refs });
-  const event = (await signer.sign(
+  const event = (await signWith(
+    signer,
     logTemplate({ holon: String(holon), lens, appName: String(hs.appname ?? ''), item: a.item as Record<string, unknown>, refs: a.refs as never }),
   )) as unknown as LoggedEvent;
   await hs.appendSigned(event);
