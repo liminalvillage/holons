@@ -10,9 +10,25 @@ pnpm -F @holons/mcp-ui build
 # stdio (default)
 node packages/mcp-ui/dist/index.js
 
-# SSE on a port
+# HTTP on a port: Streamable HTTP at /mcp (remote clients, Claude custom
+# connectors), plus the older SSE transport at /sse + /messages
 node packages/mcp-ui/dist/index.js --port 3200
 ```
+
+Each client that connects to `/mcp` gets a session of its own. There is no
+authentication yet: whoever reaches the port acts with this server's key
+(`HOLOSPHERE_NSEC`), so keep it on localhost or a private network until
+OAuth is in front of it. `HOLONS_MCP_ALLOWED_HOSTS` (comma-separated) turns
+on DNS-rebinding protection for `/mcp` with those Host headers.
+
+## Tool annotations
+
+Every tool is registered with a `title` and a `readOnlyHint` (it only reads)
+or a `destructiveHint` (true when it can overwrite, remove or revoke; false
+when it only adds). Clients use them to decide when to ask before a call,
+and the Claude Connectors Directory requires them. They are derived from the
+tool's name in `src/annotations.ts`; a name it cannot place throws, so a new
+tool whose name is not a clear read or write goes into `EXCEPTIONS` there.
 
 ## Env
 
@@ -24,6 +40,7 @@ node packages/mcp-ui/dist/index.js --port 3200
 - `HOLONS_ACTOR_ID` — default acting user id for write tools
 - `HOLONS_ACTOR_NAME` — default acting user display name
 - `HOLONS_ACTOR_USERNAME` — default acting user @handle
+- `HOLONS_MCP_ALLOWED_HOSTS` — Host headers accepted on `/mcp` over HTTP (DNS-rebinding protection; default: any)
 - `HOLONS_TOOL_EXTENSIONS` — tool extensions to load: package specifiers or absolute paths, comma-separated (default: none)
 
 ## Tool extensions
