@@ -58,6 +58,15 @@ describe('relay sync: cursors, pagination, reconnect', () => {
     expect(reader.store.getCursor(HOLON, 'many')?.since).toBeGreaterThan(0);
   }, 30000);
 
+  test('an empty lens counts as synced once a relay answers it', async () => {
+    // Nothing was ever written here: only the relay's EOSE can say so. (nostr-tools
+    // ≥ 2.24 reports that close as { url, reason }, older ones as a string.)
+    const reader = make();
+    await reader.ready();
+    reader._relayTransport.ensureSync(HOLON, 'never-written');
+    expect(await waitFor(() => reader._relayTransport.isSynced(HOLON, 'never-written'))).toBe(true);
+  }, 30000);
+
   test('a warm store catches up from its cursor and keeps it moving on live events', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'holo-sync-'));
     dirs.push(dir);
