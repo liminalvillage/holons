@@ -247,6 +247,7 @@ export {
   openKeyBackup,
   pubkeyOfSecret,
   sealKeyBackup,
+  secretHexOf,
   type BackupPasswordProblem,
   type KeyBackup,
 } from './keyexport.js';
