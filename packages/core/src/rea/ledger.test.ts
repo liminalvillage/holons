@@ -87,9 +87,9 @@ describe('planLedger: quests', () => {
     expect(done.upserts).toEqual([]);
   });
 
-  it('treats the events lens like quests', () => {
+  it('reads events from quests only: the retired events lens records nothing', () => {
     const plan = planLedger(ctx({ lens: 'events', key: 'q1', next: quest }));
-    expect(kinds(plan)).toContain('quest:initiated');
+    expect(plan.upserts).toEqual([]);
   });
 
   it('skips members without an id and dedupes repeats', () => {

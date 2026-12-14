@@ -11,7 +11,7 @@
 // navigating.
 
 import { JOIN_PAGES, joinPageOf, type JoinPage } from "@holons/core/onboarding";
-import { TABS, type TabId } from "./stores";
+import { TABS, TAB_ALIASES, type TabId } from "./stores";
 
 const TAB_IDS = new Set<string>(TABS.map((t) => t.id));
 
@@ -31,17 +31,7 @@ export type PageSegment = JoinPage;
  */
 export const CHOOSE = "choose";
 
-/**
- * Other words a link may use for a tab: `/lists` opens Checklists, `/quests`
- * opens Tasks, `/need` (or `/needs`) opens Needs & Offers. Read on the way
- * in only — the address bar always shows the tab's own id.
- */
-export const TAB_ALIASES: Readonly<Record<string, TabId>> = {
-  lists: "checklists",
-  quests: "tasks",
-  need: "offers",
-  needs: "offers",
-};
+export { TAB_ALIASES };
 
 /** A pathname's segments, decoded, without empty entries. */
 function segmentsOf(pathname: string): string[] {

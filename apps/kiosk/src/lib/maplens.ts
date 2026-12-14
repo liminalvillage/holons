@@ -28,7 +28,6 @@ export const LENSES = [
   { id: "currencies", color: "#e91e63" },
   { id: "people", color: "#607d8b" },
   { id: "holons", color: "#ff5722" },
-  { id: "events", color: "#fbc02d" },
   { id: "library", color: "#00bcd4" },
   { id: "roles", color: "#795548" },
   { id: "announcements", color: "#ffc107" },
@@ -409,7 +408,6 @@ const HEADLINE_FIELD: Partial<
   currencies: "name",
   people: "name",
   holons: "name",
-  events: "title",
   // A library thing is keyed BY its name — `addItem(db, holon, name)` — so
   // the line someone types becomes the record's id, not a field beside it.
   library: "id",
@@ -438,7 +436,6 @@ export function canAddToCell(lens: LensId): boolean {
  * thing that isn't given a kind is simply "other".
  */
 export function lensScaffold(lens: LensId): Record<string, unknown> {
-  if (lens === "events") return { type: "event" };
   if (lens === "library") return { type: "other" };
   if (lens === "checklists") return { type: "checklist", items: [] };
   return {};

@@ -243,6 +243,6 @@ export async function leave(hub: string): Promise<boolean> {
   const signer = sessionSigner();
   if (!signer) return false;
   const hs = await getHolosphere();
-  leaveHolon(hs, hub, signer, opts());
+  await leaveHolon(hs, hub, signer, opts());
   return true;
 }

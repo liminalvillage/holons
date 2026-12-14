@@ -24,7 +24,6 @@
 		{ value: "offers", label: "Offers", icon: "fa-gift" },
 		{ value: "communities", label: "Communities", icon: "fa-users" },
 		{ value: "organizations", label: "Organizations", icon: "fa-building" },
-		{ value: "events", label: "Events", icon: "fa-calendar" },
 		{ value: "users", label: "People", icon: "fa-user" },
 		{ value: "settings", label: "Settings", icon: "fa-cog" },
 		{ value: "expenses", label: "Expenses", icon: "fa-money-bill" },
@@ -541,7 +540,7 @@
 					}
 				} else {
 					// Show available lenses for this holon
-					const knownLenses = ['quests', 'users', 'settings', 'offers', 'expenses', 'events', 'communities'];
+					const knownLenses = ['quests', 'users', 'settings', 'offers', 'expenses', 'communities'];
 					for (const lensName of knownLenses) {
 						rootData[lensName] = { _type: 'lens', _name: lensName };
 					}

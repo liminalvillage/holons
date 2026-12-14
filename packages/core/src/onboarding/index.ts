@@ -26,7 +26,7 @@
 
 import type { HoloSphere } from 'holosphere';
 import { writeAcceptance } from '../holosphere/authority.js';
-import type { NostrSigner } from '../holosphere/signers.js';
+import type { AnySigner, NostrSigner } from '../holosphere/signers.js';
 import { approveJoin, type JoinRequest } from '../holons/index.js';
 import {
   JOIN_REQUESTS_LENS,
@@ -172,7 +172,7 @@ export async function listOnboarding(hs: HoloSphere, holon: string): Promise<Onb
 
 export interface OnboardingRunOptions {
   /** The holon's ambassador signer: without it a finished onboarding waits to be linked. */
-  signer?: NostrSigner | null;
+  signer?: AnySigner | null;
   appName?: string;
   /** Deal the current step's cards when this instance's key counts in the person's holon (default true). */
   deal?: boolean;

@@ -357,6 +357,7 @@ describe("GET /api/front/<holon>", () => {
 describe("deployedHolosphere", () => {
   it("reads enforced, whatever the environment says, and holds no write hooks", () => {
     const hs = deployedHolosphere({
+      HOLONS_APP: "HolonsDebug",
       HOLOSPHERE_ENFORCE: "off",
       HOLOSPHERE_RELAYS: "wss://relay.invalid",
     }) as unknown as {

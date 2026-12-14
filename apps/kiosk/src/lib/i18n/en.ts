@@ -2256,7 +2256,8 @@ export const en = {
   "pot.copied": "Copied",
   "pot.posted": "Root posted; it applies after the challenge window.",
   // Onboarding into a holon
-  "onb.title": "Onboarding into {holon}",
+  "onb.eyebrow": "Onboarding",
+  "onb.progress": "Step {n} of {m}",
   "onb.intro":
     "Walk these steps; your key is linked to {holon} once you finish.",
   "onb.loginFirst": "Log in to see where you stand with this {@holon}.",

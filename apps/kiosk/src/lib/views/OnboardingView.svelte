@@ -10,6 +10,10 @@
   // $lib/onboarding) — this view re-reads every few seconds while they
   // walk, so its moves show without a reload.
   //
+  // It reads as the third page of joining, after the holon's front page and
+  // the walk: the same reading face and paper, and the steps as a strand
+  // (OnboardingSteps) whose hue where they stand tints the page.
+  //
   // It is not a tab: while the key is not linked it IS the board (core's
   // joinGate, the layout's `joinPage`), and once linked the board opens.
   // Asking happens on the walk (`/apply`), never here: a person who has not
@@ -24,6 +28,7 @@
   import { askedFor, type ReadiedRequest } from "$lib/hubmembers";
   import { hrefForPage } from "$lib/tabroute";
   import Icon from "$lib/components/Icon.svelte";
+  import Identicon from "$lib/components/Identicon.svelte";
   import { sessionKeyPub } from "$lib/sessionKey";
   import {
     fieldLabel,
@@ -31,6 +36,7 @@
     myOnboarding,
     previewSteps,
     saveMyProfile,
+    stepHue,
     tickCard,
     type MyOnboarding,
     type OnboardingCardView,
@@ -119,6 +125,10 @@
   onDestroy(() => timer && clearInterval(timer));
 
   $: holonLabel = $holonName || $holonId || "";
+
+  // Where they stand on the strand: the page takes that step's hue.
+  $: walk = $isLoggedIn && mine?.state === "walking" ? mine.view.steps : [];
+  $: at = walk.findIndex((s) => s.state === "current");
 
   // What follows a request just sent: the holon's steps, where somebody
   // walks newcomers through them (core `onboardingRuns` — a holon with no
@@ -240,18 +250,36 @@
   }
 </script>
 
-<div class="onboarding">
-  <div class="head">
-    <h2>{$t("onb.title", { holon: holonLabel })}</h2>
-  </div>
-  <div class="scrollarea">
+<div class="onboarding" style:--g={at >= 0 ? stepHue(at) : null}>
+  <header class="hero">
+    <p class="eyebrow">
+      {#if $holonId}<Identicon class="mark" seed={$holonId} />{/if}
+      <span>{$t("onb.eyebrow")}</span>
+    </p>
+    <h1 class="name">{holonLabel}</h1>
+    {#if walk.length}
+      <p class="lede">{$t("onb.intro", { holon: holonLabel })}</p>
+      <div class="progress" aria-hidden="true">
+        {#each walk as s, i (s.id)}
+          <span class="seg {s.state}" style:--g={stepHue(i)}></span>
+        {/each}
+      </div>
+      {#if at >= 0}
+        <p class="meta">
+          {$t("onb.progress", { n: at + 1, m: walk.length })}
+        </p>
+      {/if}
+    {/if}
+  </header>
+
+  <div class="body">
     {#if dnaBanner && $isLoggedIn}
-      <div class="banner" role="status">
-        <span class="banner__ico" aria-hidden="true"
+      <div class="notice" role="status">
+        <span class="notice__ico" aria-hidden="true"
           ><Icon name="warning" /></span
         >
-        <div class="banner__text">
-          <p class="banner__title">
+        <div class="notice__text">
+          <p class="notice__title">
             {$t(dnaBanner === "missing" ? "onb.dnaMissing" : "front.blocked")}
           </p>
           <p>
@@ -263,47 +291,60 @@
             )}
           </p>
         </div>
-        <a class="cta" href={applyHref}>{$t("onb.dnaReview")}</a>
+        <a class="cta warn" href={applyHref}>{$t("onb.dnaReview")}</a>
       </div>
     {/if}
     {#if !$isLoggedIn || mine?.state === "nokey"}
-      <p class="state">
-        {$t("onb.loginFirst")}
-        <br /><button
-          class="cta"
-          type="button"
-          on:click={() => loginOpen.set(true)}>{$t("onb.login")}</button
+      <section class="state">
+        <span class="state__ico" aria-hidden="true"><Icon name="key" /></span>
+        <p>{$t("onb.loginFirst")}</p>
+        <button class="cta" type="button" on:click={() => loginOpen.set(true)}
+          >{$t("onb.login")}</button
         >
-      </p>
+      </section>
     {:else if !mine}
-      <p class="state">{$t("onb.loading")}</p>
+      <div class="skeleton" aria-busy="true" aria-label={$t("onb.loading")}>
+        <span class="sk sk--a"></span>
+        <span class="sk sk--b"></span>
+        <span class="sk sk--b"></span>
+      </div>
     {:else if mine.state === "linked"}
-      <p class="state">{$t("onb.linked", { holon: holonLabel })}</p>
+      <section class="state" role="status">
+        <span class="state__ico lit" aria-hidden="true"
+          ><Icon name="party" /></span
+        >
+        <p>{$t("onb.linked", { holon: holonLabel })}</p>
+      </section>
     {:else if mine.state === "declined" || declined}
-      <p class="state">
-        {$t("onb.declined", { holon: holonLabel })}
-        <br /><a class="cta" href={applyHref}>{$t("onb.askAgain")}</a>
-      </p>
+      <section class="state">
+        <span class="state__ico" aria-hidden="true"><Icon name="block" /></span>
+        <p>{$t("onb.declined", { holon: holonLabel })}</p>
+        <a class="cta" href={applyHref}>{$t("onb.askAgain")}</a>
+      </section>
     {:else if mine.state === "none" || mine.state === "off"}
       {#if asking && !dnaBanner}
-        <div class="sent" role="status">
-          <span class="sent__ico" aria-hidden="true"><Icon name="send" /></span>
+        <section class="state" role="status">
+          <span class="state__ico lit" aria-hidden="true"
+            ><Icon name="send" /></span
+          >
           <p>{$t(askedSteps.length ? "walk.sent" : "walk.sentNone")}</p>
-        </div>
+        </section>
         {#if askedSteps.length}
           <OnboardingSteps steps={askedSteps} />
         {/if}
       {:else if !asking}
-        <p class="state">
-          {$t("onb.notAsked", { holon: holonLabel })}
-          <br /><a class="cta" href={applyHref}>{$t("front.apply")}</a>
-        </p>
+        <section class="state">
+          <span class="state__ico" aria-hidden="true"><Icon name="dna" /></span>
+          <p>{$t("onb.notAsked", { holon: holonLabel })}</p>
+          <a class="cta" href={applyHref}>{$t("front.apply")}</a>
+        </section>
       {/if}
     {:else}
-      <p class="intro">{$t("onb.intro", { holon: holonLabel })}</p>
       <OnboardingSteps steps={mine.view.steps} let:card>
         {#if card.confirm === "admin"}
-          <p class="hint">{$t("onb.ambassadorTicks")}</p>
+          <p class="hint">
+            <Icon name="hourglass" /><span>{$t("onb.ambassadorTicks")}</span>
+          </p>
         {:else if card.confirm === "profile"}
           {#if mine.canTick}
             <form
@@ -312,9 +353,10 @@
             >
               {#each cardFields(card) as f (f.key)}
                 <label class:missing={card.missing?.includes(f.key)}>
-                  <span
-                    >{fieldLabel(f, $t)}{#if !f.required}
-                      <em>{$t("onb.optional")}</em>{/if}</span
+                  <span class="q"
+                    >{fieldLabel(f, $t)}{#if !f.required}{" "}<em
+                        >{$t("onb.optional")}</em
+                      >{/if}</span
                   >
                   {#if f.type === "longtext"}
                     <textarea
@@ -372,17 +414,22 @@
               >
             </form>
           {:else}
-            <p class="hint">{$t("onb.profileInTelegram")}</p>
+            <p class="hint">
+              <Icon name="chat" /><span>{$t("onb.profileInTelegram")}</span>
+            </p>
           {/if}
         {:else if mine.canTick}
           <button
             class="cta"
             type="button"
             disabled={busy}
-            on:click={() => tick(card)}>{$t("onb.tick")}</button
+            on:click={() => tick(card)}
+            ><Icon name="check" />{$t("onb.tick")}</button
           >
         {:else}
-          <p class="hint">{$t("onb.tickInTelegram")}</p>
+          <p class="hint">
+            <Icon name="chat" /><span>{$t("onb.tickInTelegram")}</span>
+          </p>
         {/if}
       </OnboardingSteps>
     {/if}
@@ -393,168 +440,361 @@
   .onboarding {
     flex: 1;
     min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--card);
+  }
+
+  /* ── Hero: whose onboarding this is, and how far along ── */
+  .hero {
+    text-align: center;
+    padding: clamp(2.4rem, 6vw, 4.6rem) clamp(1rem, 4vw, 3rem)
+      clamp(1.6rem, 3vw, 2.4rem);
+    background:
+      radial-gradient(
+        120% 90% at 50% 0%,
+        color-mix(in srgb, var(--g, var(--teal)) 14%, transparent),
+        transparent 70%
+      ),
+      var(--card);
+  }
+  .eyebrow {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: color-mix(in srgb, var(--g, var(--teal)) 30%, var(--ink-soft));
+  }
+  .eyebrow :global(.mark) {
+    font-size: 1.6rem;
+    color: var(--teal-ink);
+  }
+  .name {
+    margin: 0.8rem auto 0;
+    max-width: 20ch;
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: clamp(2.2rem, 1.5rem + 3vw, 3.8rem);
+    line-height: 1.05;
+    letter-spacing: 0.01em;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .lede {
+    margin: 1.1rem auto 0;
+    max-width: 34rem;
+    font-family: var(--font-serif);
+    font-size: clamp(1.08rem, 1rem + 0.35vw, 1.25rem);
+    line-height: 1.55;
+    color: var(--ink-soft);
+    text-wrap: pretty;
+  }
+  /* The strand at a glance: one segment per step, in its hue once walked. */
+  .progress {
+    margin: 1.5rem auto 0;
+    max-width: 22rem;
+    display: flex;
+    gap: 4px;
+  }
+  .seg {
+    flex: 1;
+    height: 6px;
+    border-radius: 6px;
+    background: var(--line);
+  }
+  .seg.done,
+  .seg.current {
+    background: var(--g, var(--teal));
+  }
+  .seg.current {
+    box-shadow:
+      0 0 0 2px var(--card),
+      0 0 0 3.5px var(--ink-soft);
+  }
+  .meta {
+    margin: 0.75rem 0 0;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .body {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 0.6rem clamp(1rem, 4vw, 2rem) 3rem;
+    box-sizing: border-box;
+    animation: kiosk-fade 0.35s ease both;
+  }
+
+  /* ── One thing to say, one thing to do ── */
+  .state {
+    margin: 0 auto;
+    max-width: 30rem;
+    padding: 0.8rem 0 2rem;
     display: flex;
     flex-direction: column;
-  }
-  .head {
-    flex: 0 0 auto;
-    padding: 0.8rem 1.4rem 0.6rem;
+    align-items: center;
+    gap: 0.9rem;
     text-align: center;
   }
-  .head h2 {
+  .state p {
     margin: 0;
-    font-size: 1.45rem;
-    font-weight: 700;
+    font-family: var(--font-serif);
+    font-size: 1.3rem;
+    line-height: 1.4;
     color: var(--ink);
+    text-wrap: balance;
   }
-  .scrollarea {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0.2rem 1.4rem 1.2rem;
-    max-width: 44rem;
-    width: 100%;
-    margin: 0 auto;
-    box-sizing: border-box;
-  }
-  .state,
-  .intro {
-    text-align: center;
+  .state__ico {
+    width: 3.2rem;
+    height: 3.2rem;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 1.4rem;
+    background: var(--paper);
     color: var(--ink-soft);
-    line-height: 1.5;
   }
+  .state__ico.lit {
+    background: var(--teal-wash);
+    color: var(--teal-ink);
+  }
+
+  .cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 48px;
+    box-sizing: border-box;
+    padding: 0 1.4rem;
+    border-radius: 999px;
+    background: var(--teal);
+    color: var(--on-teal);
+    font: inherit;
+    font-weight: 700;
+    text-decoration: none;
+    box-shadow: var(--shadow-soft);
+    transition:
+      background 0.2s ease,
+      transform 0.2s ease,
+      opacity 0.2s ease;
+  }
+  .cta:hover:not(:disabled) {
+    background: var(--teal-deep);
+  }
+  .cta:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .cta:focus-visible {
+    outline: 2px solid var(--teal-ink);
+    outline-offset: 2px;
+  }
+  .cta:disabled {
+    opacity: 0.45;
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+  .cta.warn {
+    background: var(--caution);
+    color: var(--card);
+  }
+  .cta.warn:hover {
+    background: color-mix(in srgb, var(--caution) 86%, var(--ink));
+  }
+
+  /* ── What a card says while it waits on someone else ── */
   .hint {
     margin: 0;
-    font-size: 0.9rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 12px;
+    background: var(--paper);
     color: var(--ink-soft);
+    font-size: 0.9rem;
+    line-height: 1.45;
   }
+  .hint :global(.icon) {
+    margin-top: 0.2em;
+  }
+
+  /* ── The profile a card asks for ── */
   .profile {
+    align-self: stretch;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    align-items: flex-start;
+    gap: 0.9rem;
+  }
+  .profile label {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.88rem;
+    color: var(--ink-soft);
   }
   .profile label em {
     font-style: normal;
-    opacity: 0.75;
+    opacity: 0.8;
   }
-  .profile label.missing span {
+  .profile label.missing .q {
     color: var(--ink);
     font-weight: 600;
   }
-  .profile label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.9rem;
-    color: var(--ink-soft);
-  }
-  .profile input,
+  .profile input:not([type="checkbox"]),
   .profile textarea,
   .profile select {
     font: inherit;
-    padding: 0.55rem 0.7rem;
-    border-radius: 10px;
-    border: 1px solid var(--ghost);
+    font-size: 1rem;
+    width: 100%;
+    min-height: 48px;
+    box-sizing: border-box;
+    padding: 0 0.9rem;
+    border-radius: 12px;
+    border: 1px solid var(--line);
     background: var(--paper);
     color: var(--ink);
+    transition: border-color 0.2s ease;
   }
-  .profile select {
-    min-height: 44px;
+  .profile textarea {
+    padding: 0.7rem 0.9rem;
+    min-height: 6rem;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .profile input:not([type="checkbox"]):focus-visible,
+  .profile textarea:focus-visible,
+  .profile select:focus-visible {
+    outline: 2px solid var(--teal-ink);
+    outline-offset: 1px;
+    border-color: transparent;
   }
   .picks {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 0.45rem;
   }
   .profile label.pick {
+    align-self: auto;
     flex-direction: row;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.5rem;
     min-height: 44px;
-    padding: 0 0.75rem;
+    padding: 0 0.95rem 0 0.8rem;
     border-radius: 999px;
-    border: 1px solid var(--ghost);
+    border: 1px solid var(--line);
+    background: var(--card);
     color: var(--ink);
     cursor: pointer;
+    transition:
+      border-color 0.2s ease,
+      background 0.2s ease;
+  }
+  .profile label.pick:has(input:checked) {
+    border-color: color-mix(in srgb, var(--teal) 45%, var(--line));
+    background: var(--teal-wash);
+  }
+  .profile label.pick:has(input:focus-visible) {
+    outline: 2px solid var(--teal-ink);
+    outline-offset: 2px;
   }
   .profile label.pick input {
-    padding: 0;
-    width: 1.1rem;
-    height: 1.1rem;
-  }
-  .cta {
-    align-self: flex-start;
-    min-height: 44px;
-    margin-top: 0.4rem;
-    padding: 0.5rem 1.1rem;
-    border-radius: 999px;
-    background: var(--teal);
-    color: var(--on-teal);
-    font-weight: 700;
-  }
-  .cta:disabled {
-    opacity: 0.55;
-  }
-  a.cta {
-    display: inline-flex;
-    align-items: center;
-    text-decoration: none;
-  }
-  .sent {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.6rem;
-    margin: 1rem 0 0.6rem;
-    text-align: center;
-  }
-  .sent p {
+    flex: 0 0 auto;
+    width: 1.15rem;
+    height: 1.15rem;
     margin: 0;
-    font-family: var(--font-serif);
-    font-size: 1.3rem;
-    color: var(--ink);
+    accent-color: var(--teal);
+    cursor: pointer;
   }
-  .sent__ico {
-    width: 3rem;
-    height: 3rem;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    font-size: 1.3rem;
-    background: var(--teal-wash);
-    color: var(--teal-ink);
-  }
-  .banner {
+
+  /* ── Their request no longer carries the DNA as it is ── */
+  .notice {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.6rem 0.9rem;
-    margin: 0.4rem 0 1rem;
-    padding: 0.9rem 1rem;
+    gap: 0.7rem 1rem;
+    margin: 0 0 1.6rem;
+    padding: 1rem 1.1rem;
     border-radius: 16px;
     background: color-mix(in srgb, var(--caution) 12%, var(--card));
     border: 1px solid color-mix(in srgb, var(--caution) 35%, var(--line));
   }
-  .banner__ico {
-    font-size: 1.3rem;
+  .notice__ico {
+    flex: 0 0 auto;
+    width: 2.6rem;
+    height: 2.6rem;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 1.2rem;
+    background: color-mix(in srgb, var(--caution) 16%, var(--card));
     color: var(--caution);
   }
-  .banner__text {
+  .notice__text {
     flex: 1 1 14rem;
     min-width: 0;
   }
-  .banner__text p {
+  .notice__text p {
     margin: 0;
     font-size: 0.92rem;
     line-height: 1.45;
     color: var(--ink-soft);
   }
-  .banner__text .banner__title {
-    font-weight: 700;
-    color: var(--ink);
+  .notice__text .notice__title {
     margin-bottom: 0.15rem;
+    font-family: var(--font-serif);
+    font-size: 1.15rem;
+    color: var(--ink);
   }
-  .banner .cta {
-    margin-top: 0;
+
+  /* ── Loading ── */
+  .skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding-top: 0.6rem;
+  }
+  .sk {
+    display: block;
+    border-radius: 16px;
+    background: var(--paper);
+    animation: sk-pulse 1.6s ease-in-out infinite;
+  }
+  .sk--a {
+    width: min(14rem, 60%);
+    height: 1.6rem;
+    border-radius: 10px;
+  }
+  .sk--b {
+    height: 5.5rem;
+  }
+  @keyframes sk-pulse {
+    50% {
+      opacity: 0.55;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .body,
+    .sk {
+      animation: none;
+    }
+    .cta,
+    .profile input,
+    .profile textarea,
+    .profile select,
+    .profile label.pick {
+      transition: none;
+    }
   }
 </style>

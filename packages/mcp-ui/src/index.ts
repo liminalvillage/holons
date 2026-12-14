@@ -19,42 +19,33 @@ try {
 loadDotenv({ path: resolve(REPO_ROOT, '.env'), quiet: true });
 loadDotenv({ quiet: true }); // also pick up cwd .env if present (no-op when absent)
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import http from 'http';
 import { createServer } from './server.js';
+import { createHttpHandler } from './http.js';
+import { oauthFromEnv } from './oauth/config.js';
 
 async function main() {
-  const server = await createServer();
   const portArg = process.argv.indexOf('--port');
   if (portArg !== -1 && process.argv[portArg + 1]) {
     const port = parseInt(process.argv[portArg + 1], 10);
-    let sseTransport: SSEServerTransport | undefined;
-    const httpServer = http.createServer(async (req, res) => {
-      if (req.method === 'GET' && req.url === '/sse') {
-        sseTransport = new SSEServerTransport('/messages', res);
-        await server.connect(sseTransport);
-      } else if (req.method === 'POST' && req.url === '/messages') {
-        if (sseTransport) {
-          let body = '';
-          req.on('data', (c) => (body += c));
-          req.on('end', async () => {
-            await sseTransport!.handlePostMessage(req, res, body);
-          });
-        } else {
-          res.writeHead(400);
-          res.end('No SSE connection');
-        }
+    const allowedHosts = (process.env.HOLONS_MCP_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+    const oauth = oauthFromEnv();
+    const trust = (process.env.HOLONS_MCP_TRUST_PROXY ?? '').trim();
+    const trustProxy = !trust ? undefined : trust === 'true' ? true : /^\d+$/.test(trust) ? Number(trust) : trust;
+    const httpServer = http.createServer(createHttpHandler(createServer, { allowedHosts, oauth: oauth ?? undefined, trustProxy }));
+    // Behind a reverse proxy, HOLONS_MCP_HOST=127.0.0.1 keeps the port off the network.
+    const host = (process.env.HOLONS_MCP_HOST ?? '').trim() || undefined;
+    httpServer.listen(port, host, () => {
+      if (oauth) {
+        console.error(`holons-mcp-ui listening on port ${port}: Streamable HTTP at ${new URL('/mcp', oauth.publicUrl).href}, OAuth on; each user signs with their own signer`);
       } else {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ name: 'holons-mcp-ui', version: '0.1.0' }));
+        console.error(`holons-mcp-ui listening on port ${port}: Streamable HTTP at /mcp, SSE at /sse`);
+        console.error('holons-mcp-ui: no authentication (set HOLONS_MCP_PUBLIC_URL for OAuth); whoever reaches this port acts with this server\'s key');
       }
-    });
-    httpServer.listen(port, () => {
-      console.error(`holons-mcp-ui listening on port ${port} (SSE)`);
     });
   } else {
     const transport = new StdioServerTransport();
-    await server.connect(transport);
+    await (await createServer()).connect(transport);
     console.error('holons-mcp-ui running on stdio');
   }
 }

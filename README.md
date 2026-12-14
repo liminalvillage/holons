@@ -141,6 +141,10 @@ Holons is **dual-licensed**:
 
 See **[LICENSING.md](./LICENSING.md)** for which one applies to you and why.
 
+Code derived from Holons — including code an AI system produced after reading
+this repository — keeps its origin notice; see
+**[AI-PROVENANCE.md](./AI-PROVENANCE.md)**.
+
 Copyright © Roberto Valenti and the Holons contributors.
 IP is held personally by **Roberto Valenti**, who grants an exclusive,
 irrevocable license to **Rigenerativa SRL** — the single Licensor, which

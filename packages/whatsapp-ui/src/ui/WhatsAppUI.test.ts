@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GroupHistories,
   HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
   MembershipSync,
   type ChatReply,
   type HostOutcome,
@@ -373,6 +374,38 @@ describe('WhatsAppUI — direct messages', () => {
     expect(t.sent[0].text).toMatch(/groups/);
   });
 
+  it('with personal holons, anyone gets the assistant on their own holon', async () => {
+    const personal = new HolosphereChatBindings(
+      memoryStore(),
+      'whatsapp',
+      undefined,
+      PERSONAL_HOLONS_LENS
+    );
+    const t = setup({ extra: { personal } });
+    await t.ui.handleMessage({
+      ...dm('555@lid', 'add a task: call the vet'),
+      pushName: 'Sam',
+    });
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    expect(t.agent.reply.mock.calls[0][0]).toMatchObject({
+      chatId: 'dm:555@lid',
+      holonId: 'holon_new1',
+      actor: { id: memberKey('555@lid'), name: 'Sam', isAdmin: true },
+      text: 'add a task: call the vet',
+    });
+    expect(t.sent).toHaveLength(1);
+    // The operator's console verbs still work; their plain words reach the assistant.
+    await t.ui.handleMessage(
+      dm('777@lid', 'groups', `${OPERATOR_PN}@s.whatsapp.net`)
+    );
+    expect(t.sent.at(-1)?.text).toMatch(/group/i);
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    await t.ui.handleMessage(
+      dm('777@lid', 'what is due today?', `${OPERATOR_PN}@s.whatsapp.net`)
+    );
+    expect(t.agent.reply).toHaveBeenCalledTimes(2);
+  });
+
   it('a phone-only private chat links the LID key, or makes no code', async () => {
     const store = memoryStore();
     const mapped = setup({
@@ -487,6 +520,63 @@ describe('WhatsAppUI — pictures', () => {
     expect(
       t.sent.map(s => (s.image ? `img:${s.caption ?? ''}` : 'text'))
     ).toEqual(['text', 'img:', 'img:QR']);
+  });
+
+  it('hosts a PDF sent with a request, or the one a request replies to, and hands its link to the agent', async () => {
+    const DOC = 'https://blossom.holons.io/abc.pdf';
+    const hostDocument = vi.fn(
+      async (): Promise<HostOutcome> => ({
+        ok: true,
+        url: DOC,
+        type: 'application/pdf',
+      })
+    );
+    const t = setup({ extra: { hostDocument } });
+    const pdf = { mimetype: 'application/pdf', fileName: 'quote.pdf' };
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'd1' },
+      message: {
+        documentMessage: {
+          ...pdf,
+          caption: `@${BOT_PN} keep this in the brain`,
+          contextInfo: mention,
+        },
+      },
+    });
+    await t.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'd2' },
+      message: {
+        extendedTextMessage: {
+          text: `@${BOT_PN} and this one`,
+          contextInfo: {
+            ...mention,
+            stanzaId: 'd0',
+            participant: ADA,
+            quotedMessage: { documentMessage: pdf },
+          },
+        },
+      },
+    });
+    expect(hostDocument).toHaveBeenCalledTimes(2);
+    expect(t.replies.map(r => [r.text, r.documents])).toEqual([
+      ['keep this in the brain', [{ url: DOC, name: 'quote.pdf' }]],
+      ['and this one', [{ url: DOC, name: 'quote.pdf' }]],
+    ]);
+    // Without a host for documents the member is told, not ignored.
+    const off = setup();
+    await off.ui.handleMessage({
+      key: { remoteJid: G1, participant: ADA, id: 'd3' },
+      message: {
+        documentMessage: {
+          ...pdf,
+          caption: `@${BOT_PN} keep this`,
+          contextInfo: mention,
+        },
+      },
+    });
+    expect(off.replies[0].documents).toEqual([
+      { failed: 'documents are not enabled on this bot' },
+    ]);
   });
 
   it('hosts a photo sent with a request and hands its URL to the agent', async () => {

@@ -24,13 +24,18 @@ import type { Telegraf } from 'telegraf';
 import type {
   ChatReply,
   InboundAudio,
+  InboundDocument,
   InboundPicture,
   QuotedContext,
   SandboxAgent,
   ToolSource,
   Transcriber,
 } from '@holons/chat-ui';
-import { MAX_CHAT_IMAGE_BYTES, resolveMediaServers } from '@holons/core/media';
+import {
+  MAX_CHAT_DOCUMENT_BYTES,
+  MAX_CHAT_IMAGE_BYTES,
+  resolveMediaServers,
+} from '@holons/core/media';
 import { signerFromSecretKey, type NostrSigner } from '@holons/core/holosphere';
 import { botKeys } from './custody.js';
 import { holonSecretKey, holonSigner } from './createHoloSphere.js';
@@ -197,10 +202,71 @@ export default class AIChat {
 
   private register(): void {
     (this.bot as any).on('message', (ctx: Ctx, next: () => Promise<void>) => {
+      this.report(ctx);
       if (!this.isForMe(ctx)) return next();
       this.enqueue(String(ctx.chat.id), () => this.handle(ctx));
       return undefined;
     });
+  }
+
+  /**
+   * Tell a listening extension (`ToolSource.observe`) what was said in a
+   * group, addressed to the bot or not. With Telegram's privacy mode on the
+   * bot only receives commands, mentions and replies to it; it hears the
+   * whole conversation when privacy mode is off or it is a group admin.
+   */
+  private report(ctx: Ctx): void {
+    const observe = this.tools?.observe;
+    if (!observe) return;
+    const type = ctx.chat?.type;
+    if (type !== 'group' && type !== 'supergroup') return;
+    const msg = ctx.message;
+    if (!msg || ctx.from?.is_bot) return;
+    const text = typeof msg.text === 'string' ? msg.text : msg.caption;
+    if (typeof text !== 'string' || !text.trim() || /^\//.test(text.trim()))
+      return;
+    try {
+      observe({
+        platform: 'telegram',
+        chatId: String(ctx.chat.id),
+        holonId: String(ctx.chat.id),
+        text,
+        senderName: ctx.from?.first_name ?? ctx.from?.username,
+        at: msg.date ? msg.date * 1000 : this.now(),
+      });
+    } catch {
+      /* an observer never breaks the chat */
+    }
+  }
+
+  /**
+   * Private chats: the assistant answers everything, always — on the
+   * person's personal holon (the private chat's id is their Telegram id).
+   * Registered LAST (after every module), so only a message no flow claimed
+   * reaches it: scenes, onboarding answers and waiting inputs keep theirs.
+   */
+  registerPrivate(): void {
+    if (!this.agent) return;
+    (this.bot as any).on('message', (ctx: Ctx, next: () => Promise<void>) => {
+      if (!this.isPrivateForMe(ctx)) return next();
+      this.enqueue(String(ctx.chat.id), () => this.handle(ctx));
+      return undefined;
+    });
+  }
+
+  /** A private message in plain words (or a voice note), outside any scene. */
+  isPrivateForMe(ctx: Ctx): boolean {
+    if (ctx.chat?.type !== 'private') return false;
+    if (ctx.scene?.current) return false;
+    const msg = ctx.message;
+    if (!msg || ctx.from?.is_bot) return false;
+    if (typeof msg.text === 'string')
+      return msg.text.trim() !== '' && !/^\//.test(msg.text.trim());
+    return Boolean(
+      msg.voice ||
+        msg.audio ||
+        /^application\/pdf\b/i.test(msg.document?.mime_type ?? '')
+    );
   }
 
   /** A group message addressed to the bot, not a command, outside any scene. */
@@ -230,8 +296,14 @@ export default class AIChat {
   async handle(ctx: Ctx): Promise<void> {
     const holonId = String(ctx.chat.id);
     const msg = ctx.message;
+    // A private chat is the person's own holon: free, theirs to change.
+    const isPrivate = ctx.chat.type === 'private';
 
-    if (this.premium && !(await this.premium.gate.allowed(holonId))) {
+    if (
+      !isPrivate &&
+      this.premium &&
+      !(await this.premium.gate.allowed(holonId))
+    ) {
       const last = this.offered.get(holonId);
       if (last !== undefined && this.now() - last < OFFER_WINDOW_MS) return;
       this.offered.set(holonId, this.now());
@@ -258,10 +330,11 @@ export default class AIChat {
       text = own.transcript;
     }
     const pictures = await this.inboundPictures(ctx);
+    const documents = await this.inboundDocuments(ctx);
     const quoted = this.quoted(ctx);
     if (!text && (audio.length || quoted?.text))
       text = (await loadChatUi()).WORDLESS_REPLY_TEXT;
-    if (!text && !pictures.length) {
+    if (!text && !pictures.length && !documents.length) {
       await this.reply(ctx, {
         text: (await loadChatUi()).BARE_MENTION_REPLY,
         images: [],
@@ -272,20 +345,22 @@ export default class AIChat {
     const reply = await this.agent!.reply({
       chatId: holonId,
       holonId,
-      holonName: ctx.chat.title,
+      holonName: isPrivate ? 'your personal holon' : ctx.chat.title,
       actor: {
         id: actorId,
         name:
           [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' ') ||
           ctx.from.username ||
           undefined,
-        isAdmin: await this.isAdmin(ctx, holonId, ctx.from.id),
+        isAdmin: isPrivate || (await this.isAdmin(ctx, holonId, ctx.from.id)),
       },
       text,
       ...(pictures.length ? { pictures } : {}),
+      ...(documents.length ? { documents } : {}),
       ...(audio.length ? { audio } : {}),
       ...(quoted ? { quoted } : {}),
-      stillMember: () => this.stillMember(ctx, holonId, ctx.from.id),
+      stillMember: async () =>
+        isPrivate || this.stillMember(ctx, holonId, ctx.from.id),
     });
     await this.reply(ctx, reply);
   }
@@ -347,6 +422,43 @@ export default class AIChat {
     const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** The PDF sent with the message, or the one it replies to — hosted. */
+  private async inboundDocuments(ctx: Ctx): Promise<InboundDocument[]> {
+    const isPdf = (d: any) => /^application\/pdf\b/i.test(d?.mime_type ?? '');
+    const own = ctx.message?.document;
+    const replied = ctx.message?.reply_to_message?.document;
+    const doc = isPdf(own) ? own : isPdf(replied) ? replied : null;
+    if (!doc) return [];
+    const signer = holonSigner();
+    if (!signer || !this.servers.length)
+      return [{ failed: 'documents are not enabled on this bot' }];
+    if ((doc.file_size ?? 0) > MAX_CHAT_DOCUMENT_BYTES)
+      return [{ failed: 'the document is too large' }];
+    try {
+      const bytes = await this.bytesOf(ctx, doc.file_id);
+      const hosted = await chatUi!.hostInboundDocument(bytes, {
+        signer,
+        servers: this.servers,
+      });
+      if (hosted.ok)
+        return [
+          { url: hosted.url, ...(doc.file_name ? { name: doc.file_name } : {}) },
+        ];
+      return [
+        {
+          failed:
+            hosted.reason === 'not-a-document'
+              ? 'only PDF documents can be kept'
+              : hosted.reason === 'too-large'
+                ? 'the document is too large'
+                : 'the media server did not take it',
+        },
+      ];
+    } catch {
+      return [{ failed: 'it could not be downloaded' }];
+    }
   }
 
   /** The photo sent with the message, or the one it replies to — hosted. */

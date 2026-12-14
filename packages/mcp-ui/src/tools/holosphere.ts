@@ -3,6 +3,7 @@ import { readHolonSettings } from '@holons/core/settings';
 import { z } from 'zod';
 import type { ToolDeps } from './index.js';
 import { namesFor } from './names.js';
+import { isEventQuest } from '@holons/core/tasks';
 
 /**
  * Strip Nostr metadata that is noisy in tool output.
@@ -61,7 +62,7 @@ export function registerHolosphereTools(server: McpServer, deps: ToolDeps): void
   // 2. Get all items from a lens.
   server.tool(
     'lens_get_all',
-    'Get all items from a holon lens (quests, events, offers, shopping, roles, announcements, etc.)',
+    'Get all items from a holon lens (quests — tasks AND events, by `type` —, offers, shopping, roles, announcements, etc.)',
     {
       holon: z.string().describe('Holon ID'),
       lens: z.string().describe('Lens/category to read'),
@@ -172,13 +173,16 @@ export function registerHolosphereTools(server: McpServer, deps: ToolDeps): void
     },
     async ({ holon }) => {
       const h = await deps.getHoloSphere();
-      const [settings, users, quests, events, roles] = await Promise.all([
+      const [settings, users, quests, roles] = await Promise.all([
         readHolonSettings(h as never, holon).catch(() => null),
         h.getAll(holon, 'users').catch(() => []),
         h.getAll(holon, 'quests').catch(() => []),
-        h.getAll(holon, 'events').catch(() => []),
         h.getAll(holon, 'roles').catch(() => []),
       ]);
+      // Events are quests of type 'event' on the shared quests lens.
+      const events = (Array.isArray(quests) ? quests : []).filter(
+        (q) => q && !(q as { _deleted?: boolean })._deleted && isEventQuest(q)
+      );
       const s = settings ?? {};
       const names = await namesFor(h, holon, [holon]);
 
@@ -196,7 +200,7 @@ export function registerHolosphereTools(server: McpServer, deps: ToolDeps): void
                 counts: {
                   users: Array.isArray(users) ? users.length : 0,
                   quests: Array.isArray(quests) ? quests.length : 0,
-                  events: Array.isArray(events) ? events.length : 0,
+                  events: events.length,
                   roles: Array.isArray(roles) ? roles.length : 0,
                 },
               },
@@ -219,13 +223,13 @@ export function registerHolosphereTools(server: McpServer, deps: ToolDeps): void
       lenses: z
         .array(z.string())
         .optional()
-        .describe('Lenses to search (default: quests, events, offers, announcements)'),
+        .describe('Lenses to search (default: quests, offers, announcements; events are quests of type event)'),
     },
     async ({ holon, query, lenses }) => {
       const h = await deps.getHoloSphere();
       const searchLenses = lenses && lenses.length
         ? lenses
-        : ['quests', 'events', 'offers', 'announcements'];
+        : ['quests', 'offers', 'announcements'];
       const q = query.toLowerCase();
       const perLens = await Promise.all(
         searchLenses.map(async (lens) => {

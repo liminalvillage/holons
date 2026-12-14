@@ -2306,7 +2306,8 @@ export const it: Record<MessageKey, Msg> = {
   "pot.copied": "Copiato",
   "pot.posted": "Radice pubblicata; vale dopo la finestra di contestazione.",
   // Onboarding into a holon
-  "onb.title": "Accoglienza in {holon}",
+  "onb.eyebrow": "Accoglienza",
+  "onb.progress": "Passo {n} di {m}",
   "onb.intro":
     "Percorri questi passi; la tua chiave viene collegata a {holon} quando hai finito.",
   "onb.loginFirst":

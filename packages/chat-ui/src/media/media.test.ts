@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { blobHash } from '@holons/core/media';
 import { JPEG_BYTES, PNG_BYTES } from '../testing.js';
-import { hostInboundImage } from './inbound.js';
+import { hostInboundDocument, hostInboundImage } from './inbound.js';
 import { resolveReply, resolveReplyImage } from './resolve.js';
 import { TurnMedia } from './turnMedia.js';
 import { runChatUiTool } from './uiTools.js';
@@ -265,5 +265,47 @@ describe('hostInboundImage', () => {
       ok: false,
       reason: 'no-signer',
     });
+  });
+});
+
+describe('hostInboundDocument', () => {
+  const signer = signerFromSecretKey('1'.repeat(64));
+  const PDF_BYTES = new TextEncoder().encode(
+    '%PDF-1.7\n1 0 obj\n<<>>\nendobj\n'
+  );
+
+  it('uploads a PDF to Blossom and refuses anything else', async () => {
+    const hash = blobHash(PDF_BYTES);
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>)['Content-Type']).toBe(
+        'application/pdf'
+      );
+      return new Response(
+        JSON.stringify({
+          url: `https://blossom.holons.io/${hash}.pdf`,
+          sha256: hash,
+          size: PDF_BYTES.length,
+          type: 'application/pdf',
+        })
+      );
+    });
+    expect(
+      await hostInboundDocument(PDF_BYTES, {
+        signer,
+        servers: [SERVERS],
+        fetch: fetchMock as unknown as typeof fetch,
+      })
+    ).toEqual({
+      ok: true,
+      url: `https://blossom.holons.io/${hash}.pdf`,
+      type: 'application/pdf',
+    });
+    expect(
+      await hostInboundDocument(new TextEncoder().encode('MZ not a pdf'), {
+        signer,
+        fetch: fetchMock as unknown as typeof fetch,
+      })
+    ).toEqual({ ok: false, reason: 'not-a-document' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

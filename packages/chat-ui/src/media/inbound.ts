@@ -9,9 +9,11 @@
  */
 import {
   checkChatAudio,
+  checkChatDocument,
   checkChatImage,
   uploadBlob,
   MAX_CHAT_AUDIO_BYTES,
+  MAX_CHAT_DOCUMENT_BYTES,
   MAX_CHAT_IMAGE_BYTES,
 } from '@holons/core/media';
 import type { NostrSigner } from '@holons/core/holosphere';
@@ -45,6 +47,17 @@ export async function hostInboundAudio(
 ): Promise<HostOutcome> {
   const c = checkChatAudio(bytes, {
     maxBytes: opts.maxBytes ?? MAX_CHAT_AUDIO_BYTES,
+  });
+  return c.ok ? upload(bytes, c.type, opts) : { ok: false, reason: c.reason };
+}
+
+/** A document (a PDF), hosted so the agent can put its link on a record or hand it to a tool. */
+export async function hostInboundDocument(
+  bytes: Uint8Array,
+  opts: HostImageOptions
+): Promise<HostOutcome> {
+  const c = checkChatDocument(bytes, {
+    maxBytes: opts.maxBytes ?? MAX_CHAT_DOCUMENT_BYTES,
   });
   return c.ok ? upload(bytes, c.type, opts) : { ok: false, reason: c.reason };
 }

@@ -18,6 +18,7 @@ export {
   BARE_MENTION_REPLY,
   BARE_MENTION_TEXT,
   type InboundAudio,
+  type InboundDocument,
   type InboundPicture,
   type QuotedContext,
   type ReplyInput,
@@ -39,6 +40,7 @@ export {
 export {
   createInProcessToolSource,
   type ToolCallOutcome,
+  type HeardInChat,
   type ToolSource,
 } from './toolSource.js';
 export {
@@ -59,14 +61,21 @@ export {
   type RecentChatterOptions,
 } from './recent.js';
 export type { HoloStore, Log, SandboxActor } from './types.js';
-export { HolosphereChatBindings, type ChatBindingStore } from './bindings.js';
+export {
+  HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
+  type ChatBindingStore,
+} from './bindings.js';
 export {
   ChatSandbox,
   isDirectCommand,
+  isOperatorCommand,
+  privateChatId,
   isLinkCodeCommand,
   isLoginCommand,
   leavers,
   type DirectTurn,
+  type PrivateTurn,
   type ChatSandboxDeps,
   type GroupTurn,
   type KnownChat,
@@ -146,6 +155,7 @@ export {
 } from './media/vision.js';
 export {
   hostInboundAudio,
+  hostInboundDocument,
   hostInboundImage,
   type HostImageOptions,
   type HostOutcome,

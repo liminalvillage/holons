@@ -40,7 +40,6 @@ await hs.setSchema('quests', questsSchema);
 | [`library`](library.json) | per-item `id` | `id`, `type`, `category` | |
 | [`roles`](roles.json) | slugified `id` | `id`, `title` | |
 | [`tags`](tags.json) | tag name | `id`, `content` | |
-| [`events`](events.json) | per-event `id` | `id`, `title`, `type` | Quest subtype (`type: "event"`). Distinct lens from `quests` in the bot. |
 | [`rea_events`](rea_events.json) | per-event `id` | `id`, `timestamp` | Intentionally loose — UIs add fields freely. |
 | [`appreciations`](appreciations.json) | `Date.now().toString()` | `id`, `from`, `to`, `amount`, `date` | |
 | [`settings`](settings.json) | singleton (holonId) | `id`, `name` | |

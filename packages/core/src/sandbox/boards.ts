@@ -3,11 +3,25 @@
 //
 // What a chat bot's rendered boards show — the WhatsApp/Signal counterpart
 // of the Telegram bot's task wall, calendar and roles images. Which records
-// count as open tasks, upcoming events or held roles is decided here (on
-// top of `questKind`); the chat UI only draws the rows.
+// count as open tasks or upcoming events is core's placement rule
+// (`tasks/placement.ts`, the same one the kiosk and web walls use); this
+// module only turns it into rows, and the chat UI only draws them.
 
-import { isAgendaQuest, isTaskQuest } from '../tasks/kind.js';
-import { isRecurring, questOccurrences } from '../tasks/recurrence.js';
+import { parseInstant, zonedWallClock } from '../datetime/index.js';
+import { isZonedValue } from '../tasks/schedule.js';
+import { questKind } from '../tasks/kind.js';
+import { agendaEntries, taskWallPlacement } from '../tasks/placement.js';
+import type { Quest } from '../tasks/types.js';
+
+/**
+ * When a board is drawn: the instant, and the timezone the group reads its
+ * clock in (the process's own when absent). Stored times are UTC instants;
+ * a board shows them on that wall clock.
+ */
+export interface BoardClock {
+  now: Date;
+  timeZone?: string;
+}
 
 export interface BoardPerson {
   id?: string;
@@ -19,13 +33,16 @@ export interface TaskRow {
   title: string;
   status: string;
   people: string[];
+  /** Naive local start/due on the board's wall clock (a bare date when all-day). */
   due?: string;
+  /** A task, or an event still to come — the wall carries both (core placement). */
+  kind: 'task' | 'event';
 }
 
 export interface EventRow {
   id: string;
   title: string;
-  /** Naive local ISO start, as stored. */
+  /** Naive local start on the board's wall clock (a bare date when all-day). */
   when: string;
   location?: string;
   people: number;
@@ -36,9 +53,6 @@ export interface RoleRow {
   title: string;
   holders: string[];
 }
-
-/** Statuses that take a task off the board. */
-const CLOSED = new Set(['completed', 'cancelled', 'canceled', 'stopped', 'done', 'archived']);
 
 function rec(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -65,53 +79,73 @@ function alive(r: Record<string, unknown>): boolean {
   return r._deleted !== true && Boolean(str(r.title));
 }
 
-/** Open tasks, oldest first (orderIndex wins when set), capped. */
-export function taskBoard(items: unknown[], limit = 15): { rows: TaskRow[]; more: number } {
-  const open = (Array.isArray(items) ? items : [])
-    .map(rec)
-    .filter((r): r is Record<string, unknown> => !!r && alive(r) && isTaskQuest(r))
-    .filter((r) => !CLOSED.has(str(r.status).toLowerCase()));
+/**
+ * A stored start, read on the board's wall clock. Bare dates and zone-less
+ * wall-clock times stay as written; only a real instant is converted.
+ */
+export function boardWhen(stored: string, timeZone?: string): string {
+  if (!/T\d\d:/.test(stored)) return stored.slice(0, 10);
+  if (!isZonedValue(stored)) return stored.slice(0, 16);
+  const d = parseInstant(stored);
+  return d ? zonedWallClock(d, timeZone).slice(0, 16) : stored;
+}
+
+/**
+ * The task wall, as core places it ({@link taskWallPlacement}): open tasks,
+ * plus events still to come (today's stay until the day is over), a
+ * recurring series once under its next open repeat. Ordered like the wall:
+ * `orderIndex` first, then oldest.
+ */
+export function taskBoard(
+  items: unknown[],
+  clock: BoardClock,
+  limit = 15
+): { rows: TaskRow[]; more: number } {
+  const open: Array<{ r: Record<string, unknown>; due: string }> = [];
+  for (const r of (Array.isArray(items) ? items : []).map(rec)) {
+    if (!r || !alive(r)) continue;
+    const place = taskWallPlacement(r as Quest, clock.now, clock.timeZone);
+    if (!place) continue;
+    const stored = place.occurrence?.when ?? (place.due ? str(r.when) : '');
+    open.push({ r, due: stored ? boardWhen(stored, clock.timeZone) : '' });
+  }
   open.sort((a, b) => {
-    const oa = typeof a.orderIndex === 'number' ? a.orderIndex : Number.POSITIVE_INFINITY;
-    const ob = typeof b.orderIndex === 'number' ? b.orderIndex : Number.POSITIVE_INFINITY;
+    const oa = typeof a.r.orderIndex === 'number' ? a.r.orderIndex : Number.POSITIVE_INFINITY;
+    const ob = typeof b.r.orderIndex === 'number' ? b.r.orderIndex : Number.POSITIVE_INFINITY;
     if (oa !== ob) return oa - ob;
-    return str(a.created).localeCompare(str(b.created));
+    return str(a.r.created).localeCompare(str(b.r.created));
   });
-  const rows = open.slice(0, limit).map((r) => ({
+  const rows = open.slice(0, limit).map(({ r, due }) => ({
     id: str(r.id),
     title: str(r.title),
     status: str(r.status) || 'ongoing',
     people: people(r.participants),
-    ...(str(r.when) ? { due: str(r.when) } : {}),
+    kind: questKind(r) === 'event' ? ('event' as const) : ('task' as const),
+    ...(due ? { due } : {}),
   }));
   return { rows, more: Math.max(0, open.length - rows.length) };
 }
 
 /**
- * Dated tasks and events from `now` (naive local ISO, same clock as the
- * stored `when`) for `days` days, soonest first. A recurring quest shows
- * once per repeat still to do in the window (core's read-side expansion,
- * `questOccurrences`) — never only at the date its series began.
+ * The agenda from today for `days` days, as core places it
+ * ({@link agendaEntries}): dated tasks and events still open, soonest
+ * first — an event that began earlier today included, a recurring quest once
+ * per repeat still to do in the window.
  */
-export function calendarBoard(items: unknown[], now: string, days = 14, limit = 15): { rows: EventRow[]; more: number } {
-  const from = now.slice(0, 16);
-  const end = addDays(now, days).slice(0, 16);
-  // From the start of today: an all-day item of today is still ahead.
-  const today = now.slice(0, 10);
-  const window = { start: new Date(`${today}T00:00:00`), end: new Date(addDays(now, days)) };
-  const dated: Array<{ r: Record<string, unknown>; when: string }> = [];
+export function calendarBoard(
+  items: unknown[],
+  clock: BoardClock,
+  days = 14,
+  limit = 15
+): { rows: EventRow[]; more: number } {
+  const dated: Array<{ r: Record<string, unknown>; at: number; when: string }> = [];
   for (const r of (Array.isArray(items) ? items : []).map(rec)) {
-    if (!r || !alive(r) || !isAgendaQuest(r) || CLOSED.has(str(r.status).toLowerCase())) continue;
-    if (isRecurring(r) && !Number.isNaN(window.start.getTime())) {
-      for (const o of questOccurrences(r, window, MAX_REPEATS)) if (!o.completed) dated.push({ r, when: o.when });
-      continue;
-    }
-    const w = str(r.when).slice(0, 16);
-    const until = (str(r.ends) || str(r.when)).slice(0, 16);
-    const ahead = until.length <= 10 ? until >= today : until >= from;
-    if (Boolean(w) && ahead && w < end) dated.push({ r, when: str(r.when) });
+    if (!r || !alive(r)) continue;
+    for (const e of agendaEntries(r as Quest, clock.now, days, clock.timeZone))
+      dated.push({ r, at: e.start.getTime(), when: boardWhen(e.when, clock.timeZone) });
   }
-  dated.sort((a, b) => a.when.localeCompare(b.when));
+  // By wall-clock start; an all-day item sorts at the top of its day.
+  dated.sort((a, b) => a.when.localeCompare(b.when) || a.at - b.at);
   const rows = dated.slice(0, limit).map(({ r, when }) => ({
     id: str(r.id),
     title: str(r.title),
@@ -120,16 +154,6 @@ export function calendarBoard(items: unknown[], now: string, days = 14, limit = 
     people: Array.isArray(r.participants) ? r.participants.length : 0,
   }));
   return { rows, more: Math.max(0, dated.length - rows.length) };
-}
-
-/** Repeats of one series a board looks through (a daily task, a year back). */
-const MAX_REPEATS = 400;
-
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso.slice(0, 19)}Z`);
-  if (Number.isNaN(d.getTime())) return iso;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 19);
 }
 
 /** Roles and who holds them, by title. */

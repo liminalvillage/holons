@@ -30,6 +30,7 @@ import {
   ChatSandbox,
   isDirectMessageAllowed,
   isDirectCommand,
+  isOperatorCommand,
   isLoginCommand,
   resolveReply,
   shouldRespondInGroup,
@@ -40,6 +41,7 @@ import {
   type GroupHistories,
   type HostOutcome,
   type InboundAudio,
+  type InboundDocument,
   type InboundPicture,
   type KnownChat,
   type MediaFetchOptions,
@@ -48,8 +50,12 @@ import {
   type PremiumGate,
   type ReplyInput,
   type Transcriber,
+  type HeardInChat,
 } from '@holons/chat-ui';
-import { MAX_CHAT_IMAGE_BYTES } from '@holons/core/media';
+import {
+  MAX_CHAT_DOCUMENT_BYTES,
+  MAX_CHAT_IMAGE_BYTES,
+} from '@holons/core/media';
 import {
   idsOf,
   isGroupJid,
@@ -60,10 +66,13 @@ import {
 import {
   contextInfoOf,
   extractText,
+  documentInfo,
+  hasDocument,
   hasImage,
   imageSize,
   isVoiceNote,
   quotedAudio,
+  quotedDocument,
   quotedImage,
   quotedInfo,
   stripBotMentions,
@@ -141,12 +150,16 @@ export interface WhatsAppUIDeps {
   /** Every group the bot is in (Baileys `groupFetchAllParticipating`). */
   listGroups?: () => Promise<RawGroupMetadata[]>;
   bindings: ChatBindingStore;
+  /** Private chats → personal holons; absent = private chats take commands only. */
+  personal?: ChatBindingStore;
   directory: GroupDirectory;
   histories: GroupHistories;
   membership: MembershipSync;
   agent: { reply(input: ReplyInput): Promise<ChatReply> };
   /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
   premium?: PremiumGate;
+  /** A loaded extension that listens to group chats (`ToolSource.observe`). */
+  observe?: (heard: HeardInChat) => void;
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
@@ -154,6 +167,8 @@ export interface WhatsAppUIDeps {
   download?: (msg: IncomingMessage) => Promise<Buffer>;
   /** Host a received photo (Blossom via `@holons/chat-ui`); off when absent. */
   hostImage?: (bytes: Uint8Array) => Promise<HostOutcome>;
+  /** Host a PDF a member sent (absent = documents are not taken). */
+  hostDocument?: (bytes: Uint8Array) => Promise<HostOutcome>;
   /** Host a received voice note, so a task can link the recording. */
   hostAudio?: (bytes: Uint8Array) => Promise<HostOutcome>;
   /** Where reply pictures may be fetched from (MEDIA_SERVERS) and how. */
@@ -188,10 +203,12 @@ export class WhatsAppUI {
       sendPrivate: (p, text) => this.sendPrivate(p, text),
       listChats: () => this.listChats(),
       bindings: deps.bindings,
+      ...(deps.personal ? { personal: deps.personal } : {}),
       histories: deps.histories,
       membership: deps.membership,
       agent: deps.agent,
       ...(deps.premium ? { premium: deps.premium } : {}),
+      ...(deps.observe ? { observe: deps.observe } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });
@@ -357,6 +374,7 @@ export class WhatsAppUI {
       ...(quoted ? { quoted } : {}),
       ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
+      documents: () => this.inboundDocuments(msg),
     });
     this.deps.log?.info('Group turn', { replied: Boolean(reply) });
     if (reply) await this.send(jid, msg, reply);
@@ -415,6 +433,44 @@ export class WhatsAppUI {
         participants: info.participants,
       };
     });
+  }
+
+  /** The PDF sent with the message, or the one it replies to, hosted. */
+  private async inboundDocuments(
+    msg: IncomingMessage
+  ): Promise<InboundDocument[]> {
+    const own = hasDocument(msg.message) ? msg : null;
+    const source = (own ??
+      quotedDocument(msg.key, msg.message)) as IncomingMessage | null;
+    if (!source || !source.message) return [];
+    if (!this.deps.download || !this.deps.hostDocument)
+      return [{ failed: 'documents are not enabled on this bot' }];
+    const { name, size } = documentInfo(source.message);
+    if (size > MAX_CHAT_DOCUMENT_BYTES)
+      return [{ failed: 'the document is too large' }];
+    try {
+      const bytes = await this.deps.download(source);
+      const hosted = await this.deps.hostDocument(new Uint8Array(bytes));
+      if (hosted.ok) return [{ url: hosted.url, ...(name ? { name } : {}) }];
+      this.deps.log?.warn('Could not host a received document', {
+        reason: hosted.reason,
+      });
+      return [
+        {
+          failed:
+            hosted.reason === 'not-a-document'
+              ? 'only PDF documents can be kept'
+              : hosted.reason === 'too-large'
+                ? 'the document is too large'
+                : 'the media server did not take it',
+        },
+      ];
+    } catch (err) {
+      this.deps.log?.warn('Could not download a received document', {
+        error: String(err),
+      });
+      return [{ failed: 'it could not be downloaded' }];
+    }
   }
 
   /** The photo sent with the message, or the one it replies to, hosted. */
@@ -549,16 +605,21 @@ export class WhatsAppUI {
       ids.push(...idsOf(pn));
     }
     const text = extractText(msg.message);
+    const operator = isDirectMessageAllowed(ids, this.deps.admins);
+    if (operator && isOperatorCommand(text) && !isDirectCommand(text)) {
+      await this.reply(jid, msg, await this.sandbox.operatorMessage(text));
+      return;
+    }
+    // The sender as a participant: the LID, as in groups, so the key (and the
+    // personal holon) is the one their groups see. A chat that shows only a
+    // phone number is mapped to its LID; without one nothing is keyed.
+    let lid = ids.find(id => id.endsWith('@lid'));
+    if (!lid && this.deps.lidForPhone) {
+      const found = await this.deps.lidForPhone(jid).catch(() => null);
+      lid = idsOf(found).find(id => id.endsWith('@lid'));
+    }
     if (isDirectCommand(text)) {
-      // What anyone may send privately (/linkcode, login <code>). The sender as a participant:
-      // the LID, as in groups, so the key is the one their groups see. A chat
-      // that shows only a phone number is mapped to its LID; without one the
-      // key would differ from the group key, so no code is made at all.
-      let lid = ids.find(id => id.endsWith('@lid'));
-      if (!lid && this.deps.lidForPhone) {
-        const found = await this.deps.lidForPhone(jid).catch(() => null);
-        lid = idsOf(found).find(id => id.endsWith('@lid'));
-      }
+      // What anyone may send privately (/linkcode, login <code>).
       if (!lid) {
         await this.reply(
           jid,
@@ -569,17 +630,46 @@ export class WhatsAppUI {
         );
         return;
       }
-      const participant: ChatParticipant = { id: lid };
-      const out = await this.sandbox.directMessage({ participant, text });
+      const out = await this.sandbox.directMessage({
+        participant: { id: lid },
+        text,
+      });
       if (out) await this.reply(jid, msg, out);
       return;
     }
-    if (!isDirectMessageAllowed(ids, this.deps.admins)) return; // silently ignored
-    await this.reply(
-      jid,
-      msg,
-      await this.sandbox.operatorMessage(extractText(msg.message))
-    );
+    if (!this.deps.personal) {
+      // This bot keeps no personal holons: the operator console, as before;
+      // anyone else is ignored.
+      if (operator)
+        await this.reply(jid, msg, await this.sandbox.operatorMessage(text));
+      return;
+    }
+    // Anything else in private: the assistant, always, on their personal holon.
+    if (!lid) {
+      await this.reply(
+        jid,
+        msg,
+        'WhatsApp has not told me which account this chat belongs to yet. Try again in a little while.'
+      );
+      return;
+    }
+    const hasAudio =
+      isVoiceNote(msg.message) || Boolean(quotedAudio(msg.key, msg.message));
+    const quoted = this.quotedContext(msg, []);
+    const reply = await this.sandbox.privateMessage({
+      participant: {
+        id: lid,
+        ...(msg.pushName ? { name: msg.pushName } : {}),
+      },
+      ...(msg.pushName ? { senderName: msg.pushName } : {}),
+      text,
+      ...(quoted ? { quoted } : {}),
+      ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
+      pictures: () => this.inboundPictures(msg),
+      documents: () => this.inboundDocuments(msg),
+    });
+    this.deps.log?.info('Private turn', { replied: Boolean(reply) });
+    if (reply) await this.send(jid, msg, reply);
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────

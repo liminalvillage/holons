@@ -42,7 +42,6 @@ import type { REAEvent } from './event-store.js';
 /** Lenses whose writes carry economic meaning. */
 export const LEDGER_LENSES: readonly string[] = Object.freeze([
   'quests',
-  'events',
   'expenses',
   'library',
   'checklists',
@@ -558,7 +557,6 @@ export function planLedger(ctx: LedgerContext): LedgerPlan {
   if (!ctx.holonId || !ctx.key) return EMPTY;
   switch (ctx.lens) {
     case 'quests':
-    case 'events':
       return planQuest(ctx);
     case 'expenses':
       return planExpense(ctx);

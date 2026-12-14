@@ -1,6 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   import "../app.css";
+  import { watchExtensions } from "$lib/extensions";
   import { onDestroy, onMount, tick } from "svelte";
   import { page } from "$app/stores";
   import { afterNavigate, replaceState } from "$app/navigation";
@@ -913,6 +914,8 @@
       // The Shifts feed follows the holonId store on its own; it reads a
       // relay, not Holosphere, so it lives outside refresh().
       startShifts(),
+      // Which screens from outside the repository this holon has.
+      watchExtensions(),
     ];
     // The iOS/Android shell: status bar, deep links, Back (web: nothing).
     let stopNative: (() => void) | null = null;

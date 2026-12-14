@@ -90,12 +90,17 @@ export {
   signerFromSecretKey,
   remoteSignerFromSecretKey,
   remoteSignerFromBunker,
+  remoteSignerFromNostrConnect,
+  signWith,
+  type AnySigner,
   type IdentityContext,
   type NostrSigner,
   type SignableTemplate,
   type RemoteSigner,
   type BunkerClientLike,
   type BunkerConnectOptions,
+  type NostrConnectOptions,
+  type NostrConnectSession,
 } from './signers.js';
 export {
   sourceHolonId,

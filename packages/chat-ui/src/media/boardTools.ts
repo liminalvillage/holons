@@ -7,7 +7,12 @@
  * to the bound holon server-side: the model cannot name a holon, so a board
  * can only ever show this group's holon.
  */
-import { calendarBoard, rolesBoard, taskBoard } from '@holons/core/sandbox';
+import {
+  calendarBoard,
+  rolesBoard,
+  taskBoard,
+  type BoardClock,
+} from '@holons/core/sandbox';
 import type { AgentTool, ToolCall, ToolResult } from '@holons/ai-ui';
 import {
   calendarSvg,
@@ -25,13 +30,13 @@ export const BOARD_TOOLS: AgentTool[] = [
   {
     name: SEND_TASK_BOARD,
     description:
-      "Send an image of this group's open tasks (title, who is on it, status). Use when someone asks to see the tasks / the to-do list / the board.",
+      "Send an image of this group's task wall: open tasks (title, who is on it, status) and the events still to come, today's included — the same wall the kiosk shows. Use when someone asks to see the tasks / the to-do list / the board.",
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: SEND_CALENDAR,
     description:
-      "Send an image of this group's upcoming events and dated tasks. Use when someone asks what is coming up, for the calendar or the agenda.",
+      "Send an image of this group's events and dated tasks from today on (an event that already started today included). Use when someone asks for the events, what is coming up, the calendar or the agenda.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -60,9 +65,22 @@ export interface BoardContext {
   readLens(lens: string): Promise<unknown[]>;
   media: TurnMedia;
   holonName: string;
-  /** Now as a naive local ISO timestamp in the group's timezone. */
-  nowLocal(): string;
+  /** The group's IANA timezone: boards read stored times on its clock. */
+  timeZone?: string;
+  /** The current instant (tests pin it). */
+  now?: () => Date;
   render?: (svg: string) => Promise<Uint8Array>;
+  /** The holon's language for the board's words (read from its settings). */
+  language?: () => Promise<string>;
+  /** Image theme (default dark). */
+  theme?: 'dark' | 'light';
+}
+
+function clockOf(ctx: BoardContext): BoardClock {
+  return {
+    now: ctx.now?.() ?? new Date(),
+    ...(ctx.timeZone ? { timeZone: ctx.timeZone } : {}),
+  };
 }
 
 /** Answer a board tool call: read, select (core), draw, attach. */
@@ -72,11 +90,15 @@ export async function runBoardTool(
 ): Promise<ToolResult> {
   const render = ctx.render ?? svgToPng;
   try {
+    const opts = {
+      language: (await ctx.language?.().catch(() => 'en')) ?? 'en',
+      theme: ctx.theme ?? 'dark',
+    };
     let svg: string;
     let summary: string;
     if (call.name === SEND_TASK_BOARD) {
-      const board = taskBoard(await ctx.readLens('quests'));
-      svg = taskBoardSvg(ctx.holonName, board);
+      const board = taskBoard(await ctx.readLens('quests'), clockOf(ctx));
+      svg = taskBoardSvg(ctx.holonName, board, opts);
       summary = `${board.rows.length + board.more} open task(s)`;
     } else if (call.name === SEND_CALENDAR) {
       const raw = Number(call.input.days);
@@ -85,14 +107,14 @@ export async function runBoardTool(
         : 14;
       const board = calendarBoard(
         await ctx.readLens('quests'),
-        ctx.nowLocal(),
+        clockOf(ctx),
         days
       );
-      svg = calendarSvg(ctx.holonName, days, board);
+      svg = calendarSvg(ctx.holonName, days, board, opts);
       summary = `${board.rows.length + board.more} item(s) in the next ${days} days`;
     } else if (call.name === SEND_ROLES) {
       const board = rolesBoard(await ctx.readLens('roles'));
-      svg = rolesSvg(ctx.holonName, board);
+      svg = rolesSvg(ctx.holonName, board, opts);
       summary = `${board.rows.length + board.more} role(s)`;
     } else {
       return {

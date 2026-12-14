@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  agendaEntries,
   countOpenQuests,
   isQuestCompleted,
   showsOnCalendar,
@@ -147,5 +148,38 @@ describe('countOpenQuests', () => {
 
   it('is zero for nothing', () => {
     expect(countOpenQuests([], now)).toBe(0);
+  });
+});
+
+describe('timezone of the viewer', () => {
+  // 23:30 UTC on 18 Sep is 01:30 on the 19th in Rome (+02:00 in summer).
+  const late = q({ type: 'event', when: '2026-09-18T23:30:00.000Z' });
+  const morningRome = new Date('2026-09-19T08:00:00Z');
+
+  it('the task wall counts days on the named zone', () => {
+    expect(taskWallPlacement(late, morningRome, 'Europe/Rome')).not.toBeNull();
+    expect(taskWallPlacement(late, morningRome, 'UTC')).toBeNull();
+  });
+});
+
+describe('agendaEntries', () => {
+  it('keeps an event that began earlier today, drops yesterday\'s', () => {
+    const morning = q({ type: 'event', when: stored(2026, 9, 18, 9) });
+    const yesterday = q({ type: 'event', when: stored(2026, 9, 17, 9) });
+    expect(agendaEntries(morning, now, 14)).toHaveLength(1);
+    expect(agendaEntries(yesterday, now, 14)).toEqual([]);
+  });
+
+  it('lists dated tasks too, but nothing settled, undated or past the window', () => {
+    expect(agendaEntries(q({ when: '2026-09-20' }), now, 14)).toHaveLength(1);
+    expect(agendaEntries(q({ when: '2026-09-20', status: 'completed' }), now, 14)).toEqual([]);
+    expect(agendaEntries(q({ type: 'event' }), now, 14)).toEqual([]);
+    expect(agendaEntries(q({ type: 'event', when: '2026-10-30' }), now, 14)).toEqual([]);
+    expect(agendaEntries(q({ type: 'offer', when: '2026-09-20' }), now, 14)).toEqual([]);
+  });
+
+  it('a series gives each open repeat in the window', () => {
+    const weekly = q({ when: '2026-09-04', frequency: 'weekly', completedOccurrences: ['2026-09-25'] } as Partial<Quest>);
+    expect(agendaEntries(weekly, now, 14).map((e) => e.when)).toEqual(['2026-09-18', '2026-10-02']);
   });
 });

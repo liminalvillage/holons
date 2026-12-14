@@ -77,10 +77,12 @@ export {
 export { attributeToolCall, type AttributedActor, type AttributedCall } from './actor.js';
 
 export {
+  boardWhen,
   calendarBoard,
   personName,
   rolesBoard,
   taskBoard,
+  type BoardClock,
   type BoardPerson,
   type EventRow,
   type RoleRow,

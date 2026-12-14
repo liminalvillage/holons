@@ -15,7 +15,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { ToolDeps } from '@holons/mcp-ui/src/tools/index.js';
-import type { NostrSigner } from '@holons/core/holosphere';
+import { signerFromSecretKey, type NostrSigner } from '@holons/core/holosphere';
 import type { SandboxTool } from '@holons/core/sandbox';
 import type { SandboxActor } from './types.js';
 
@@ -32,7 +32,23 @@ export interface ToolSource {
     input: Record<string, unknown>,
     actor: SandboxActor
   ): Promise<ToolCallOutcome>;
+  /**
+   * Set when a loaded extension listens to group chats (`observeChat`, see
+   * `@holons/mcp-ui` tools/index.ts): the surface reports every message of
+   * a bound group here. Absent: nobody listens, nothing to report.
+   */
+  observe?: (heard: HeardInChat) => void;
   close(): Promise<void>;
+}
+
+/** A group message as a chat surface heard it (the type of `@holons/mcp-ui`). */
+export interface HeardInChat {
+  platform: string;
+  chatId: string;
+  holonId: string;
+  text: string;
+  senderName?: string;
+  at: number;
 }
 
 interface McpContentPart {
@@ -74,7 +90,8 @@ export async function createInProcessToolSource(options: {
       if (!a) throw new Error('no acting member for this tool call');
       return { id: a.id, first_name: a.name };
     },
-    getSignerSecret: () => options.signerSecret,
+    getSigner: () =>
+      options.signerSecret ? signerFromSecretKey(options.signerSecret) : null,
     // The member the current call acts for, as a signer: the key of the very
     // pubkey `resolveActor` returns, or nothing at all (outside a call, no
     // custody, a fallback id the custody never derived).
@@ -90,9 +107,10 @@ export async function createInProcessToolSource(options: {
   const server = new McpServer({ name, version: '0.1.0' });
   // Loaded on demand: importing the bot's UI (or its tests) must not pull in
   // every tool module.
-  const { registerAllTools } =
+  const { registerAllTools, chatObservers } =
     await import('@holons/mcp-ui/src/tools/index.js');
   const failed = await registerAllTools(server, deps);
+  const observe = await chatObservers(deps);
   if (failed.length && options.strict !== false) {
     // A bot that starts with a domain missing would answer "I cannot do
     // that here" for everything in it. Refuse to start instead.
@@ -116,6 +134,7 @@ export async function createInProcessToolSource(options: {
 
   return {
     tools,
+    ...(observe ? { observe } : {}),
     async call(tool, input, actor) {
       try {
         const res = (await actors.run(actor, () =>

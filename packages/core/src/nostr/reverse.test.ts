@@ -55,7 +55,7 @@ describe('reverse tag helpers', () => {
     expect(sameRecord({ a: [1] }, { a: [2] })).toBe(false);
   });
   it('exposes reverse kinds for every codec', () => {
-    expect(Object.keys(REVERSE_KINDS).sort()).toEqual(['checklists', 'events', 'library', 'offers', 'quests', 'settings', 'shopping', 'users']); // roles are one-way
+    expect(Object.keys(REVERSE_KINDS).sort()).toEqual(['checklists', 'library', 'offers', 'quests', 'settings', 'shopping', 'users']); // roles are one-way
   });
 });
 

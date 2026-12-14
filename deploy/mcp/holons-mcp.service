@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+#
+# /etc/systemd/system/holons-mcp.service — the MCP server (packages/mcp-ui)
+# with OAuth, behind Caddy. See deploy/mcp/README.md.
+[Unit]
+Description=Holons MCP server (OAuth, NIP-46) at mcp.holons.io
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=holons-mcp
+Group=holons-mcp
+EnvironmentFile=/etc/holons-mcp.env
+WorkingDirectory=/var/lib/holons-mcp
+ExecStart=/usr/local/bin/node /opt/holons-mcp/dist/index.js --port 3300
+Restart=on-failure
+RestartSec=5
+MemoryMax=700M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/holons-mcp
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

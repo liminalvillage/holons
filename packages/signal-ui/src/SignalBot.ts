@@ -8,11 +8,13 @@
 import {
   GroupHistories,
   HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
   MembershipSync,
   SandboxAgent,
   coreMembershipOps,
   createInProcessToolSource,
   createTranscriber,
+  hostInboundDocument,
   hostInboundImage,
   chatKeys,
   type Log,
@@ -79,6 +81,7 @@ export class SignalBot {
     const api = new SignalRestClient(config.apiUrl, config.number);
     const directory = new SignalGroupDirectory(api, log);
     const ui = new SignalUI({
+      observe: this.tools.observe,
       number: config.number,
       botAci: config.botAci,
       admins: config.admins,
@@ -95,6 +98,12 @@ export class SignalBot {
       api,
       directory,
       bindings: new HolosphereChatBindings(bot.hs, PROVIDER, log),
+      personal: new HolosphereChatBindings(
+        bot.hs,
+        PROVIDER,
+        log,
+        PERSONAL_HOLONS_LENS
+      ),
       histories,
       membership: new MembershipSync(
         await coreMembershipOps(bot.hs),
@@ -139,6 +148,9 @@ export class SignalBot {
       ),
       hostImage: config.pictures
         ? bytes => hostInboundImage(bytes, { signer, servers })
+        : undefined,
+      hostDocument: config.pictures
+        ? bytes => hostInboundDocument(bytes, { signer, servers })
         : undefined,
       media: { servers },
       log,

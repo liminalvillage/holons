@@ -8,7 +8,7 @@
 // Telegram-derived keys never come through here — the bot projects theirs
 // from the `users` record, and those keys have no life outside Holons.
 
-import type { NostrSigner } from '../holosphere/signers.js';
+import { signWith, type AnySigner } from '../holosphere/signers.js';
 import { profileContent } from '../nostr/codecs/profile.js';
 import type { NostrEventLike } from '../nostr/types.js';
 import { isPlaceholderName } from './ids.js';
@@ -44,7 +44,7 @@ export interface PublishProfileOptions {
  */
 export async function publishProfile(
   hs: ProfilePublishHost,
-  signer: NostrSigner,
+  signer: AnySigner,
   patch: ProfilePatch,
   opts: PublishProfileOptions = {},
 ): Promise<NostrEventLike | null> {
@@ -86,7 +86,7 @@ export async function publishProfile(
     about: clean.about !== undefined ? (content.about ?? '') : undefined,
     picture: clean.picture !== undefined ? (content.picture ?? '') : undefined,
   });
-  const event = signer.sign({
+  const event = await signWith(signer, {
     kind: PROFILE_KIND,
     created_at: opts.now ? opts.now() : Math.floor(Date.now() / 1000),
     tags: [],

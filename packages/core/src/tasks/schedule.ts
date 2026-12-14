@@ -26,6 +26,7 @@ import {
   localFieldsToStored,
   parseInstant,
   toStoredInstant,
+  zonedWallClock,
 } from '../datetime/index.js';
 
 /**
@@ -60,6 +61,12 @@ export interface QuestSchedule {
   days: number;
   /** `days > 1` — the card spans a range and reads as an event. */
   multiDay: boolean;
+  /**
+   * True when the start is a real instant (carries `Z` or an offset). A
+   * zone-less start is a wall-clock time already in the reader's zone (legacy
+   * and chat-bot writes): it is read as written, never shifted between zones.
+   */
+  zoned: boolean;
 }
 
 const UNDATED: QuestSchedule = {
@@ -68,7 +75,13 @@ const UNDATED: QuestSchedule = {
   allDay: true,
   days: 0,
   multiDay: false,
+  zoned: false,
 };
+
+/** True when a stored timed value names its zone (`Z` or `±hh:mm`). */
+export function isZonedValue(value: unknown): boolean {
+  return /T\d\d:\d\d(:\d\d(\.\d+)?)?([zZ]|[+-]\d\d:?\d\d)$/.test(String(value ?? '').trim());
+}
 
 /** True when a stored value carries a time of day (vs. a bare date). */
 export function isTimedValue(value: unknown): boolean {
@@ -84,6 +97,33 @@ export function localDayNumber(d: Date): number {
   return Math.floor(
     Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000,
   );
+}
+
+/**
+ * {@link localDayNumber}, read on the wall clock of `timeZone` (the process's
+ * own zone when absent) — a server answering for a group in another zone.
+ */
+export function dayNumberIn(d: Date, timeZone?: string): number {
+  if (!timeZone) return localDayNumber(d);
+  const [y, m, day] = zonedWallClock(d, timeZone).slice(0, 10).split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, day) / 86_400_000);
+}
+
+/**
+ * The first and last calendar day (inclusive) a schedule covers, as day
+ * numbers in `timeZone`. An all-day span is a date, not an instant: its day
+ * is the one written, whatever the zone — and so is a zone-less wall-clock
+ * time. Only a real instant is read on `timeZone`'s clock. Null when undated.
+ */
+export function scheduleDays(
+  schedule: QuestSchedule,
+  timeZone?: string,
+): { first: number; last: number } | null {
+  if (!schedule.start) return null;
+  const first = schedule.allDay || !schedule.zoned
+    ? localDayNumber(schedule.start)
+    : dayNumberIn(schedule.start, timeZone);
+  return { first, last: first + schedule.days - 1 };
 }
 
 /** Resolve a quest's stored schedule into dates + the span it covers. */
@@ -106,7 +146,7 @@ export function questSchedule(q: ScheduledQuest | null | undefined): QuestSchedu
           : new Date(end.getTime() - 1),
       );
   const days = Math.max(1, lastDay - firstDay + 1);
-  return { start, end, allDay, days, multiDay: days > 1 };
+  return { start, end, allDay, days, multiDay: days > 1, zoned: isZonedValue(q?.when) };
 }
 
 /** True when `day` falls inside the quest's (inclusive) span. */

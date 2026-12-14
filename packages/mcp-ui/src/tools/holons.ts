@@ -10,7 +10,6 @@
 
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { signerFromSecretKey } from '@holons/core/holosphere';
 import {
   approveJoin,
   createHolon,
@@ -67,10 +66,7 @@ const roleEnum = z.enum(['member', 'admin']);
 const DEFAULT_BOT = 'HolonsBot';
 
 export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
-  const signerOf = () => {
-    const secret = deps.getSignerSecret?.();
-    return secret ? signerFromSecretKey(secret) : null;
-  };
+  const signerOf = () => deps.getSigner?.() ?? null;
   const opts = (hs: any) => ({ appName: (hs.appname ?? hs.appName ?? 'Holons') as string });
 
   server.registerTool(
@@ -83,7 +79,7 @@ export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
       try {
         const hs = await deps.getHoloSphere();
         const signer = signerOf();
-        if (!signer) return fail('No signing secret configured (HOLOSPHERE_NSEC).');
+        if (!signer) return fail('No signer: set HOLOSPHERE_NSEC, or connect with OAuth.');
         const profile = args.first_name || args.username ? { first_name: args.first_name, username: args.username } : undefined;
         const r = await createHolon(hs, signer, { ...opts(hs), name: args.name, profile });
         return ok({ success: true, ...r });
@@ -192,7 +188,7 @@ export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
       try {
         const hs = await deps.getHoloSphere();
         const signer = signerOf();
-        if (!signer) return fail('No signing secret configured (HOLOSPHERE_NSEC).');
+        if (!signer) return fail('No signer: set HOLOSPHERE_NSEC, or connect with OAuth.');
         const ev = await applyToHolon(hs, args.holon, signer, { ...opts(hs), acknowledged: args.acknowledged ?? null, reason: args.name, telegramId: args.telegramId });
         return ok({ success: true, holon: args.holon, pubkey: ev.pubkey, eventId: ev.id });
       } catch (err) {
@@ -332,8 +328,8 @@ export function registerHolonsTools(server: McpServer, deps: ToolDeps): void {
       try {
         const hs = await deps.getHoloSphere();
         const signer = signerOf();
-        if (!signer) return fail('No signing secret configured (HOLOSPHERE_NSEC).');
-        const ev = leaveHolon(hs, args.holon, signer, opts(hs));
+        if (!signer) return fail('No signer: set HOLOSPHERE_NSEC, or connect with OAuth.');
+        const ev = await leaveHolon(hs, args.holon, signer, opts(hs));
         return ok({ success: true, holon: args.holon, eventId: ev.id });
       } catch (err) {
         return fail((err as Error).message);

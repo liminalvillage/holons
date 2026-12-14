@@ -387,7 +387,6 @@
 	// The lens the open card was read from: `quests`, or `events` for an event
 	// the Telegram bot created (its deep link is `/events?event=<id>`).
 	let selectedLens: string = $state('quests');
-	let eventLensLookup: string | null = null; // id already looked up in `events`
 
 	// Add these near the top of the script section, after the interface definitions
 	// let sortField: 'x' | 'y' = 'x'; // Removed
@@ -1094,18 +1093,6 @@
 			openLinked(selectedTaskId, shown[selectedTaskId], 'quests');
 			return;
 		}
-		// Not among the quests: an event the bot created lives in `events`.
-		// Looked up once per id, after the quests stream has had its say.
-		if (filterType !== 'event' || !holonID || eventLensLookup === selectedTaskId) return;
-		const id = selectedTaskId;
-		eventLensLookup = id;
-		holosphere
-			.get(holonID, 'events', id)
-			.then((found: any) => {
-				if (!found || found._deleted || selectedTask || selectedTaskId !== id) return;
-				openLinked(id, { ...found, participants: found.participants ?? [] } as Quest, 'events');
-			})
-			.catch((err: any) => console.warn('[Tasks.svelte] events lens lookup failed:', err));
 	}
 
 	// One live federation-aware quests stream. subscribeFederated emits the local

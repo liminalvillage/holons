@@ -6,10 +6,21 @@
  * Node key files, etc.).
  *
  * The factory does NOT touch `localStorage` or the filesystem — callers
- * resolve their own private key, relays and store location (see
- * `resolveRelays` in `./relays.js`). It reads only HOLONS_ENV /
- * HOLONS_ALLOW_PROD_WRITES (via `./env.ts`) for the namespace guard. That keeps the core
- * importable from any runtime (browser, Node, edge).
+ * resolve their own private key and store location. What it does not get it
+ * takes from the environment (`options.env`, else `process.env` where there
+ * is one), so `createHoloSphere()` alone is a working instance:
+ *
+ *   - `appName`: `HOLONS_APP`, else `"Holons"`;
+ *   - the wire, when neither `relays` nor `tenant` is given: the deployment's
+ *     tenant and relays from `tenantFactoryOptions({ env })` —
+ *     `HOLOSPHERE_RELAYS`, else the community relays. `relays: []` asks for
+ *     a local-only instance. Under a test runner (`VITEST` set) the default
+ *     is local-only, so unit tests never reach the network unless they name
+ *     relays.
+ *
+ * It also reads HOLONS_ENV / HOLONS_ALLOW_PROD_WRITES (via `./env.ts`) for
+ * the namespace guard. That keeps the core importable from any runtime
+ * (browser, Node, edge).
  *
  * Every write is signed by `privateKey` and published to the relays. Reads
  * are enforced: for every holon that has someone defined to speak for it
@@ -34,10 +45,13 @@ import { GOVERNANCE_VOTES_LENS } from '../governance/votes.js';
 import type { ProjectionHook } from '../nostr/types.js';
 import { createReadAuthority, roleOfSync, type VouchContext } from './authority.js';
 import { assertNamespaceAllowed, defaultEnv, type EnvLike } from './env.js';
-import { tenantHoloSphereConfig } from '../tenant/policy.js';
+import { tenantFactoryOptions, tenantHoloSphereConfig } from '../tenant/policy.js';
 import { ensureHolonSealed } from '../privacy/audience.js';
 import type { TenantProfile } from '../tenant/profile.js';
 import type { RemoteSigner } from './signers.js';
+
+/** The app name an instance gets when neither the caller nor `HOLONS_APP` names one. */
+export const DEFAULT_APP_NAME = 'Holons';
 
 /**
  * Every append-only lens core writes (kind 1808): the protocol's own logs
@@ -128,8 +142,8 @@ export interface HoloSphereNostrOptions {
  * Configuration for {@link createHoloSphere}.
  */
 export interface CreateHoloSphereOptions {
-  /** Application namespace (e.g. `"Holons"`, `"HolonsDebug"`). */
-  appName: string;
+  /** Application namespace (e.g. `"Holons"`, `"HolonsDebug"`). Default: `HOLONS_APP`, else `"Holons"`. */
+  appName?: string;
   /** Private key as hex string or raw bytes. Resolved by the caller. */
   privateKey?: Uint8Array | string | null;
   /**
@@ -141,8 +155,9 @@ export interface CreateHoloSphereOptions {
    */
   signer?: RemoteSigner | null;
   /**
-   * Relay URLs — the wire. An instance without relays is local-only
-   * (tests, offline tooling). Resolve with `resolveRelays(env)`.
+   * Relay URLs — the wire. Omitted (with no `tenant`), the deployment's
+   * relays from the environment (see the file header). `[]` is a local-only
+   * instance (tests, offline tooling).
    */
   relays?: string[];
   /** Local store configuration. */
@@ -228,6 +243,25 @@ export interface CreateHoloSphereOptions {
 }
 
 /**
+ * The options with what the caller left out taken from the environment: the
+ * app name, and — unless the caller named `relays` or a `tenant` — the
+ * deployment's wire, exactly as `tenantFactoryOptions({ env })` resolves it.
+ */
+export function withDefaults(options: CreateHoloSphereOptions): CreateHoloSphereOptions & { appName: string } {
+  const env = options.env ?? defaultEnv();
+  const appName = options.appName || String(env.HOLONS_APP ?? '').trim() || DEFAULT_APP_NAME;
+  if (options.relays !== undefined || options.tenant !== undefined || env.VITEST) return { ...options, appName };
+  const wire = tenantFactoryOptions({ env });
+  return {
+    ...options,
+    appName,
+    relays: wire.relays,
+    ...(wire.tenant ? { tenant: wire.tenant } : {}),
+    ...(options.genesis === undefined && wire.genesis ? { genesis: wire.genesis } : {}),
+  };
+}
+
+/**
  * Build (and optionally `ready()`) a `HoloSphere` instance.
  *
  * Returns the instance synchronously when `awaitReady` is omitted/false, and
@@ -237,11 +271,13 @@ export interface CreateHoloSphereOptions {
 export function createHoloSphere(
   options: CreateHoloSphereOptions & { awaitReady: true }
 ): Promise<HoloSphere>;
-export function createHoloSphere(options: CreateHoloSphereOptions): HoloSphere;
+export function createHoloSphere(options?: CreateHoloSphereOptions | string): HoloSphere;
 export function createHoloSphere(
-  options: CreateHoloSphereOptions
+  input: CreateHoloSphereOptions | string = {}
 ): HoloSphere | Promise<HoloSphere> {
-  const { appName, privateKey, signer, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, groupState, appendLenses, enforce, tenant, genesis } = options;
+  const options = withDefaults(typeof input === 'string' ? { appName: input } : input);
+  const { privateKey, signer, store, strict, awaitReady, standardWires, extra, ledger, rosterMirror, registry, groupState, appendLenses, enforce, tenant, genesis } = options;
+  const appName = options.appName as string;
   assertNamespaceAllowed(appName, options.env ?? defaultEnv());
 
   // The tenant profile governs the wire: its relays (an explicit list still

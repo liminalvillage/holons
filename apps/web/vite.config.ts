@@ -1,5 +1,10 @@
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vitest/config";
+import { loadEnv } from "vite";
+import {
+  viewExtensionSpecs,
+  viewExtensionsPlugin,
+} from "@holons/core/extensions";
 import { execSync } from "child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -17,7 +22,7 @@ const pkg = JSON.parse(
 );
 const holosphereVersion = pkg.dependencies?.holosphere ?? "unknown";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   // Load .env from the monorepo root so the namespace knob is a single source
   // of truth with mcp-ui and the bot.
   envDir: resolve(__dirname, "../.."),
@@ -26,7 +31,17 @@ export default defineConfig({
   // and browser, with no separate VITE_HOLONS_APP. Only HOLONS_APP lives under
   // this prefix; never put a secret under HOLONS_*.
   envPrefix: ["VITE_", "HOLONS_"],
-  plugins: [sveltekit()],
+  plugins: [
+    sveltekit(),
+    // Pages from outside this repository (HOLONS_VIEW_EXTENSIONS, read from
+    // the shared .env or the build's environment); none unless named.
+    viewExtensionsPlugin(
+      viewExtensionSpecs({
+        ...loadEnv(mode, resolve(__dirname, "../.."), "HOLONS_"),
+        ...process.env,
+      }),
+    ),
+  ],
   test: {
     include: ["src/**/*.{test,spec}.{js,ts}"],
   },
@@ -66,4 +81,4 @@ export default defineConfig({
       allow: [".."],
     },
   },
-});
+}));

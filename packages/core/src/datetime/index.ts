@@ -105,3 +105,33 @@ export function toLocalTimeField(value: unknown): string {
   if (!d) return '';
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
+
+/**
+ * The wall clock of `date` in `timeZone`, as a naive `YYYY-MM-DDTHH:mm:ss`.
+ * Without a zone, the process's own local clock. For a server speaking for a
+ * group whose timezone is not the machine's (the chat bots): the stored UTC
+ * instant read the way the group reads its watch.
+ */
+export function zonedWallClock(date: Date, timeZone?: string): string {
+  if (!timeZone) {
+    return (
+      `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` +
+      `T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+    );
+  }
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(date)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+}

@@ -27,7 +27,7 @@ import type { HoloSphere } from 'holosphere';
 import { verifyEvent } from 'nostr-tools/pure';
 import { eventToItem } from 'holosphere/nostr-events.js';
 import { resolveHolonAuthority } from '../holosphere/authority.js';
-import type { NostrSigner } from '../holosphere/signers.js';
+import { signWith, type AnySigner, type NostrSigner } from '../holosphere/signers.js';
 import {
   DNA_TAG,
   GROUP_JOIN_REQUEST_KIND,
@@ -105,7 +105,7 @@ export interface CreateHolonResult {
  * when the instance's tenant seals by default, publish the group state and,
  * when given, the founder's profile.
  */
-export async function createHolon(hs: HoloSphere, signer: NostrSigner, opts: CreateHolonOptions = {}): Promise<CreateHolonResult> {
+export async function createHolon(hs: HoloSphere, signer: AnySigner, opts: CreateHolonOptions = {}): Promise<CreateHolonResult> {
   const holon = newHolonIdFor(hs);
   const { anchor } = await foundHolon(hs, holon, { name: opts.name });
   // An organisation tenant seals every holon before anything is written to
@@ -215,13 +215,13 @@ export class DnaNotAcknowledged extends Error {
  * is the person's side of the same rule. Never writes a profile (see the
  * header).
  */
-export async function applyToHolon(hs: HoloSphere, holon: string, signer: NostrSigner, opts: ApplyOptions): Promise<SignedEvent> {
+export async function applyToHolon(hs: HoloSphere, holon: string, signer: AnySigner, opts: ApplyOptions): Promise<SignedEvent> {
   const current = dnaHash(await readGenes(hs, holon));
   const acknowledged = typeof opts.acknowledged === 'string' && opts.acknowledged.trim() ? opts.acknowledged.trim().toLowerCase() : null;
   if (current && !acknowledged) throw new DnaNotAcknowledged(holon, current);
   if (acknowledged !== current) throw new DnaChanged(holon, current, acknowledged);
   const ctx = holonProjectionCtx(hs, holon, opts);
-  const event = signer.sign(groupJoinRequestTemplate(ctx, holon, opts.reason ?? '', opts.telegramId, current));
+  const event = await signWith(signer, groupJoinRequestTemplate(ctx, holon, opts.reason ?? '', opts.telegramId, current));
   hs.publishNostrEvents(event);
   return event;
 }
@@ -248,9 +248,9 @@ export function rsvpToQuest(
 }
 
 /** Leave: a kind-9022 signed by the person. An ambassador unseats the key (`removeSeat`). */
-export function leaveHolon(hs: HoloSphere, holon: string, signer: NostrSigner, opts: HolonPublishOptions = {}): SignedEvent {
+export async function leaveHolon(hs: HoloSphere, holon: string, signer: AnySigner, opts: HolonPublishOptions = {}): Promise<SignedEvent> {
   const ctx = holonProjectionCtx(hs, holon, opts);
-  const event = signer.sign(groupLeaveRequestTemplate(ctx, holon));
+  const event = await signWith(signer, groupLeaveRequestTemplate(ctx, holon));
   hs.publishNostrEvents(event);
   return event;
 }
@@ -456,11 +456,11 @@ export interface SeatOptions extends HolonPublishOptions {
  * Seat a key (hex or npub): the signed `_members` add, a kind-9000 put-user,
  * and the refreshed group state. The instance key must be an ambassador.
  */
-export async function approveJoin(hs: HoloSphere, holon: string, pubkey: string, signer: NostrSigner, opts: SeatOptions = {}): Promise<string> {
+export async function approveJoin(hs: HoloSphere, holon: string, pubkey: string, signer: AnySigner, opts: SeatOptions = {}): Promise<string> {
   const role: Role = opts.role === 'admin' ? 'admin' : 'member';
   const pub = await addHolonMember(hs, holon, pubkey, role);
   const ctx = holonProjectionCtx(hs, holon, opts);
-  hs.publishNostrEvents(signer.sign(groupPutUserTemplate(ctx, holon, pub, role)));
+  hs.publishNostrEvents(await signWith(signer, groupPutUserTemplate(ctx, holon, pub, role)));
   await publishGroupState(hs, holon, signer, opts);
   afterRoster(hs, holon);
   await seedProfile(hs, holon, pub, opts.name);
@@ -481,10 +481,10 @@ async function seedProfile(hs: HoloSphere, holon: string, pub: string, name: str
 }
 
 /** Unseat a key: the signed `_members` remove, a kind-9001, and the refreshed state. Ambassadors only. */
-export async function removeSeat(hs: HoloSphere, holon: string, pubkey: string, signer: NostrSigner, opts: HolonPublishOptions = {}): Promise<string> {
+export async function removeSeat(hs: HoloSphere, holon: string, pubkey: string, signer: AnySigner, opts: HolonPublishOptions = {}): Promise<string> {
   const pub = await removeHolonMember(hs, holon, pubkey);
   const ctx = holonProjectionCtx(hs, holon, opts);
-  hs.publishNostrEvents(signer.sign(groupRemoveUserTemplate(ctx, holon, pub)));
+  hs.publishNostrEvents(await signWith(signer, groupRemoveUserTemplate(ctx, holon, pub)));
   await publishGroupState(hs, holon, signer, opts);
   afterRoster(hs, holon);
   // An approval on record would have the holon's own service seat the key
@@ -518,7 +518,7 @@ const published = new WeakMap<object, Map<string, string[]>>();
  * log — only the events whose content changed since this instance last
  * published them. Returns what was sent.
  */
-export async function publishGroupState(hs: HoloSphere, holon: string, signer: NostrSigner, opts: HolonPublishOptions = {}): Promise<EventTemplate[]> {
+export async function publishGroupState(hs: HoloSphere, holon: string, signer: AnySigner, opts: HolonPublishOptions = {}): Promise<EventTemplate[]> {
   const members = await holonMembers(hs, holon);
   const ambassadors = [...members].filter(([, role]) => role === 'admin').map(([pub]) => pub);
   const ctx = holonProjectionCtx(hs, holon, opts);
@@ -542,7 +542,7 @@ export async function publishGroupState(hs: HoloSphere, holon: string, signer: N
   const prev = perHolon.get(holon) ?? [];
   const changed = templates.filter((_, i) => hashes[i] !== prev[i]);
   perHolon.set(holon, hashes);
-  if (changed.length) hs.publishNostrEvents(changed.map((t) => signer.sign(t)));
+  if (changed.length) hs.publishNostrEvents(await Promise.all(changed.map((t) => signWith(signer, t))));
   return changed;
 }
 

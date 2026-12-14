@@ -172,6 +172,19 @@ when the server has `NOSTR_DERIVATION_SECRET` (the bot's value), so the person
 is linked to every hub their chat is in with no further step; the key lives in
 memory only and is re-derived from the session cookie on each load.
 
+## Screens from outside this repository
+
+A deployment can add tabs that live in another repository: name their modules
+in `HOLONS_VIEW_EXTENSIONS` (comma-separated package specifiers or absolute
+paths) when the kiosk is built or started. Each module exports a `view` —
+`{ id, label, icon?, load, available? }`, see `@holons/core/extensions` —
+whose component is given the holon on screen, the kiosk's HoloSphere, the
+language and who is signed in. The tab is offered where `available` says the
+holon has it, sits on the strip like any other (reorder, pin, hide, `/<id>`
+in the address), and draws with the palette tokens of `src/app.css`. With
+nothing named the kiosk is exactly what this repository holds. The web
+dashboard takes the same modules as pages under `/<holon>/x/<id>`.
+
 ## Voice
 
 The voice widget (hold-to-talk + typed transcripts) runs one of two pipelines

@@ -73,7 +73,7 @@ function setup() {
     return () => {};
   };
   let secret = me.sk;
-  const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSignerSecret: () => secret };
+  const deps: ToolDeps = { getHoloSphere: async () => hs, resolveActor: () => ({ id: '7' }) as never, getSigner: () => signerFromSecretKey(secret) };
   const { server, tools } = capture();
   registerDnaTools(server, deps);
   registerHolonsTools(server, deps);

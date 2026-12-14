@@ -1,12 +1,16 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { NostrSigner } from '@holons/core/holosphere';
+import type { AnySigner } from '@holons/core/holosphere';
 import type { Actor } from '../identity.js';
 
 export interface ToolDeps {
   getHoloSphere: () => Promise<any>;
   resolveActor: (override?: Partial<Actor>) => Actor;
-  /** The instance's signing secret (64-hex), for events core signs outside holosphere (NIP-29 state, join requests). */
-  getSignerSecret?: () => string | null;
+  /**
+   * The key this server writes as for the caller, for events core signs
+   * outside holosphere (NIP-29 state, join requests, kind 0): its own key, or
+   * under OAuth the user's remote signer. Null when it has none.
+   */
+  getSigner?: () => AnySigner | null;
   /**
    * A signer for the member the current call acts for — the key whose pubkey
    * is `resolveActor().id` — for events that only count when the person signs
@@ -15,7 +19,7 @@ export interface ToolDeps {
    * then refuse, never fall back to the instance key. The secret stays inside
    * the signer's closure.
    */
-  getActorSigner?: () => NostrSigner | null;
+  getActorSigner?: () => AnySigner | null;
 }
 
 const DOMAINS = [
@@ -94,5 +98,113 @@ export async function registerAllTools(server: McpServer, deps: ToolDeps): Promi
       console.error(`[holons tools] "${domain}" did not load, its tools are missing: ${error.split('\n')[0]}`);
     }
   }
+  failures.push(...(await registerToolExtensions(server, deps)));
   return failures;
+}
+
+/**
+ * Tool extensions: modules that live outside this repository and add their
+ * own tools to every agent surface (the MCP server, and the chat and voice
+ * assistants that mount these registrations in process). The deployment names
+ * them in `HOLONS_TOOL_EXTENSIONS` — package specifiers or absolute paths,
+ * comma-separated. Empty (the default) loads nothing.
+ */
+export function toolExtensions(raw: string | undefined | null = process.env.HOLONS_TOOL_EXTENSIONS): string[] {
+  return [...new Set(String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
+}
+
+/** What an extension module exports. */
+export interface ToolExtension {
+  registerTools(server: McpServer, deps: ToolDeps): void | Promise<void>;
+}
+
+/**
+ * Load each named extension and let it register its tools. An extension the
+ * deployment asked for and did not get is a failure like a domain that did
+ * not load: reported, never silent.
+ */
+export async function registerToolExtensions(
+  server: McpServer,
+  deps: ToolDeps,
+  specs: readonly string[] = toolExtensions(),
+  load: (spec: string) => Promise<unknown> = importExtension,
+): Promise<ToolDomainFailure[]> {
+  const failures: ToolDomainFailure[] = [];
+  for (const spec of specs) {
+    try {
+      const mod = (await load(spec)) as Partial<ToolExtension> & { default?: Partial<ToolExtension> };
+      const register = mod?.registerTools ?? mod?.default?.registerTools;
+      if (typeof register !== 'function') throw new Error('the module exports no registerTools(server, deps)');
+      await register(server, deps);
+    } catch (err) {
+      const error = (err as Error)?.message ?? String(err);
+      failures.push({ domain: `extension:${spec}`, error });
+      console.error(`[holons tools] extension "${spec}" did not load, its tools are missing: ${error.split('\n')[0]}`);
+    }
+  }
+  return failures;
+}
+
+/** A group message as a chat surface heard it, addressed to the bot or not. */
+export interface HeardInChat {
+  /** 'telegram', 'whatsapp', 'signal'. */
+  platform: string;
+  chatId: string;
+  /** The holon the group is, or is bound to. Unbound groups are never reported. */
+  holonId: string;
+  text: string;
+  senderName?: string;
+  at: number;
+}
+export type ChatObserver = (heard: HeardInChat) => void;
+
+/**
+ * An extension may also ask to hear the groups the bots sit in: it exports
+ * `observeChat(deps)` and is handed every group message of a bound group.
+ * What it does with them is its own business and the deployment's choice in
+ * loading it; nothing in this repository keeps group conversation.
+ */
+export interface ChatExtension {
+  observeChat?(deps: Pick<ToolDeps, 'getHoloSphere'>): ChatObserver | Promise<ChatObserver>;
+}
+
+/**
+ * The observers of every loaded extension, as one function that never
+ * throws into the chat it listens to. Null when no extension listens, so a
+ * surface can skip the work of reporting.
+ */
+export async function chatObservers(
+  deps: Pick<ToolDeps, 'getHoloSphere'>,
+  specs: readonly string[] = toolExtensions(),
+  load: (spec: string) => Promise<unknown> = importExtension,
+): Promise<ChatObserver | null> {
+  const observers: ChatObserver[] = [];
+  for (const spec of specs) {
+    try {
+      const mod = (await load(spec)) as ChatExtension & { default?: ChatExtension };
+      const make = mod?.observeChat ?? mod?.default?.observeChat;
+      if (typeof make === 'function') observers.push(await make(deps));
+    } catch (err) {
+      // A module that did not load was already reported with its tools.
+      console.error(`[holons tools] extension "${spec}" cannot listen to chats: ${((err as Error)?.message ?? String(err)).split('\n')[0]}`);
+    }
+  }
+  if (!observers.length) return null;
+  return (heard) => {
+    for (const observe of observers) {
+      try {
+        observe(heard);
+      } catch {
+        /* an observer never breaks the chat */
+      }
+    }
+  };
+}
+
+async function importExtension(spec: string): Promise<unknown> {
+  if (spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec)) {
+    const { pathToFileURL } = await import('node:url');
+    return import(/* @vite-ignore */ pathToFileURL(spec).href);
+  }
+  return import(/* @vite-ignore */ spec);
 }

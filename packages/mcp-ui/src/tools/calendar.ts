@@ -64,18 +64,17 @@ function toHolonEvents(items: any[]): HolonEvent[] {
 export function registerCalendarTools(server: McpServer, deps: ToolDeps): void {
   server.tool(
     'calendar_ical_feed',
-    'Generate an iCal feed (RFC 5545 .ics text) for a holon. Pulls scheduled quests and events from HoloSphere and runs them through @holons/core/calendar.generateICalFeed.',
+    'Generate an iCal feed (RFC 5545 .ics text) for a holon. Pulls scheduled quests (tasks and events) from HoloSphere and runs them through @holons/core/calendar.generateICalFeed.',
     { holon: z.string().describe('Holon ID (chat ID / DAO ID)') },
     async ({ holon }): Promise<ToolResult> => {
       try {
         const h = await deps.getHoloSphere();
-        const [names, quests, events] = await Promise.all([
+        const [names, quests] = await Promise.all([
           namesFor(h, holon, [holon]),
           h.getAll(holon, 'quests').catch(() => []),
-          h.getAll(holon, 'events').catch(() => []),
         ]);
         const holonName = names[holon] && names[holon] !== holon ? names[holon] : 'Holon Calendar';
-        const items = [...asArray(quests), ...asArray(events)];
+        const items = asArray(quests);
         const calendarEvents = toHolonEvents(items);
         const ical = generateICalFeed(calendarEvents, holonName, holon);
         return ok({

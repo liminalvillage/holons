@@ -69,6 +69,49 @@ describe('relay outbox', () => {
     expect((await reader.get('hub', 'quests', 'q1'))?.title).toBe('Offline tick');
   }, 40000);
 
+  test('close() waits for a burst of writes to reach the relay', async () => {
+    // put() resolves once a record is stored locally. A script that writes a
+    // batch and closes at once used to lose it: the first attempts were still
+    // in flight, flushOutbox skipped them, and close shut the pool under them.
+    const relay = await startRelay();
+    relays.push(relay);
+    const writer = new HoloSphere({
+      appName: APP, privateKey: generateSecretKey(), relays: [relay.url],
+      store: { adapter: 'memory' },
+      nostr: { syncTimeoutMs: 1500, freshnessMs: 0, grants: false, projections: [], reverseSync: false },
+    });
+    for (let i = 0; i < 20; i++) await writer.put('burst', 'quests', { id: `b${i}`, title: `Burst ${i}` });
+    await writer.close();
+    const reader = make(relay.url);
+    expect(await reader.getAll('burst', 'quests')).toHaveLength(20);
+  }, 30000);
+
+  test('flushOutbox() waits for first attempts still in flight', async () => {
+    const relay = await startRelay();
+    relays.push(relay);
+    const sphere = make(relay.url);
+    for (let i = 0; i < 10; i++) await sphere.put('inflight', 'quests', { id: `f${i}`, title: `F ${i}` });
+    await sphere.flushOutbox();
+    expect((await sphere.getOutbox()).length).toBe(0);
+    expect(relay.count()).toBeGreaterThanOrEqual(10);
+  }, 30000);
+
+  test('close({ drainMs: 0 }) does not wait', async () => {
+    const probe = await startRelay();
+    const { url } = probe;
+    await probe.close();
+    const sphere = new HoloSphere({
+      appName: APP, privateKey: generateSecretKey(), relays: [url],
+      store: { adapter: 'memory' },
+      nostr: { syncTimeoutMs: 1500, freshnessMs: 0, grants: false, projections: [], reverseSync: false },
+    });
+    await sphere.ready();
+    await sphere.put('down', 'quests', { id: 'd1', title: 'Nobody listens' });
+    const t0 = Date.now();
+    await sphere.close({ drainMs: 0 });
+    expect(Date.now() - t0).toBeLessThan(1000);
+  }, 20000);
+
   test('an acknowledged write leaves the outbox', async () => {
     const relay = await startRelay();
     relays.push(relay);

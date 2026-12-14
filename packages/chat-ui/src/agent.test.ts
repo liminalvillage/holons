@@ -391,6 +391,41 @@ describe('SandboxAgent', () => {
     expect(seenPrompts[0]).toContain(`uploaded at ${PIC}`);
   });
 
+  it('tells the model where a document was uploaded, and that it cannot read it', async () => {
+    const seenPrompts: string[] = [];
+    const inner = scripted([], 'Kept.');
+    const provider = {
+      ...inner.provider,
+      begin(params: Parameters<typeof inner.provider.begin>[0]) {
+        seenPrompts.push(JSON.stringify(params));
+        return inner.provider.begin(params);
+      },
+    };
+    const agent = new SandboxAgent({
+      source: fakeToolSource(READ_TOOLS),
+      histories: new GroupHistories(),
+      provider,
+      timeZone: 'UTC',
+    });
+    await agent.reply({
+      chatId: 'g1',
+      holonId: 'h1',
+      actor,
+      text: '',
+      documents: [
+        { url: 'https://blossom.holons.io/b.pdf', name: 'quote.pdf' },
+        { failed: 'the document is too large' },
+      ],
+    });
+    expect(seenPrompts[0]).toContain(
+      'attached a document (\\"quote.pdf\\"), uploaded at https://blossom.holons.io/b.pdf'
+    );
+    expect(seenPrompts[0]).toContain(
+      'could not be stored (the document is too large)'
+    );
+    expect(seenPrompts[0]).toContain('(sent a document without a message)');
+  });
+
   it('shows the model the photo itself, this turn only, a few at most', async () => {
     const shown: unknown[] = [];
     const inner = scripted([], 'It says: water the tomatoes.');

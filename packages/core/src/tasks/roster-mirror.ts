@@ -49,7 +49,7 @@ import { participantsOf, rosterDiff } from './participants.js';
 import type { Quest, QuestParticipant } from './types.js';
 
 /** The lenses whose records carry a roster. */
-export const ROSTER_LENSES: readonly string[] = ['quests', 'events'];
+export const ROSTER_LENSES: readonly string[] = ['quests'];
 
 /** The slice of a HoloSphere instance the mirror touches. */
 export interface RosterMirrorHost extends WriteTargetHost {

@@ -6,7 +6,13 @@ import { generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import { bytesToHex } from '@noble/hashes/utils';
 import { createSecretCustody } from '../auth/custody.js';
 import { deriveIdentityProviderKey, deriveShiftCoordinatorKey, deriveTelegramNostrKey } from '../auth/derive.js';
-import { createIdentityContext, remoteSignerFromBunker, remoteSignerFromSecretKey, signerFromSecretKey } from './signers.js';
+import {
+  createIdentityContext,
+  remoteSignerFromBunker,
+  remoteSignerFromNostrConnect,
+  remoteSignerFromSecretKey,
+  signerFromSecretKey,
+} from './signers.js';
 import { createHoloSphere } from './factory.js';
 
 const template = { kind: 1, created_at: 1_700_000_000, tags: [] as string[][], content: 'hi' };
@@ -157,5 +163,66 @@ describe('remote signers', () => {
     } finally {
       await hs.close();
     }
+  });
+});
+
+describe('remoteSignerFromNostrConnect', () => {
+  it('builds a nostrconnect URI for its client key and resolves once a signer answers', async () => {
+    const userSk = generateSecretKey();
+    const local = remoteSignerFromSecretKey(userSk);
+    const signerPk = getPublicKey(generateSecretKey());
+    let seenUri = '';
+    const session = remoteSignerFromNostrConnect({
+      relays: ['wss://relay.example'],
+      name: 'Holons MCP',
+      perms: ['sign_event:30078'],
+      createClient: async (_sk, uri) => {
+        seenUri = uri;
+        return {
+          bp: { pubkey: signerPk, relays: ['wss://relay.example'], secret: null },
+          connect: async () => {},
+          getPublicKey: async () => local.pubkey,
+          signEvent: local.signEvent,
+          nip44Encrypt: local.nip44Encrypt,
+          nip44Decrypt: local.nip44Decrypt,
+          close: async () => {},
+        };
+      },
+    });
+    const url = new URL(session.uri.replace('nostrconnect://', 'http://'));
+    expect(url.hostname).toBe(getPublicKey(session.clientSecretKey));
+    expect(url.searchParams.getAll('relay')).toEqual(['wss://relay.example']);
+    expect(url.searchParams.get('secret')).toMatch(/^[0-9a-f]{32}$/);
+    expect(url.searchParams.get('name')).toBe('Holons MCP');
+    expect(url.searchParams.get('perms')).toBe('sign_event:30078');
+    const r = await session.connected;
+    expect(seenUri).toBe(session.uri);
+    expect(r.pubkey).toBe(local.pubkey);
+    expect(r.bunker).toEqual({ pubkey: signerPk, relays: ['wss://relay.example'], secret: null });
+    const ev = await r.signEvent(template);
+    expect(verifyEvent(ev)).toBe(true);
+  });
+
+  it('needs a relay', () => {
+    expect(() => remoteSignerFromNostrConnect({ relays: [] })).toThrow(/relay/);
+  });
+
+  it('refuses a signature made by any key but the one the signer claims', async () => {
+    const claimed = remoteSignerFromSecretKey(generateSecretKey());
+    const other = remoteSignerFromSecretKey(generateSecretKey());
+    const session = remoteSignerFromNostrConnect({
+      relays: ['wss://relay.example'],
+      createClient: async () => ({
+        bp: { pubkey: claimed.pubkey, relays: ['wss://relay.example'], secret: null },
+        connect: async () => {},
+        getPublicKey: async () => claimed.pubkey,
+        signEvent: other.signEvent,
+        nip44Encrypt: other.nip44Encrypt,
+        nip44Decrypt: other.nip44Decrypt,
+        close: async () => {},
+      }),
+    });
+    const r = await session.connected;
+    await expect(r.signEvent(template)).rejects.toThrow(/does not verify/);
   });
 });

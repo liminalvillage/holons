@@ -68,6 +68,7 @@ import {
   BARE_MENTION_TEXT,
   WORDLESS_REPLY_TEXT,
   type InboundAudio,
+  type InboundDocument,
   type InboundPicture,
   type QuotedContext,
   type ReplyInput,
@@ -78,6 +79,7 @@ import { textReply, type ChatReply } from './media/reply.js';
 import type { MembershipSync } from './membership.js';
 import type { PremiumGate } from './premium.js';
 import type { Log, SandboxActor } from './types.js';
+import type { HeardInChat } from './toolSource.js';
 
 /** A group the bot is in, as the operator surface lists it. */
 export interface KnownChat {
@@ -129,6 +131,17 @@ export interface ChatSandboxDeps {
   premium?: PremiumGate;
   /** Recent unaddressed group talk (default: a fresh in-memory window). */
   recent?: RecentChatter;
+  /**
+   * An extension that listens to group chats (`ToolSource.observe`): told
+   * every message of a bound group, addressed to the bot or not. Absent =
+   * nobody listens.
+   */
+  observe?: (heard: HeardInChat) => void;
+  /**
+   * Private chats → the personal holon the bot founded for the account
+   * (`PERSONAL_HOLONS_LENS`). Absent: private chats answer only commands.
+   */
+  personal?: ChatBindingStore;
   now?: () => number;
   log?: Log;
 }
@@ -151,6 +164,8 @@ export interface GroupTurn {
   voice?: () => Promise<string | null>;
   /** Photos sent with (or quoted by) the message, hosted. */
   pictures?: () => Promise<InboundPicture[]>;
+  /** Documents (PDFs) sent with the message or the one it replies to, hosted. */
+  documents?: () => Promise<InboundDocument[]>;
   /**
    * Voice notes sent with (or quoted by) the message: transcribed and hosted.
    * Supersedes `voice` for the member's own voice note when present.
@@ -167,6 +182,40 @@ export interface DirectTurn {
   /** The sender as a participant (its canonical id is what the key derives from). */
   participant: ChatParticipant;
   text: string;
+}
+
+/** A private message in plain words: the assistant, on the sender's personal holon. */
+export interface PrivateTurn extends DirectTurn {
+  /** Display name on the message. */
+  senderName?: string;
+  voice?: GroupTurn['voice'];
+  pictures?: GroupTurn['pictures'];
+  documents?: GroupTurn['documents'];
+  audio?: GroupTurn['audio'];
+  quoted?: QuotedContext;
+}
+
+/** The binding id of a private chat: one per account, never a group's id. */
+export function privateChatId(
+  participant: Pick<ChatParticipant, 'id'>
+): string {
+  return `dm:${participant.id}`;
+}
+
+/**
+ * An operator's command in a private chat (`groups`, `create 2`,
+ * `link 2 <holon>`, `premium 2 30`, or anything with a slash): everything
+ * else an operator writes is plain words for the assistant, like anyone's.
+ */
+export function isOperatorCommand(text: string): boolean {
+  const t = String(text ?? '').trim();
+  return (
+    /^[/!]\w/.test(t) ||
+    /^(groups|holons|list)$/i.test(t) ||
+    /^(premium|unpremium)\s+\d+(\s+\S+)?$/i.test(t) ||
+    /^create\s+\d+$/i.test(t) ||
+    /^link\s+\d+\s+\S+$/i.test(t)
+  );
 }
 
 /** Whether a message is the link command. */
@@ -324,6 +373,31 @@ export class ChatSandbox {
   overhear(chatId: string, text: string, from?: string): void {
     if (/^[/!]\w/.test(text.trim())) return;
     this.recent.record(chatId, text, from);
+    this.report(chatId, text, from);
+  }
+
+  /**
+   * Tell a listening extension what was said, when the group is bound to a
+   * holon. Never founds, never waits, never throws into the chat.
+   */
+  private report(chatId: string, text: string, from?: string): void {
+    const observe = this.deps.observe;
+    if (!observe || !text.trim()) return;
+    const at = this.now();
+    void this.deps.bindings
+      .get(chatId)
+      .then(binding => {
+        if (!binding) return;
+        observe({
+          platform: this.deps.provider,
+          chatId,
+          holonId: binding.holonId,
+          text,
+          ...(from ? { senderName: from } : {}),
+          at,
+        });
+      })
+      .catch(() => undefined);
   }
 
   /**
@@ -356,6 +430,170 @@ export class ChatSandbox {
     return reply;
   }
 
+  /**
+   * The words of a turn: typed, or heard from its voice note; a wordless
+   * reply or mention becomes the guess-and-confirm instruction. A reply
+   * instead when there is nothing to work with (`talk`: the chat has recent
+   * conversation a bare mention can point at).
+   */
+  private async whatWasSaid(
+    turn: Pick<
+      GroupTurn,
+      'text' | 'voice' | 'pictures' | 'documents' | 'audio' | 'quoted'
+    >,
+    talk: boolean
+  ): Promise<
+    | { reply: ChatReply }
+    | {
+        text: string;
+        audio: InboundAudio[];
+        pictures: InboundPicture[];
+        documents: InboundDocument[];
+      }
+  > {
+    const audio = turn.audio ? await turn.audio() : [];
+    let text = turn.text;
+    const own = audio.find(a => !a.quoted);
+    if (!text && own) {
+      if ('failed' in own)
+        return {
+          reply: textReply(
+            `I could not understand that voice note (${own.failed}) — please write it as text.`
+          ),
+        };
+      text = own.transcript;
+    } else if (!text && turn.voice) {
+      const heard = await turn.voice();
+      if (heard === null)
+        return {
+          reply: textReply(
+            'I cannot listen to voice notes here yet — please write it as text.'
+          ),
+        };
+      text = heard;
+    }
+    const pictures = turn.pictures ? await turn.pictures() : [];
+    const documents = turn.documents ? await turn.documents() : [];
+    if (!text && (audio.length || turn.quoted?.text || turn.quoted?.taskId))
+      text = WORDLESS_REPLY_TEXT;
+    if (!text && !pictures.length && !documents.length) {
+      if (!talk) return { reply: textReply(BARE_MENTION_REPLY) };
+      text = BARE_MENTION_TEXT;
+    }
+    return { text, audio, pictures, documents };
+  }
+
+  /**
+   * A private message in plain words: the assistant, always, on the sender's
+   * personal holon — the Telegram one their account is linked to, else the
+   * one this bot founded for the account (founded on first contact). Free:
+   * premium gates groups only. Null when this bot keeps no personal holons.
+   */
+  async privateMessage(turn: PrivateTurn): Promise<ChatReply | null> {
+    if (!this.deps.personal) return null;
+    const holonId = await this.personalHolon(
+      turn.participant,
+      turn.participant.name ?? turn.senderName
+    );
+    if (!holonId)
+      return textReply(
+        'I could not open your personal holon just now. Try again in a minute.'
+      );
+    const chatId = privateChatId(turn.participant);
+    const said = await this.whatWasSaid(turn, false);
+    if ('reply' in said) return said.reply;
+    const { text, audio, pictures, documents } = said;
+    return this.deps.agent.reply({
+      chatId,
+      holonId,
+      holonName: 'your personal holon',
+      actor: {
+        id: this.deps.membership.memberKey(turn.participant),
+        name: turn.participant.name ?? turn.senderName ?? undefined,
+        isAdmin: true,
+      },
+      text,
+      ...(pictures.length ? { pictures } : {}),
+      ...(documents.length ? { documents } : {}),
+      ...(audio.length ? { audio } : {}),
+      ...(turn.quoted ? { quoted: turn.quoted } : {}),
+      ...(this.linkCodesEnabled()
+        ? {
+            linkCode: (scope: LinkCodeScope) =>
+              scope === 'person'
+                ? this.issuePersonCode(turn.participant, { inGroup: false })
+                : Promise.resolve(
+                    'Group codes are made in the group itself: send /linkcode there.'
+                  ),
+          }
+        : {}),
+    });
+  }
+
+  /** In-flight founding of personal holons, per private chat. */
+  private readonly foundingPersonal = new Map<string, Promise<string | null>>();
+
+  /**
+   * The account's personal holon: its linked Telegram person, else the one
+   * founded for it here (founded now, the account seated as its admin).
+   */
+  async personalHolon(
+    participant: ChatParticipant,
+    name?: string
+  ): Promise<string | null> {
+    const key = this.deps.membership.memberKey(participant);
+    if (this.deps.linkCodes) {
+      try {
+        const person = await personOfAccount(
+          this.deps.linkCodes,
+          this.deps.provider,
+          key
+        );
+        if (person) return person;
+      } catch {
+        /* unreadable link: the account's own holon */
+      }
+    }
+    const store = this.deps.personal;
+    if (!store) return null;
+    const chatId = privateChatId(participant);
+    const owner: ChatParticipant = { ...participant, admin: true };
+    const existing = await store.get(chatId);
+    if (existing) {
+      this.syncOnce(existing, [owner]);
+      return existing.holonId;
+    }
+    const pending = this.foundingPersonal.get(chatId);
+    if (pending) return pending;
+    const run = (async () => {
+      try {
+        const holonName = name?.trim()
+          ? `${name.trim()} (personal)`
+          : `Personal holon (${this.deps.surface})`;
+        const holonId = await this.deps.createHolon(holonName);
+        const binding = makeChatBinding({
+          provider: this.deps.provider,
+          chatId,
+          holonId,
+          mode: 'created',
+          chatName: holonName,
+          now: this.now(),
+        });
+        await store.set(binding);
+        this.syncOnce(binding, [owner]);
+        this.deps.log?.info('Founded a personal holon', { holon: holonId });
+        return holonId;
+      } catch (err) {
+        this.deps.log?.warn('Could not found a personal holon', {
+          error: String(err),
+        });
+        return null;
+      }
+    })().finally(() => this.foundingPersonal.delete(chatId));
+    this.foundingPersonal.set(chatId, run);
+    return run;
+  }
+
   private async groupTurn(turn: GroupTurn): Promise<ChatReply | null> {
     const command = /^[/!](\w+)\s*(.*)$/s.exec(turn.text);
     if (command) {
@@ -378,6 +616,11 @@ export class ChatSandbox {
       return textReply(this.unboundText());
     }
     this.syncOnce(binding, turn.participants);
+    this.report(
+      turn.chatId,
+      turn.text,
+      turn.participant.name ?? turn.senderName ?? undefined
+    );
 
     // Premium before any paid work (speech to text, the model).
     if (
@@ -391,31 +634,10 @@ export class ChatSandbox {
       return textReply(this.deps.premium.offer(binding.holonId));
     }
 
-    const audio = turn.audio ? await turn.audio() : [];
-    let text = turn.text;
-    const own = audio.find(a => !a.quoted);
-    if (!text && own) {
-      if ('failed' in own)
-        return textReply(
-          `I could not understand that voice note (${own.failed}) — please write it as text.`
-        );
-      text = own.transcript;
-    } else if (!text && turn.voice) {
-      const heard = await turn.voice();
-      if (heard === null)
-        return textReply(
-          'I cannot listen to voice notes here yet — please write it as text.'
-        );
-      text = heard;
-    }
-    const pictures = turn.pictures ? await turn.pictures() : [];
-    if (!text && (audio.length || turn.quoted?.text || turn.quoted?.taskId))
-      text = WORDLESS_REPLY_TEXT;
     const recent = this.recent.get(turn.chatId);
-    if (!text && !pictures.length) {
-      if (!recent.length) return textReply(BARE_MENTION_REPLY);
-      text = BARE_MENTION_TEXT;
-    }
+    const said = await this.whatWasSaid(turn, recent.length > 0);
+    if ('reply' in said) return said.reply;
+    const { text, audio, pictures, documents } = said;
 
     const actor: SandboxActor = {
       id: this.deps.membership.memberKey(turn.participant),
@@ -429,6 +651,7 @@ export class ChatSandbox {
       actor,
       text,
       ...(pictures.length ? { pictures } : {}),
+      ...(documents.length ? { documents } : {}),
       ...(audio.length ? { audio } : {}),
       ...(turn.quoted ? { quoted: turn.quoted } : {}),
       ...(recent.length ? { recent } : {}),

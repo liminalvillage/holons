@@ -198,6 +198,10 @@ export const GUARDED_SETTINGS_FIELDS = Object.freeze([
   // The edition switch and its per-holon module toggles (core/edition): which
   // product a holon runs is an ambassador's call, never a member's.
   'edition', 'features',
+  // What the holon lets out of its knowledge to federation partners, and how
+  // far it travels: what leaves the group is an ambassador's call, like the
+  // federation link itself.
+  'brain',
 ]);
 
 /**

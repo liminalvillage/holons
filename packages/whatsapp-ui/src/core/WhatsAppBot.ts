@@ -14,12 +14,14 @@ import {
   chatKeys,
   GroupHistories,
   HolosphereChatBindings,
+  PERSONAL_HOLONS_LENS,
   MembershipSync,
   SandboxAgent,
   coreMembershipOps,
   createInProcessToolSource,
   createTranscriber,
   hostInboundAudio,
+  hostInboundDocument,
   hostInboundImage,
   ProactiveRunner,
   coreProactiveOps,
@@ -212,11 +214,18 @@ export class WhatsAppBot {
             ) as unknown as RawGroupMetadata[];
           },
           bindings: deps.bindings as HolosphereChatBindings,
+          personal: new HolosphereChatBindings(
+            h.hs,
+            PROVIDER,
+            log,
+            PERSONAL_HOLONS_LENS
+          ),
           directory: deps.directory as GroupDirectory,
           histories: deps.histories as GroupHistories,
           membership: deps.membership as MembershipSync,
           agent: deps.agent as SandboxAgent,
           premium: deps.premium as PremiumGate,
+          observe: (deps.tools as ToolSource).observe,
           transcriber: deps.transcriber as Awaited<
             ReturnType<typeof createTranscriber>
           >,
@@ -234,6 +243,9 @@ export class WhatsAppBot {
             : undefined,
           hostAudio: config.pictures
             ? bytes => hostInboundAudio(bytes, { signer, servers })
+            : undefined,
+          hostDocument: config.pictures
+            ? bytes => hostInboundDocument(bytes, { signer, servers })
             : undefined,
           media: { servers },
           phoneForLid: async jid => {
@@ -257,6 +269,7 @@ export class WhatsAppBot {
           'agent',
           'premium',
           'transcriber',
+          'tools',
         ],
       }
     );

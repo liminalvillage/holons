@@ -345,6 +345,16 @@ function setTabPref(key: string, pref: TabPref): void {
   else persist(key, pref === "on" ? "1" : "0");
 }
 
+/** A tab a view extension adds: `auto` (shown where the holon has it) unless the caretaker chose. */
+export function resolveExtensionPref(id: string): TabPref {
+  return resolveTabPref(`kiosk_ext_${id}`);
+}
+
+/** Persist the caretaker's choice for an extension's tab. */
+export function setExtensionPref(id: string, pref: TabPref): void {
+  setTabPref(`kiosk_ext_${id}`, pref);
+}
+
 /** The Library tab preference; `auto` (content-driven) unless the caretaker chose. */
 export function resolveLibraryPref(): TabPref {
   return resolveTabPref(LIBRARY_KEY);

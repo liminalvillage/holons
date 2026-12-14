@@ -15,7 +15,6 @@ import {
 } from '@holons/core/users';
 import type { ToolDeps } from './index.js';
 import { publishProfile } from '@holons/core/identity';
-import { signerFromSecretKey } from '@holons/core/holosphere';
 import { nameResolver } from './names.js';
 
 const userIdSchema = z.union([z.string(), z.number()]);
@@ -139,10 +138,10 @@ export function registerUsersTools(server: McpServer, deps: ToolDeps): void {
         // the relays hold, so a name set here shows on any Nostr client and
         // nothing another client set is lost.
         const hs = db as unknown as { currentPubkey?: string };
-        const secret = deps.getSignerSecret?.();
+        const signer = deps.getSigner?.() ?? null;
         let published = false;
-        if (secret && hs.currentPubkey && String(p.id).toLowerCase() === String(hs.currentPubkey).toLowerCase()) {
-          const ev = await publishProfile(db as never, signerFromSecretKey(secret), {
+        if (signer && hs.currentPubkey && String(p.id).toLowerCase() === String(hs.currentPubkey).toLowerCase()) {
+          const ev = await publishProfile(db as never, signer, {
             first_name: p.first_name, last_name: p.last_name, username: p.username,
           }, { holon });
           published = !!ev;

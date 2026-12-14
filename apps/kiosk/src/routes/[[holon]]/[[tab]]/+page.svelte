@@ -3,7 +3,13 @@
   import { onDestroy } from "svelte";
   import { scale } from "svelte/transition";
   import { backOut } from "svelte/easing";
-  import { activeTab, boardReady, holonId, joinPage } from "$lib/stores";
+  import {
+    activeTab,
+    boardReady,
+    extensionOf,
+    holonId,
+    joinPage,
+  } from "$lib/stores";
   import {
     boardFullscreen,
     fullscreenMotion,
@@ -22,9 +28,13 @@
   import FlowsView from "$lib/views/FlowsView.svelte";
   import StockView from "$lib/views/StockView.svelte";
   import OffersView from "$lib/views/OffersView.svelte";
+  import ExtensionView from "$lib/views/ExtensionView.svelte";
   import OnboardingView from "$lib/views/OnboardingView.svelte";
   import FrontPage from "$lib/views/FrontPage.svelte";
   import ApplyWalk from "$lib/views/ApplyWalk.svelte";
+
+  // A tab from outside this repository (see @holons/core/extensions).
+  $: extension = extensionOf($activeTab);
 
   // Full screen belongs to the board on screen: another holon (or leaving
   // the board) starts with the chrome back.
@@ -92,6 +102,8 @@
           <StockView />
         {:else if $activeTab === "offers"}
           <OffersView />
+        {:else if extension}
+          <ExtensionView view={extension} />
         {/if}
       </div>
     {/key}

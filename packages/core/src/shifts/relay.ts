@@ -7,7 +7,7 @@
 // caller-supplied `NostrSigner` — no private key ever reaches this module.
 
 import type { Event } from 'nostr-tools/pure';
-import type { NostrSigner } from '../holosphere/signers.js';
+import { signWith, type AnySigner } from '../holosphere/signers.js';
 import {
   buildOccurrenceDeleteTemplate,
   buildOccurrenceTemplate,
@@ -147,7 +147,7 @@ export interface ShiftRelayClient {
    */
   publishRsvp(
     opts: Omit<BuildRsvpOptions, 'previous'> & {
-      signer: NostrSigner;
+      signer: AnySigner;
       previous?: ShiftRsvp;
       identity?: ShiftIdentityMap;
     },
@@ -160,7 +160,7 @@ export interface ShiftRelayClient {
    * board update) and per-relay outcomes.
    */
   publishOccurrence(
-    opts: Omit<BuildOccurrenceOptions, 'now'> & { signer: NostrSigner },
+    opts: Omit<BuildOccurrenceOptions, 'now'> & { signer: AnySigner },
   ): Promise<{ event: Event; occurrence: ShiftOccurrence; results: PromiseSettledResult<string>[] }>;
   /**
    * Sign and publish one NIP-09 retraction naming every given occurrence.
@@ -168,7 +168,7 @@ export interface ShiftRelayClient {
    * drops the rest, so callers filter by `pubkey` first.
    */
   deleteOccurrences(opts: {
-    signer: NostrSigner;
+    signer: AnySigner;
     occurrences: Array<Pick<ShiftOccurrence, 'address'> & Partial<Pick<ShiftOccurrence, 'id' | 'pubkey'>>>;
     reason?: string;
   }): Promise<{ event: Event; results: PromiseSettledResult<string>[] }>;
@@ -497,14 +497,14 @@ export function createShiftRelayClient(options: ShiftRelayClientOptions): ShiftR
         }
         prev = latestRsvpFor(build.occurrence, signer.pubkey, others, ident);
       }
-      const event = signer.sign(buildRsvpTemplate({ ...build, previous: prev }));
+      const event = await signWith(signer, buildRsvpTemplate({ ...build, previous: prev }));
       return { event, results: await publishEvent(event) };
     },
     async publishOccurrence({ signer, ...build }) {
       if (options.coordinatorPubkey && signer.pubkey.toLowerCase() !== options.coordinatorPubkey.toLowerCase()) {
         throw new Error('publishOccurrence: the signer is not the trusted coordinator');
       }
-      const event = signer.sign(buildOccurrenceTemplate(build));
+      const event = await signWith(signer, buildOccurrenceTemplate(build));
       const occurrence = parseShiftOccurrence(event);
       if (!occurrence) throw new Error('publishOccurrence: built an unparsable occurrence');
       return { event, occurrence, results: await publishEvent(event) };
@@ -512,7 +512,7 @@ export function createShiftRelayClient(options: ShiftRelayClientOptions): ShiftR
     async deleteOccurrences({ signer, occurrences, reason }) {
       const mine = occurrences.filter((o) => !o.pubkey || o.pubkey.toLowerCase() === signer.pubkey.toLowerCase());
       if (!mine.length) throw new Error('deleteOccurrences: none of these occurrences were published by the signer');
-      const event = signer.sign(buildOccurrenceDeleteTemplate(mine, { reason }));
+      const event = await signWith(signer, buildOccurrenceDeleteTemplate(mine, { reason }));
       return { event, results: await publishEvent(event) };
     },
     close() {

@@ -70,7 +70,9 @@ const ADMIN_NAMES: ReadonlyArray<RegExp> = [
   /^dna_(gene_put|gene_remove|reorder)$/,
   /^equation_save$/,
   /^onboarding_(config_save|confirm)$/,
-  /^protocol_policy_set$/,
+  // Setting a policy is an admin's word whatever it governs — including the
+  // policies of tools an extension adds (see `HOLONS_TOOL_EXTENSIONS`).
+  /_policy_set$/,
   /^privacy_(lock|unlock)$/,
   /^pot_(token_add|token_remove|treasury_set|record_set|rights_sign_record)$/,
   /^allocation_save$/,
