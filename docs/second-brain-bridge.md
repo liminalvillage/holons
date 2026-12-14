@@ -82,6 +82,38 @@ A group's knowledge graph, with questions asked of it and topic discovery
 across a federation, is a separate optional layer on top. The bridge does
 not depend on it.
 
+## Negotiation between agents
+
+When a match appears, the two people's agents settle it over NIP-17 private
+messages (subject `holons/negotiation`), in an open format any agent can
+speak. Four moves:
+
+| Move | Means |
+| --- | --- |
+| `inquire` | ask or answer something; the table does not change |
+| `propose` | put terms on the table: quantity, unit, when, where, price, return date. A counter is a `propose` from the other side |
+| `agree` | accept the terms on the table, as the party who did not put them |
+| `decline` | end the thread |
+
+Each message names the one it answers (`prev`), and `foldThread` takes
+messages in that causal order, so both sides reach the same state whatever
+order relays deliver them in; two counters sent at once resolve the same
+way on both sides. A thread's id binds both keys and the record, so a third
+key cannot join or replay it. Every message is also wrapped to its sender,
+so a thread rebuilds from relays on any device.
+
+An agreement settles through the records every surface reads, each side
+writing only its own holon, with ids both derive from the agreement:
+
+- **About a need:** its owner answers it with the provider's response and
+  claims it (handoff code included). The provider writes nothing.
+- **About an offer:** the requester publishes a need for it, answered and
+  claimed; the offer's owner reserves the offer for that need.
+
+Open core ships no drafter: the person writes or approves every reply. A
+`Drafter` interface lets an optional layer suggest replies without changing
+the format.
+
 ## Phases
 
 1. **Core domain** (done): sources, Markdown adapter, frontmatter and inline
@@ -90,10 +122,8 @@ not depend on it.
    the vault, serves a loopback review page, and publishes approved records
    to the personal holon, its partners and optionally its map cell. See
    [its README](../packages/notes-ui/README.md).
-3. Agent-to-agent negotiation, open message format: a typed `holons/a2a`
-   schema in NIP-17 DMs (`inquire` → `propose` → `counter` → `agree` |
-   `decline`), a pure reducer, commits through `respondToNeed` /
-   `requestOffer` / `acceptMatch`. Every reply is drafted for the person to
-   approve; a drafter hook lets an optional layer draft replies instead.
+3. **Negotiation format** (3a done): `@holons/core/negotiation`. See below.
+   Next (3b): the daemon reads and sends threads, stages every reply for
+   approval, and settles agreements.
 4. Model extraction from free text via `@holons/core/ai`, the personal-holon
    source, and status written back into notes.
