@@ -81,6 +81,17 @@ describe('settlement', () => {
     expect(res.reservation).toMatchObject({ id: ids.reservationId, needId: ids.needId, needHolonId: 'holon-a', responseId: ids.responseId, quantity: 2 });
   });
 
+  it('subject an offer: the requester still settles after the provider reserved all of it for them', () => {
+    const offer = createOffer({ holonId: 'holon-b', initiator: { id: 'holon-b' }, title: 'drill', supply: { quantity: 2, unit: 'kg' }, id: 'offer-1', now: 1 });
+    const a = agree({ kind: 'offer', holon: 'holon-b', id: 'offer-1' }, giver, asker);
+    const reserved = reserveForAgreement(offer, a, 10);
+    expect(reserved.ok).toBe(true);
+    expect(needForAgreedOffer(reserved.offer, a, { id: 'holon-a' }, 11).ok).toBe(true);
+    // Someone else's reservation still counts.
+    const taken = { ...reserved.offer, reservations: reserved.offer.reservations.map((r) => ({ ...r, id: 'resv-other' })) };
+    expect(needForAgreedOffer(taken, a, { id: 'holon-a' }, 11)).toMatchObject({ ok: false, reason: /insufficient/ });
+  });
+
   it('refuses to settle a different record', () => {
     const a = agree({ kind: 'need', holon: 'holon-a', id: 'need-1' }, asker, giver);
     const other = createNeed({ holonId: 'holon-a', initiator: { id: 'holon-a' }, title: 'x', id: 'need-2' });

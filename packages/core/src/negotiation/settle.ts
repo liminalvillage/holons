@@ -92,9 +92,13 @@ export function settleNeed(need: PublishedNeed, a: Agreement, now = Date.now()):
 export function needForAgreedOffer(offer: OfferRecord, a: Agreement, initiator: QuestInitiator, now = Date.now()): SettleResult<PublishedNeed | null> {
   if (a.subject.kind !== 'offer' || String(offer.id) !== a.subject.id) return { ok: false, record: null, reason: 'not the agreed offer' };
   const ids = agreementIds(a);
+  // The provider may have reserved for this very agreement already: those units are ours, not taken.
+  const available = (offer.reservations ?? []).some((r) => r.id === ids.reservationId)
+    ? { ...offer, reservations: offer.reservations.filter((r) => r.id !== ids.reservationId) }
+    : offer;
   let need: PublishedNeed;
   try {
-    need = needFromOffer(offer, a.subject.holon, {
+    need = needFromOffer(available, a.subject.holon, {
       holonId: a.requester.holon,
       initiator,
       quantity: a.terms.quantity,

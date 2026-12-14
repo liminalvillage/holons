@@ -10,7 +10,9 @@
  * of a thread into its state the same way on both sides; `openThread` /
  * `reply` write the next message; an agreement settles through the need and
  * offer records every surface reads (`settleNeed`, `needForAgreedOffer`,
- * `reserveForAgreement`), each side writing only its own holon. A `Drafter`
+ * `reserveForAgreement`, run against a store by `settleAgreement`), each
+ * side writing only its own holon. A record names the agent key to write to
+ * in its `negotiate` field (`negotiationContact`). A `Drafter`
  * may suggest replies; open core ships none — the person decides.
  * See docs/second-brain-bridge.md.
  */
@@ -47,3 +49,7 @@ export {
   type SettleResult,
   type SettlementStep,
 } from './settle.js';
+
+export { NEGOTIATE_FIELD, negotiationContact, subjectOfRecord } from './contact.js';
+
+export { settleAgreement, type SettleContext, type SettleOutcome, type SettlePorts } from './runner.js';

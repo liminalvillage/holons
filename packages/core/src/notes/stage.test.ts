@@ -56,6 +56,12 @@ describe('candidateToRecord', () => {
     expect(r.description).toBe(need.description);
     expect(r.tags).toEqual(['tools']);
   });
+
+  it('names the agent key to negotiate with, only when given one', () => {
+    const key = 'AB'.repeat(32);
+    expect(candidateToRecord(offer, { ...ctx, negotiate: key }).negotiate).toBe(key.toLowerCase());
+    expect('negotiate' in candidateToRecord(offer, ctx)).toBe(false);
+  });
 });
 
 describe('disclosure helpers', () => {

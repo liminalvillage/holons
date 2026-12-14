@@ -12,6 +12,7 @@ import type { PublishedNeed } from '../needs/types.js';
 import { createOffer } from '../offers/transform.js';
 import type { OfferRecord } from '../offers/types.js';
 import type { QuestInitiator } from '../tasks/types.js';
+import { NEGOTIATE_FIELD } from '../negotiation/contact.js';
 import type { NoteCandidate, DisclosurePolicy } from './types.js';
 
 export interface RecordContext {
@@ -22,6 +23,8 @@ export interface RecordContext {
   /** The H3 cell the person publishes from. */
   hex?: string;
   policy?: DisclosurePolicy;
+  /** The agent key (hex) that negotiates for these records; others write to it. */
+  negotiate?: string;
   now?: number;
 }
 
@@ -60,16 +63,9 @@ export function candidateToRecord(c: NoteCandidate, ctx: RecordContext): Publish
     id: noteRecordId(c),
     now: ctx.now,
   };
-  if (c.kind === 'need') {
-    return createNeed({
-      ...common,
-      demand: { quantity: c.quantity, unit: c.unit },
-      urgency: c.urgency,
-    });
-  }
-  return createOffer({
-    ...common,
-    supply: { quantity: c.quantity, unit: c.unit },
-    mode: c.mode,
-  });
+  const record: PublishedNeed | OfferRecord =
+    c.kind === 'need'
+      ? createNeed({ ...common, demand: { quantity: c.quantity, unit: c.unit }, urgency: c.urgency })
+      : createOffer({ ...common, supply: { quantity: c.quantity, unit: c.unit }, mode: c.mode });
+  return ctx.negotiate ? { ...record, [NEGOTIATE_FIELD]: ctx.negotiate.toLowerCase() } : record;
 }
