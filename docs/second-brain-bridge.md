@@ -47,6 +47,42 @@ Or a list line anywhere in any note is one item:
 A ticked box (`- [x]`) is done and never proposed. A note with
 `holons: false` (or `private`), or tagged `private`, yields nothing at all.
 
+### Letting a model read a note
+
+A note with `holons: suggest` in its frontmatter may also be read by a model
+(Claude, through `@holons/core/ai`), which lists the needs and offers the
+text states in passing ("we ran out of flour, I need 2 kg before Friday").
+Reading a note this way sends its text to the model's provider, so:
+
+- only notes marked `holons: suggest` are sent, never a private one, and the
+  daemon must be started with `--ai`;
+- every suggestion must quote the note, and one whose quote is not in the
+  note is dropped;
+- each suggestion is staged like any other, marked "Suggested by AI", and
+  publishes nothing until approved;
+- a note is read again only when its text changes.
+
+### Your holon's profile
+
+With `--profile-needs` the daemon also reads the needs on the profile in
+your personal holon (the list `/needs` edits on Telegram), each one as if it
+were a `- #need …` line.
+
+### Status in your notes
+
+With `--write-back`, what became of each published record is written back
+into the note it came from, so the note stays the one place to look:
+
+```markdown
+- [ ] #need 2 kg flour [holons-status:: claimed]
+- [x] #offer 3 hours guitar lessons [holons-status:: fulfilled]
+```
+
+A whole-note declaration gets `holons-status:` in its frontmatter, and a
+`holons: suggest` note a frontmatter list (`"flour: claimed"`). The status
+field is not a declaration, so it never changes a record. A note edited
+while the daemon updates it is left alone and tried again later.
+
 ## What leaves your notes
 
 Nothing is written without the person's approval: every candidate is a
@@ -138,5 +174,7 @@ the format.
    only threads about the person's records or ones they opened, shows them
    on the review page, sends only what the person writes there, and settles
    every agreement into their holon.
-4. Model extraction from free text via `@holons/core/ai`, the personal-holon
-   source, and status written back into notes.
+4. **Model reading, profile, write-back** (done): `suggestCandidates`
+   (opt-in per note), `createHolonSource`, `setLineStatus` /
+   `setFrontmatterStatus`; the daemon flags `--ai`, `--profile-needs`,
+   `--write-back`.

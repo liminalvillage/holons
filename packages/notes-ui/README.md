@@ -4,7 +4,9 @@ A local daemon beside your Markdown or Obsidian vault. It reads what your
 notes declare you need or could give, proposes each as a need or offer, and
 publishes only the ones you approve on a review page. Your notes never leave
 your machine: only the approved records do, with the title, category and
-amount (the note text and tags only if you allow them).
+amount (the note text and tags only if you allow them). The one exception
+is opt-in: with `--ai`, notes you mark `holons: suggest` are sent to
+Anthropic to be read (see below).
 
 The rules are `@holons/core/notes`; this package is the runner. Concept and
 note syntax: [docs/second-brain-bridge.md](../../docs/second-brain-bridge.md).
@@ -41,6 +43,18 @@ HOLONS_NOTES_KEY=nsec1… node packages/notes-ui/dist/cli.js \
   `--max-hex-res <n>` (map publishing is refused when your holon's cell is
   finer).
 
+## Optional: a model, your profile, status in your notes
+
+- `--ai` lets Claude suggest needs and offers from notes that say
+  `holons: suggest` in their frontmatter. It needs `ANTHROPIC_API_KEY`, and
+  those notes' text goes to Anthropic; no other note does. Suggestions are
+  marked on the review page and publish nothing until you approve them.
+- `--profile-needs` also reads the needs on your personal holon's profile.
+- `--write-back` writes each record's status into its note
+  (`[holons-status:: claimed]` on the line, or `holons-status:` in the
+  frontmatter), and ticks a line once it is fulfilled. Without it, the
+  daemon never writes to your vault.
+
 ## Conversations
 
 Every record the bridge publishes names your agent's key (`negotiate`), so
@@ -62,7 +76,9 @@ so nothing reaches another agent there.
 Kept outside the vault in `~/.holons-notes/<vault id>/state.json` (mode
 600): the salt that keeps published refs unguessable, the last scan time,
 what waits for review, what you turned down ("Not this" is never
-proposed again), and your conversations (rebuildable from relays). Do not delete it: a new salt makes every note propose a
+proposed again), which note each published record came from (for
+write-back), the model's last suggestions per note, and your conversations
+(rebuildable from relays). Do not delete it: a new salt makes every note propose a
 new record.
 
 ## Review page safety

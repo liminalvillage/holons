@@ -3,13 +3,20 @@
 //
 // A vault on disk as core's `VaultFs` port. Dot-folders (`.obsidian`,
 // `.trash`, `.git`) are never walked, and nothing outside the vault root is
-// ever read: symlinks are not followed.
+// ever read: symlinks are not followed. Writing (status write-back, only when
+// asked for) replaces a Markdown note atomically, and only if nobody changed
+// it since it was read.
 
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import type { VaultFs } from '@holons/core/notes';
 
-export function nodeVaultFs(root: string): VaultFs {
+export interface WritableVaultFs extends VaultFs {
+  /** Replace a note's text, unless it no longer reads `expected`; false when it changed meanwhile. */
+  write(path: string, text: string, expected: string): Promise<boolean>;
+}
+
+export function nodeVaultFs(root: string): WritableVaultFs {
   const base = resolve(root);
   const inside = (path: string): string => {
     const abs = resolve(base, path);
@@ -35,5 +42,15 @@ export function nodeVaultFs(root: string): VaultFs {
       return out;
     },
     read: async (path) => readFile(inside(path), 'utf8'),
+    async write(path, text, expected) {
+      if (!/\.md$/i.test(path)) throw new Error(`not a note: ${path}`);
+      const abs = inside(path);
+      if ((await readFile(abs, 'utf8')) !== expected) return false;
+      const { mode } = await stat(abs);
+      const tmp = `${abs}.holons-${process.pid}.tmp`;
+      await writeFile(tmp, text, { mode: mode & 0o777 });
+      await rename(tmp, abs);
+      return true;
+    },
   };
 }

@@ -16,11 +16,22 @@ import { randomBytes } from 'node:crypto';
 import { npubOf, pubkeyOfSecret, secretHexOf } from '@holons/core/auth';
 import { createHoloSphere } from '@holons/core/holosphere';
 import { readSettingsHex } from '@holons/core/federation';
-import { createMarkdownSource, disclosedHex, type DisclosurePolicy } from '@holons/core/notes';
+import { aiConfigured, aiModel, completeJSON, createClaude } from '@holons/core/ai';
+import {
+  combineSources,
+  createHolonSource,
+  createMarkdownSource,
+  disclosedHex,
+  suggestCandidates,
+  type Ask,
+  type DisclosurePolicy,
+  type NoteSource,
+} from '@holons/core/notes';
 import { createBridge } from './bridge.js';
 import { nodeVaultFs } from './fs.js';
 import { holosphereBridgePorts, holosphereNegotiatorPorts } from './holosphere.js';
 import { createNegotiator } from './negotiate.js';
+import { createWriteBack } from './writeback.js';
 import { startReviewServer } from './server.js';
 import { defaultStatePath, loadState, saveState } from './state.js';
 
@@ -39,6 +50,11 @@ const USAGE = `holons-notes --vault <folder> --holon <id> [options]
   --max-hex-res <n>        Refuse map publishing finer than this H3 resolution.
   --state <file>           Where the bridge keeps its state (default under ~/.holons-notes).
   --relays <url,url>       Relays to use (default: the deployment's, from the environment).
+  --ai                     Let a model (Claude, ANTHROPIC_API_KEY) suggest needs and
+                           offers from notes marked \`holons: suggest\`. Those notes'
+                           text is sent to Anthropic; no other note is.
+  --write-back             Write each record's status back into its note.
+  --profile-needs          Also read the needs on your holon's profile.
   --local                  No relays: a local store only, for trying it out.
   --once                   Scan once, print the proposals, and exit.
 `;
@@ -64,6 +80,9 @@ async function main(): Promise<void> {
       'max-hex-res': { type: 'string' },
       state: { type: 'string' },
       relays: { type: 'string' },
+      ai: { type: 'boolean', default: false },
+      'write-back': { type: 'boolean', default: false },
+      'profile-needs': { type: 'boolean', default: false },
       local: { type: 'boolean', default: false },
       once: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -121,23 +140,47 @@ async function main(): Promise<void> {
   const initiator = { id: values.user ?? holon };
   const save = (s: typeof state) => saveState(statePath, s);
 
+  if (values.ai && !aiConfigured(process.env)) fail('--ai needs ANTHROPIC_API_KEY in the environment');
+  const ask: Ask | null = values.ai
+    ? async ({ system, user, schema }) => {
+        const { output } = await completeJSON({ client: createClaude(process.env), model: aiModel(process.env), system, user, schema, effort: 'low' });
+        return output;
+      }
+    : null;
+
+  const vaultFs = nodeVaultFs(vault);
+  const sources: NoteSource[] = [createMarkdownSource(vaultFs)];
+  if (values['profile-needs']) {
+    const userId = values.user ?? holon;
+    sources.push(
+      createHolonSource({
+        holonId: holon,
+        readNeeds: async () => ((await (hs as any).get(holon, 'users', userId)) as { needs?: unknown[] } | null)?.needs,
+      }),
+    );
+  }
+
   const bridge = createBridge({
-    source: createMarkdownSource(nodeVaultFs(vault)),
+    source: sources.length === 1 ? sources[0] : combineSources(sources),
     state,
     save,
     ports,
+    log,
+    ...(ask ? { suggest: (note, declared) => suggestCandidates(note, { salt: state.salt, ask, declared }) } : {}),
     // Each record names this agent's key, so other agents know where to write about it.
     record: { holonId: holon, initiator, policy, negotiate: me },
   });
+  const negotiatorPorts = holosphereNegotiatorPorts(hs, ports);
   const negotiator = createNegotiator({
     secret: privateKey!,
     myHolon: holon,
     initiator,
     state,
     save,
-    ports: holosphereNegotiatorPorts(hs, ports),
+    ports: negotiatorPorts,
     log,
   });
+  const writeBack = values['write-back'] ? createWriteBack({ fs: vaultFs, state, save, read: (id) => negotiatorPorts.get(holon, id), log }) : null;
 
   const first = await bridge.scan();
   log(`read ${first.notes} note(s), ${bridge.pending().length} proposal(s) waiting`);
@@ -162,7 +205,10 @@ async function main(): Promise<void> {
       .then((r) => r.proposed && log(`${r.proposed} new proposal(s) from ${r.notes} changed note(s)`))
       .catch((err) => log(`scan failed: ${err instanceof Error ? err.message : String(err)}`));
     // An agreement whose record was not readable yet settles on a later pass.
-    negotiator.settle().catch((err) => log(`settling failed: ${err instanceof Error ? err.message : String(err)}`));
+    negotiator
+      .settle()
+      .then(() => writeBack?.())
+      .catch((err) => log(`settling or write-back failed: ${err instanceof Error ? err.message : String(err)}`));
   }, interval);
   const stop = () => {
     clearInterval(timer);

@@ -12,6 +12,18 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Changeset } from '@holons/core/actions';
 import type { Draft, Received } from '@holons/core/negotiation';
+import type { NoteCandidate } from '@holons/core/notes';
+
+/** A record the person published from a note: where it came from, and the status last written there. */
+export interface PublishedEntry {
+  /** `<source>:<id>` of the note, as `origins`. */
+  origin: string;
+  title: string;
+  /** Read out by a model, not declared: its status goes to the note's frontmatter list. */
+  suggested?: boolean;
+  /** The status last written into the note. */
+  status?: string;
+}
 
 /** What the agent remembers of its conversations (all of it rebuildable from relays). */
 export interface NegotiationState {
@@ -33,8 +45,12 @@ export interface BridgeState {
   lastScan: number;
   /** Proposals waiting for the person. */
   pending: Changeset;
-  /** Which note each pending proposal came from (vault-relative path; stays local). */
+  /** Which note each pending proposal came from, as `<source>:<id>` (stays local). */
   origins: Record<string, string>;
+  /** A model's suggestions per note, kept while the note's text is the same (so it is read once). */
+  suggestions: Record<string, { hash: string; candidates: NoteCandidate[] }>;
+  /** Record id → the note it came from, for status write-back. */
+  published: Record<string, PublishedEntry>;
   /** Proposal ids the person turned down: never proposed again. */
   dismissed: string[];
   negotiation: NegotiationState;
@@ -45,6 +61,8 @@ export const freshState = (): BridgeState => ({
   lastScan: 0,
   pending: { changes: [] },
   origins: {},
+  suggestions: {},
+  published: {},
   dismissed: [],
   negotiation: freshNegotiation(),
 });
@@ -73,6 +91,8 @@ export async function loadState(path: string): Promise<BridgeState> {
     lastScan: typeof raw.lastScan === 'number' ? raw.lastScan : 0,
     pending: raw.pending && Array.isArray(raw.pending.changes) ? raw.pending : { changes: [] },
     origins: raw.origins && typeof raw.origins === 'object' ? { ...raw.origins } : {},
+    suggestions: raw.suggestions && typeof raw.suggestions === 'object' ? { ...raw.suggestions } : {},
+    published: raw.published && typeof raw.published === 'object' ? { ...raw.published } : {},
     dismissed: Array.isArray(raw.dismissed) ? raw.dismissed.map(String) : [],
     negotiation: loadNegotiation(raw.negotiation),
   };
