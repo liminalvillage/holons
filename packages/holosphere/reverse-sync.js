@@ -13,8 +13,11 @@
 //
 // Trust: only pubkeys returned by `trustedAuthors(holon)` (host-supplied —
 // holon signer + members' derived keys + settings extras; default: own key ∪
-// the sphere's read-list) may claim anything. RSVPs toggle the SIGNER's
-// participation (the codec resolves the member from the pubkey); kind 0 is
+// the sphere's read-list) may claim anything — with one exception: an RSVP
+// that names the holon (`h` or `t=group-<holon>`) counts from ANY verified
+// key, because all it can claim is the SIGNER's own participation (the codec
+// resolves the member from the pubkey, else lists the key itself). Going is
+// going: taking part in one event needs no seat in its holon. Kind 0 is
 // applied only to the signer's own user record.
 //
 // This module owns no subscription. It describes the REQ shapes a holon's
@@ -81,6 +84,11 @@ export function createReverseSync(holo, {
     return [];
   }
 
+  /** Does the event itself say it is for `holon` (its `h`, or Elinor's `t=group-<holon>`)? */
+  function namesHolon(event, holon) {
+    return (event.tags || []).some((t) => (t[0] === 'h' && t[1] === holon) || (t[0] === 't' && t[1] === `group-${holon}`));
+  }
+
   function applyKey(r, holon) {
     return (r.rsvp || r.reaction) ? `${r.kind}|${r.pubkey}|${r.lens}|${holon}|${r.id}`
       : r.kind === 0 ? `0|${r.pubkey}|${holon}`
@@ -103,8 +111,10 @@ export function createReverseSync(holo, {
     for (const { hook, reversed: r, holon } of claims) {
       const st = holons.get(holon);
       if (st && event.created_at > st.lastAt) st.lastAt = event.created_at;
-      const trusted = await authorsFor(holon);
-      if (!trusted.includes(String(event.pubkey).toLowerCase())) { vlog('untrusted author', event.pubkey.slice(0, 8), 'for', holon); continue; }
+      if (!(r.rsvp && namesHolon(event, holon))) {
+        const trusted = await authorsFor(holon);
+        if (!trusted.includes(String(event.pubkey).toLowerCase())) { vlog('untrusted author', event.pubkey.slice(0, 8), 'for', holon); continue; }
+      }
       const ak = applyKey(r, holon);
       if ((applied.get(ak) || 0) >= event.created_at) continue;   // stale or replayed claim
       applied.set(ak, event.created_at);

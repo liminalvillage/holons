@@ -40,6 +40,7 @@ import {
   groupStateHash,
 } from '../nostr/groups.js';
 import type { EventTemplate, NostrEventLike, ProjectionCtx } from '../nostr/types.js';
+import { calendarRsvpTemplate, type CalendarRecord } from '../nostr/codecs/calendar.js';
 import { ensureHolonSealed, sync as syncPrivacy } from '../privacy/audience.js';
 import { addHolonMember, foundHolon, holonMembers, myHolonRole, newHolonIdFor, removeHolonMember } from '../protocol/founding.js';
 import { readMembersLog } from '../protocol/membership.js';
@@ -221,6 +222,27 @@ export async function applyToHolon(hs: HoloSphere, holon: string, signer: NostrS
   if (acknowledged !== current) throw new DnaChanged(holon, current, acknowledged);
   const ctx = holonProjectionCtx(hs, holon, opts);
   const event = signer.sign(groupJoinRequestTemplate(ctx, holon, opts.reason ?? '', opts.telegramId, current));
+  hs.publishNostrEvents(event);
+  return event;
+}
+
+/**
+ * Take part in (or leave) ONE quest or event of a holon, with no seat in it:
+ * a NIP-52 RSVP signed by the person (`calendarRsvpTemplate`). Every app that
+ * reads the holon folds it into the record's participants — going is going;
+ * an organiser can still take them off. Members may use it too, but their
+ * own write to the record lands sooner.
+ */
+export function rsvpToQuest(
+  hs: HoloSphere,
+  holon: string,
+  item: Pick<CalendarRecord, 'id' | 'when' | 'date'>,
+  signer: NostrSigner,
+  going: boolean,
+  opts: HolonPublishOptions & { lens?: 'quests' | 'events' } = {},
+): SignedEvent {
+  const ctx = holonProjectionCtx(hs, holon, opts);
+  const event = signer.sign(calendarRsvpTemplate(ctx, holon, opts.lens ?? 'quests', item, going));
   hs.publishNostrEvents(event);
   return event;
 }
