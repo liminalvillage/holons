@@ -40,7 +40,7 @@ import {
   groupStateHash,
 } from '../nostr/groups.js';
 import type { EventTemplate, NostrEventLike, ProjectionCtx } from '../nostr/types.js';
-import { calendarRsvpTemplate, type CalendarRecord } from '../nostr/codecs/calendar.js';
+import { calendarRsvpTemplate, type CalendarRecord, type RsvpTarget } from '../nostr/codecs/calendar.js';
 import { ensureHolonSealed, sync as syncPrivacy } from '../privacy/audience.js';
 import { addHolonMember, foundHolon, holonMembers, myHolonRole, newHolonIdFor, removeHolonMember } from '../protocol/founding.js';
 import { readMembersLog } from '../protocol/membership.js';
@@ -233,16 +233,16 @@ export async function applyToHolon(hs: HoloSphere, holon: string, signer: AnySig
  * an organiser can still take them off. Members may use it too, but their
  * own write to the record lands sooner.
  */
-export function rsvpToQuest(
+export async function rsvpToQuest(
   hs: HoloSphere,
   holon: string,
-  item: Pick<CalendarRecord, 'id' | 'when' | 'date'>,
-  signer: NostrSigner,
+  item: RsvpTarget,
+  signer: AnySigner,
   going: boolean,
   opts: HolonPublishOptions & { lens?: 'quests' | 'events' } = {},
-): SignedEvent {
+): Promise<SignedEvent> {
   const ctx = holonProjectionCtx(hs, holon, opts);
-  const event = signer.sign(calendarRsvpTemplate(ctx, holon, opts.lens ?? 'quests', item, going));
+  const event = await signWith(signer, calendarRsvpTemplate(ctx, holon, opts.lens ?? 'quests', item, going));
   hs.publishNostrEvents(event);
   return event;
 }

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
 import { createHoloSphere } from '../holosphere/factory.js';
-import { signerFromSecretKey } from '../holosphere/signers.js';
+import { remoteSignerFromSecretKey, signerFromSecretKey } from '../holosphere/signers.js';
 import { calendarCodec, CALENDAR_DATE_KIND, CALENDAR_RSVP_KIND, CALENDAR_TIME_KIND } from '../nostr/codecs/calendar.js';
 import { parseProjectionAddress, projectionDTag } from '../nostr/tags.js';
 import type { NostrEventLike } from '../nostr/types.js';
@@ -28,11 +28,11 @@ function instance() {
 }
 
 describe('rsvpToQuest', () => {
-  it('signs an RSVP by the person, naming the holon, that folds them in and out', () => {
+  it('signs an RSVP by the person, naming the holon, that folds them in and out', async () => {
     const { hs, published } = instance();
     const signer = signerFromSecretKey(bytesToHex(stranger.sk));
     const quest = { id: 'q1', title: 'Harvest', when: '2026-12-20T09:00:00Z', participants: [] };
-    const going = rsvpToQuest(hs, HOLON, quest, signer, true, { appName: APP });
+    const going = await rsvpToQuest(hs, HOLON, quest, signer, true, { appName: APP });
     expect(published).toEqual([going]);
     expect(going.kind).toBe(CALENDAR_RSVP_KIND);
     expect(going.pubkey).toBe(stranger.pk);
@@ -49,14 +49,22 @@ describe('rsvpToQuest', () => {
     const joined = codec.merge!(quest, codec.parse!(going, ctx)!, ctx)!;
     expect(joined.participants).toEqual([{ id: stranger.pk }]);
 
-    const leaving = rsvpToQuest(hs, HOLON, quest, signer, false, { appName: APP, now: () => going.created_at + 1 });
+    const leaving = await rsvpToQuest(hs, HOLON, quest, signer, false, { appName: APP, now: () => going.created_at + 1 });
     expect(codec.merge!(joined, codec.parse!(leaving, ctx)!, ctx)!.participants).toEqual([]);
   });
 
-  it('addresses a date-only or undated quest as a date event', () => {
+  it('addresses a date-only or undated quest as a date event', async () => {
     const { hs } = instance();
     const signer = signerFromSecretKey(bytesToHex(stranger.sk));
-    const ev = rsvpToQuest(hs, HOLON, { id: 7, when: '2026-12-20' }, signer, true);
+    const ev = await rsvpToQuest(hs, HOLON, { id: 7, when: '2026-12-20' }, signer, true);
     expect(parseProjectionAddress(ev.tags.find((t) => t[0] === 'a')?.[1])!.kind).toBe(CALENDAR_DATE_KIND);
+  });
+
+  it('signs through a remote signer too (NIP-46, a signer app)', async () => {
+    const { hs, published } = instance();
+    const remote = remoteSignerFromSecretKey(bytesToHex(stranger.sk));
+    const ev = await rsvpToQuest(hs, HOLON, { id: 'q2', when: '2026-12-20T09:00:00Z' }, remote, true, { appName: APP });
+    expect(ev.pubkey).toBe(stranger.pk);
+    expect(published).toEqual([ev]);
   });
 });

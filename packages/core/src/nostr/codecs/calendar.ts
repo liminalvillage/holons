@@ -183,11 +183,18 @@ function retractCalendar(lens: string, holon: string, id: string, ctx: Projectio
  * else 31922) under `ctx.holonPubkey`; one per person and record (`d`), so a
  * later answer replaces the earlier one.
  */
+/** What an RSVP needs of its record: which one, and whether it has a time. */
+export interface RsvpTarget {
+  id?: string | number;
+  when?: string | null;
+  date?: string | null;
+}
+
 export function calendarRsvpTemplate(
   ctx: ProjectionCtx,
   holon: string,
   lens: 'quests' | 'events',
-  item: Pick<CalendarRecord, 'id' | 'when' | 'date'>,
+  item: RsvpTarget,
   going: boolean,
 ): EventTemplate {
   const id = item.id as string | number;
