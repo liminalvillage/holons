@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { request, type Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Bridge } from './bridge.js';
+import type { Negotiator } from './negotiate.js';
 import { nodeVaultFs } from './fs.js';
 import { WRITE_HEADER, startReviewServer } from './server.js';
 import { defaultStatePath, loadState, saveState } from './state.js';
@@ -116,3 +117,55 @@ describe('review server', () => {
   });
 });
 
+
+describe('review server: conversations', () => {
+  let server: Server;
+  let base: string;
+  const sent: unknown[] = [];
+  const bridge: Bridge = { scan: async () => ({ notes: 0, proposed: 0, dropped: 0 }), pending: () => [], approve: async () => [], dismiss: async () => 0 };
+  const negotiator = {
+    me: 'a'.repeat(64),
+    start: () => () => {},
+    receive: async () => false,
+    threads: () => [],
+    open: async (holon: string, id: string, move: unknown) => (sent.push(['open', holon, id, move]), { id: 'm1' }),
+    send: async (thread: string, move: { type: string }) => {
+      if (move.type === 'agree') throw new Error('negotiation: agree is not a move you can make now');
+      sent.push(['send', thread, move]);
+      return { id: 'm2' };
+    },
+    discardDraft: async () => true,
+    settle: async () => [],
+  } as unknown as Negotiator;
+  beforeEach(async () => {
+    sent.length = 0;
+    server = await startReviewServer({ bridge, negotiator, port: 0 });
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterEach(() => new Promise<void>((r) => server.close(() => r())));
+  const h = { [WRITE_HEADER]: '1', 'content-type': 'application/json' };
+  const post = (path: string, body: unknown, headers: Record<string, string> = h) => fetch(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+
+  it('lists threads with my key and shows the section', async () => {
+    expect(await (await fetch(`${base}/api/threads`)).json()).toEqual({ me: 'a'.repeat(64), threads: [] });
+    expect(await (await fetch(`${base}/`)).text()).toContain('Conversations');
+  });
+
+  it('sends only with the header, numbers as numbers, empty fields left out', async () => {
+    expect((await post('/api/threads/send', { thread: 't', type: 'propose', terms: {} }, { 'content-type': 'application/json' })).status).toBe(403);
+    expect((await post('/api/threads/send', { thread: 't', type: 'propose', terms: { quantity: '2', unit: 'kg', when: '' }, note: ' hi ' })).status).toBe(200);
+    expect(sent).toEqual([['send', 't', { type: 'propose', terms: { quantity: 2, unit: 'kg' }, note: 'hi' }]]);
+  });
+
+  it('turns a refused move into a 400 the page can show', async () => {
+    const res = await post('/api/threads/send', { thread: 't', type: 'agree' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'agree is not a move you can make now' });
+  });
+
+  it('opens only with a question or a proposal', async () => {
+    expect((await post('/api/threads/open', { holon: 'h', id: 'o', type: 'agree' })).status).toBe(400);
+    expect((await post('/api/threads/open', { holon: ' h ', id: 'o', type: 'inquire', note: 'still free?' })).status).toBe(200);
+    expect(sent).toEqual([['open', 'h', 'o', { type: 'inquire', note: 'still free?' }]]);
+  });
+});

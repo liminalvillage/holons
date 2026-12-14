@@ -3,20 +3,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // holons-notes: the second-brain bridge as a local daemon. Watches a vault,
-// proposes the needs and offers its notes declare, and publishes the ones
-// approved on the review page. See docs/second-brain-bridge.md.
+// proposes the needs and offers its notes declare, publishes the ones
+// approved on the review page, and carries the conversations other agents
+// start about them (open negotiation format, every reply written or approved
+// by the person, agreements settled into their holon).
+// See docs/second-brain-bridge.md.
 
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { randomBytes } from 'node:crypto';
-import { secretHexOf } from '@holons/core/auth';
+import { npubOf, pubkeyOfSecret, secretHexOf } from '@holons/core/auth';
 import { createHoloSphere } from '@holons/core/holosphere';
 import { readSettingsHex } from '@holons/core/federation';
 import { createMarkdownSource, disclosedHex, type DisclosurePolicy } from '@holons/core/notes';
 import { createBridge } from './bridge.js';
 import { nodeVaultFs } from './fs.js';
-import { holosphereBridgePorts } from './holosphere.js';
+import { holosphereBridgePorts, holosphereNegotiatorPorts } from './holosphere.js';
+import { createNegotiator } from './negotiate.js';
 import { startReviewServer } from './server.js';
 import { defaultStatePath, loadState, saveState } from './state.js';
 
@@ -113,13 +117,26 @@ async function main(): Promise<void> {
     }
   }
   const ports = holosphereBridgePorts(hs, holon, { toPartners: !values['no-partners'], toHex, log });
+  const me = pubkeyOfSecret(privateKey!);
+  const initiator = { id: values.user ?? holon };
+  const save = (s: typeof state) => saveState(statePath, s);
 
   const bridge = createBridge({
     source: createMarkdownSource(nodeVaultFs(vault)),
     state,
-    save: (s) => saveState(statePath, s),
+    save,
     ports,
-    record: { holonId: holon, initiator: { id: values.user ?? holon }, policy },
+    // Each record names this agent's key, so other agents know where to write about it.
+    record: { holonId: holon, initiator, policy, negotiate: me },
+  });
+  const negotiator = createNegotiator({
+    secret: privateKey!,
+    myHolon: holon,
+    initiator,
+    state,
+    save,
+    ports: holosphereNegotiatorPorts(hs, ports),
+    log,
   });
 
   const first = await bridge.scan();
@@ -134,16 +151,22 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  await startReviewServer({ bridge, port, holonLabel: holon });
+  await startReviewServer({ bridge, negotiator, port, holonLabel: holon });
   log(`review page: http://127.0.0.1:${port}/`);
+  if (values.local) log('local mode: no relays, so no conversation reaches another agent');
+  else log(`your agent listens as ${npubOf(me)}`);
+  const stopListening = negotiator.start();
   const timer = setInterval(() => {
     bridge
       .scan()
       .then((r) => r.proposed && log(`${r.proposed} new proposal(s) from ${r.notes} changed note(s)`))
       .catch((err) => log(`scan failed: ${err instanceof Error ? err.message : String(err)}`));
+    // An agreement whose record was not readable yet settles on a later pass.
+    negotiator.settle().catch((err) => log(`settling failed: ${err instanceof Error ? err.message : String(err)}`));
   }, interval);
   const stop = () => {
     clearInterval(timer);
+    stopListening();
     process.exit(0);
   };
   process.on('SIGINT', stop);

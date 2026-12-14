@@ -10,7 +10,10 @@ import type { HoloSphere } from '@holons/core/holosphere';
 import { readSettingsHex } from '@holons/core/federation';
 import { publishNeedNearby, type PublishedNeed } from '@holons/core/needs';
 import { isOfferRecord, publishOfferNearby } from '@holons/core/offers';
+import { directMessageFilter, type NostrEventLike } from '@holons/core/nostr';
+import type { Quest } from '@holons/core/tasks';
 import type { BridgePorts } from './bridge.js';
+import type { NegotiatorPorts } from './negotiate.js';
 
 export interface PublishOptions {
   /** Copies to federation partners. Default true. */
@@ -41,5 +44,24 @@ export function holosphereBridgePorts(hs: HoloSphere, holonId: string, opts: Pub
       return true;
     },
     hex: () => readSettingsHex(hs, holonId),
+  };
+}
+
+/**
+ * The negotiator's ports: read any holon's need or offer, write to mine as
+ * the bridge publishes (so a claimed need or a reserved offer reaches the same
+ * partners and map cell), and gift wraps in and out on the relay set — one
+ * live REQ for the inbox.
+ */
+export function holosphereNegotiatorPorts(hs: HoloSphere, bridge: Pick<BridgePorts, 'publish'>): NegotiatorPorts {
+  const h = hs as any;
+  return {
+    async get(holon, id) {
+      const r = (await h.get(holon, 'quests', id)) as Quest | null;
+      return r && !(r as { _deleted?: boolean })._deleted ? r : null;
+    },
+    write: (holon, record) => bridge.publish(holon, record),
+    publish: (events) => h.publishNostrEvents(events),
+    listen: (pubkey, sinceSec, onWrap) => h.subscribeNostr(directMessageFilter(pubkey, sinceSec), (e: NostrEventLike) => onWrap(e)),
   };
 }

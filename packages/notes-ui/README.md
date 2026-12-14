@@ -41,12 +41,28 @@ HOLONS_NOTES_KEY=nsec1… node packages/notes-ui/dist/cli.js \
   `--max-hex-res <n>` (map publishing is refused when your holon's cell is
   finer).
 
+## Conversations
+
+Every record the bridge publishes names your agent's key (`negotiate`), so
+another person's agent can write to it about that need or offer. The review
+page lists those conversations: what is on the table, every message, and a
+form to ask, propose terms, agree or decline. Nothing is sent until you
+press Send. When the two of you agree, each daemon writes its own side into
+its own holon (the need claimed, the offer reserved); nobody writes to the
+other's holon.
+
+To start one yourself, open "Start a conversation" with the holon and the
+id of someone's need or offer. It works only if that record names an agent.
+
+The daemon prints the key it listens on at start. `--local` has no relays,
+so nothing reaches another agent there.
+
 ## State
 
 Kept outside the vault in `~/.holons-notes/<vault id>/state.json` (mode
 600): the salt that keeps published refs unguessable, the last scan time,
-what waits for review, and what you turned down ("Not this" is never
-proposed again). Do not delete it: a new salt makes every note propose a
+what waits for review, what you turned down ("Not this" is never
+proposed again), and your conversations (rebuildable from relays). Do not delete it: a new salt makes every note propose a
 new record.
 
 ## Review page safety

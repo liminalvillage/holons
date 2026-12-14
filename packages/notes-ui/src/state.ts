@@ -11,6 +11,21 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Changeset } from '@holons/core/actions';
+import type { Draft, Received } from '@holons/core/negotiation';
+
+/** What the agent remembers of its conversations (all of it rebuildable from relays). */
+export interface NegotiationState {
+  /** Every negotiation message read or sent, both sides. */
+  messages: Received[];
+  /** Newest gift-wrap time seen (seconds), to resume listening from. */
+  since: number;
+  /** Agreement id → how settling it went on this side. */
+  settlements: Record<string, { done: boolean; reason?: string; wrote?: { holon: string; id: string }; at: number }>;
+  /** Suggested replies waiting for the person, one per thread, for the message they answer. */
+  drafts: Array<{ thread: string; basedOn: string; draft: Draft }>;
+}
+
+export const freshNegotiation = (): NegotiationState => ({ messages: [], since: 0, settlements: {}, drafts: [] });
 
 export interface BridgeState {
   salt: string;
@@ -22,6 +37,7 @@ export interface BridgeState {
   origins: Record<string, string>;
   /** Proposal ids the person turned down: never proposed again. */
   dismissed: string[];
+  negotiation: NegotiationState;
 }
 
 export const freshState = (): BridgeState => ({
@@ -30,6 +46,7 @@ export const freshState = (): BridgeState => ({
   pending: { changes: [] },
   origins: {},
   dismissed: [],
+  negotiation: freshNegotiation(),
 });
 
 /** The default state file for a vault: one per vault path, under the home folder. */
@@ -57,13 +74,35 @@ export async function loadState(path: string): Promise<BridgeState> {
     pending: raw.pending && Array.isArray(raw.pending.changes) ? raw.pending : { changes: [] },
     origins: raw.origins && typeof raw.origins === 'object' ? { ...raw.origins } : {},
     dismissed: Array.isArray(raw.dismissed) ? raw.dismissed.map(String) : [],
+    negotiation: loadNegotiation(raw.negotiation),
   };
 }
 
-/** Written to a temporary file then renamed, so a crash never leaves half a state. */
-export async function saveState(path: string, state: BridgeState): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-  await rename(tmp, path);
+function loadNegotiation(raw: Partial<NegotiationState> | undefined): NegotiationState {
+  const n = raw && typeof raw === 'object' ? raw : {};
+  return {
+    messages: Array.isArray(n.messages) ? n.messages : [],
+    since: typeof n.since === 'number' ? n.since : 0,
+    settlements: n.settlements && typeof n.settlements === 'object' ? { ...n.settlements } : {},
+    drafts: Array.isArray(n.drafts) ? n.drafts : [],
+  };
+}
+
+const writing = new Map<string, Promise<void>>();
+
+/**
+ * Written to a temporary file then renamed, so a crash never leaves half a
+ * state; writes to one path queue, so the notes bridge and the negotiator
+ * never race on the temporary file.
+ */
+export function saveState(path: string, state: BridgeState): Promise<void> {
+  const write = async () => {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const tmp = `${path}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+    await rename(tmp, path);
+  };
+  const next = (writing.get(path) ?? Promise.resolve()).then(write, write);
+  writing.set(path, next.catch(() => undefined));
+  return next;
 }

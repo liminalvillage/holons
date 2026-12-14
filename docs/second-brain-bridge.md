@@ -86,7 +86,10 @@ not depend on it.
 
 When a match appears, the two people's agents settle it over NIP-17 private
 messages (subject `holons/negotiation`), in an open format any agent can
-speak. Four moves:
+speak. A record says where to write about it: its `negotiate` field holds
+the key its agent listens on (the bridge sets it on every record it
+publishes). A record without one is not negotiated in this format; nobody
+guesses a key from a user id. Four moves:
 
 | Move | Means |
 | --- | --- |
@@ -110,6 +113,14 @@ writing only its own holon, with ids both derive from the agreement:
 - **About an offer:** the requester publishes a need for it, answered and
   claimed; the offer's owner reserves the offer for that need.
 
+`settleAgreement` runs a side's step against a store. It is idempotent and
+order-free: the requester still settles when the owner has already reserved
+the offer for them, and a record that cannot be read yet settles on a later
+pass.
+
+One thread per pair of keys per record: after a decline, that pair does not
+reopen talk about the same record.
+
 Open core ships no drafter: the person writes or approves every reply. A
 `Drafter` interface lets an optional layer suggest replies without changing
 the format.
@@ -122,8 +133,10 @@ the format.
    the vault, serves a loopback review page, and publishes approved records
    to the personal holon, its partners and optionally its map cell. See
    [its README](../packages/notes-ui/README.md).
-3. **Negotiation format** (3a done): `@holons/core/negotiation`. See below.
-   Next (3b): the daemon reads and sends threads, stages every reply for
-   approval, and settles agreements.
+3. **Negotiation** (done): the format is `@holons/core/negotiation` (see
+   above). The daemon listens for messages to its key (one live REQ), keeps
+   only threads about the person's records or ones they opened, shows them
+   on the review page, sends only what the person writes there, and settles
+   every agreement into their holon.
 4. Model extraction from free text via `@holons/core/ai`, the personal-holon
    source, and status written back into notes.
