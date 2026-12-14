@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The bridge's ports over a Holosphere: what is already published, how an
+// approved record is published (core's own need and offer publishers, so the
+// record lands on the `quests` lens and travels to partners and the map
+// exactly as one made on any other surface), and the holon's map cell.
+
+import type { HoloSphere } from '@holons/core/holosphere';
+import { readSettingsHex } from '@holons/core/federation';
+import { publishNeedNearby, type PublishedNeed } from '@holons/core/needs';
+import { isOfferRecord, publishOfferNearby } from '@holons/core/offers';
+import type { BridgePorts } from './bridge.js';
+
+export interface PublishOptions {
+  /** Copies to federation partners. Default true. */
+  toPartners?: boolean;
+  /** A hologram at the holon's map cell (`settings.hex`). Default false. */
+  toHex?: boolean;
+  log?: (line: string) => void;
+}
+
+export function holosphereBridgePorts(hs: HoloSphere, holonId: string, opts: PublishOptions = {}): BridgePorts {
+  const toPartners = opts.toPartners !== false;
+  const toHex = opts.toHex === true;
+  const log = opts.log ?? (() => {});
+  return {
+    async existingIds() {
+      const all = ((await (hs as any).getAll(holonId, 'quests')) ?? []) as Array<{ id?: unknown; _deleted?: boolean }>;
+      return new Set(all.filter((r) => r && !r._deleted && typeof r.id === 'string' && r.id.startsWith('note-')).map((r) => String(r.id)));
+    },
+    async publish(holon, record) {
+      const outcome = isOfferRecord(record)
+        ? await publishOfferNearby(hs, holon, record, { toPartners, toHex })
+        : await publishNeedNearby(hs, holon, record as PublishedNeed, {
+            toPartners,
+            toHex,
+            urgent: (record as PublishedNeed).urgency === 'urgent',
+          });
+      for (const e of outcome.errors) log(`${record.title}: ${e}`);
+      return true;
+    },
+    hex: () => readSettingsHex(hs, holonId),
+  };
+}

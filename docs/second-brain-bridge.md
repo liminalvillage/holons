@@ -86,10 +86,14 @@ not depend on it.
 
 1. **Core domain** (done): sources, Markdown adapter, frontmatter and inline
    extraction, redacted records, staging.
-2. Local daemon: watch the vault, a review page, apply to the personal holon,
-   publish to the hex cell and partners.
-3. Agent-to-agent negotiation: a typed `holons/a2a` schema in NIP-17 DMs
-   (`inquire` → `propose` → `counter` → `agree` | `decline`), a pure reducer,
-   commits through `respondToNeed` / `requestOffer` / `acceptMatch`.
+2. **Local daemon** (done): `@holons/notes-ui` (`holons-notes` CLI) watches
+   the vault, serves a loopback review page, and publishes approved records
+   to the personal holon, its partners and optionally its map cell. See
+   [its README](../packages/notes-ui/README.md).
+3. Agent-to-agent negotiation, open message format: a typed `holons/a2a`
+   schema in NIP-17 DMs (`inquire` → `propose` → `counter` → `agree` |
+   `decline`), a pure reducer, commits through `respondToNeed` /
+   `requestOffer` / `acceptMatch`. Every reply is drafted for the person to
+   approve; a drafter hook lets an optional layer draft replies instead.
 4. Model extraction from free text via `@holons/core/ai`, the personal-holon
    source, and status written back into notes.

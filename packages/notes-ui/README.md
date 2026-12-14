@@ -1,0 +1,57 @@
+# @holons/notes-ui — the second-brain bridge
+
+A local daemon beside your Markdown or Obsidian vault. It reads what your
+notes declare you need or could give, proposes each as a need or offer, and
+publishes only the ones you approve on a review page. Your notes never leave
+your machine: only the approved records do, with the title, category and
+amount (the note text and tags only if you allow them).
+
+The rules are `@holons/core/notes`; this package is the runner. Concept and
+note syntax: [docs/second-brain-bridge.md](../../docs/second-brain-bridge.md).
+
+## Try it without touching any relay
+
+```sh
+pnpm --filter @holons/core build && pnpm --filter @holons/notes-ui build
+node packages/notes-ui/dist/cli.js --vault ~/Notes --holon my-test-holon --local --once
+```
+
+`--local` uses a throwaway key and a local store only. `--once` prints the
+proposals and exits; leave it out to start the review page at
+http://127.0.0.1:8790/.
+
+## Run it for real
+
+```sh
+HOLONS_NOTES_KEY=nsec1… node packages/notes-ui/dist/cli.js \
+  --vault ~/Notes --holon <your personal holon id> [--to-hex]
+```
+
+- **Key:** your own Nostr secret key, as `HOLONS_NOTES_KEY` or `--key-file`.
+  It must be a key your holon accepts (linked to you), or your holon's
+  readers will not see what it writes. On Telegram, `/key` in a private chat
+  with the bot exports or links one.
+- **Where it goes:** records are written to your holon's `quests` lens and
+  copied to its federation partners (`--no-partners` to keep them home).
+  `--to-hex` also puts them on the map at your holon's `settings.hex`.
+- **Relays:** the deployment's, from the environment (`HOLONS_APP`,
+  relays), or `--relays wss://…`. Both sides of an exchange must use the same
+  namespace.
+- **Disclosure:** `--share-description`, `--share-tags a,b|all`,
+  `--max-hex-res <n>` (map publishing is refused when your holon's cell is
+  finer).
+
+## State
+
+Kept outside the vault in `~/.holons-notes/<vault id>/state.json` (mode
+600): the salt that keeps published refs unguessable, the last scan time,
+what waits for review, and what you turned down ("Not this" is never
+proposed again). Do not delete it: a new salt makes every note propose a
+new record.
+
+## Review page safety
+
+It listens on 127.0.0.1 only, refuses requests with a non-loopback `Host`
+(DNS rebinding), and every write needs an `x-holons-notes` header, which a
+web page on another site cannot send without a preflight the server never
+answers.
