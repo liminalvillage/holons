@@ -62,6 +62,8 @@ export interface NoteCandidate {
   urgency?: 'urgent';
   /** For an offer: give, lend or sell. */
   mode?: 'give' | 'lend' | 'sell';
+  /** Read out of free text by a model (`suggest.ts`), not declared by the person. */
+  suggested?: boolean;
   /**
    * Opaque, salted hash of where the candidate came from. Stable while the
    * note keeps its path and the line keeps its title; the published record's

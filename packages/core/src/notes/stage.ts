@@ -34,6 +34,7 @@ function diffOf(record: Quest): FieldDiff[] {
 
 function warningsOf(c: NoteCandidate, record: Quest, ctx: StageContext): string[] {
   const w: string[] = [];
+  if (c.suggested) w.push('Suggested by AI from your note: check the title and the amount.');
   if (!c.category) w.push('No category: matching relies on the title alone.');
   if (record.description) w.push("The note's text will be public.");
   const shared = Array.isArray(record.tags) ? record.tags.length : 0;
