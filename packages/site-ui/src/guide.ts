@@ -7,7 +7,7 @@
 
 /** Matching is by category and unit, so everyone has to pick from the same words. */
 export const CATEGORIES = ['food', 'plants', 'tools', 'materials', 'furniture', 'space', 'lodging', 'transport', 'skills', 'teaching', 'care', 'art', 'other'] as const;
-export const UNITS = ['one', 'hour', 'day', 'night', 'kg', 'l', 'seat'] as const;
+export const UNITS = ['one', 'hour', 'day', 'night', 'kg', 'l', 'm2', 'bag', 'bale', 'seat'] as const;
 
 export function guideMd(m: { title: string; url: string }): string {
   const { title, url } = m;
@@ -75,7 +75,10 @@ node ~/.holons-site/kit.mjs add need --title "Benches" --category furniture --qu
 - Times are local: write them without a time zone. \`--mode\` is give, lend or sell (\`--price 11 --currency EUR\`).
 - For something regular, give its first date and \`--repeat weekly\` (or daily, biweekly, monthly, yearly).
 - A need meets an offer only when category and unit are the same, so use these words:
-  categories ${CATEGORIES.join(', ')}; units ${UNITS.join(', ')} (\`one\` counts things).
+  categories ${CATEGORIES.join(', ')}; units ${UNITS.join(', ')}.
+  \`one\` counts whole things. Measure materials by what they come in (straw in \`bale\`, lime in
+  \`bag\`, boards in \`m2\`) and people's work in \`hour\` or \`day\`, or straw will be matched with lime.
+  A match is only a hint: check that the two are the same thing before telling them about it.
 - \`look\` lists what the site says, with ids; \`change <id>\` and \`remove <id>\` edit it; \`about\` changes the name, text or colour.
 - \`start\` writes \`holon.json\` here. It is public and belongs with the website. The
   site's key stays in \`~/.holons-site\`: never print it, copy it or put it in the website.
@@ -98,8 +101,9 @@ with the id from \`holon.json\` in place of HOLON_ID:
 
 - The sections are \`about\`, \`programme\`, \`yields\` (what they offer), \`needs\`,
   \`opportunities\` (where they and another site can help each other) and
-  \`partners\` (the other sites here). They bring their own headings, in
-  English or Italian after the page's \`<html lang>\`.
+  \`partners\` (the other sites here). Each comes with
+  its own \`h2\`, in English or Italian after the page's \`<html lang>\`, so write
+  no heading above it.
 - Do not copy activities, offers or needs into the HTML: the elements keep them
   current, and an edit made with the kit shows within half a minute.
 - They fill in plain HTML inside the page, so your CSS styles them: \`section\`,

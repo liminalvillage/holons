@@ -14,10 +14,10 @@
 // other sites wrote is printed on one line and in quotes: it is for reading,
 // never a line of the kit's own.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pubkeyOfSecret, secretHexOf } from '@holons/core/auth';
 import { putGene } from '@holons/core/dna';
@@ -126,13 +126,32 @@ async function getJson<T>(env: KitEnv, at: string, path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function here(env: KitEnv): Promise<Here> {
+async function hereIn(dir: string): Promise<Here | null> {
   try {
-    const h = JSON.parse(await readFile(join(env.cwd, 'holon.json'), 'utf8')) as Here;
-    if (typeof h.holon === 'string' && typeof h.at === 'string') return h;
+    const h = JSON.parse(await readFile(join(dir, 'holon.json'), 'utf8')) as Here;
+    return typeof h.holon === 'string' && typeof h.at === 'string' ? h : null;
   } catch {
-    /* said below */
+    return null;
   }
+}
+
+/** This folder's site, or the one of the folder it is in (a website is often a folder inside someone's notes). */
+async function hereOrAbove(env: KitEnv): Promise<Here | null> {
+  for (let dir = env.cwd; dir !== env.home; dir = dirname(dir)) {
+    const h = await hereIn(dir);
+    if (h) return h;
+    if (dirname(dir) === dir) break;
+  }
+  return null;
+}
+
+/** The site these commands are about: here, above, or the only one in a folder right below. */
+async function here(env: KitEnv): Promise<Here> {
+  const above = await hereOrAbove(env);
+  if (above) return above;
+  const folders = (await readdir(env.cwd, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory());
+  const below = (await Promise.all(folders.map((d) => hereIn(join(env.cwd, d.name))))).filter((h) => h !== null);
+  if (below.length === 1) return below[0];
   throw new KitError(`There is no holon.json in ${env.cwd}. Run this in your site's folder, or run start first.`);
 }
 
@@ -171,10 +190,10 @@ async function signedIn(env: KitEnv, fn: (s: Session) => Promise<void>): Promise
 // ── Joining ────────────────────────────────────────────────────────────────
 
 async function start(env: KitEnv, v: Values): Promise<void> {
-  const existing = await here(env).catch(() => null);
+  const existing = await hereOrAbove(env);
   if (existing) throw new KitError(`This folder already has a site, ${existing.holon}. Use about to change what it says, or start in another folder.`);
   if (!v.at || !v.name?.trim() || !v.about?.trim()) throw new KitError('start needs --at, --name and --about.');
-  const at = v.at.trim().replace(/\/+$/, '');
+  const at = v.at.trim().replace(/\/+$/, '').replace(/^(?!https?:\/\/)/i, 'https://');
   const color = colorOf(v.color);
   const info = await getJson<MeetingInfo>(env, at, '/meeting.json');
   const secret = randomBytes(32).toString('hex');

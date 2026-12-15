@@ -80,7 +80,7 @@ const en: Words = {
     foot: 'Each site is kept by its own people. This page only reads what they publish.',
     guide: 'What Claude is told',
   },
-  units: { minute: ['minute', 'minutes'], hour: ['hour', 'hours'], day: ['day', 'days'], night: ['night', 'nights'], week: ['week', 'weeks'], month: ['month', 'months'], piece: ['piece', 'pieces'], box: ['box', 'boxes'], bag: ['bag', 'bags'], seat: ['seat', 'seats'], bed: ['bed', 'beds'] },
+  units: { minute: ['minute', 'minutes'], hour: ['hour', 'hours'], day: ['day', 'days'], night: ['night', 'nights'], week: ['week', 'weeks'], month: ['month', 'months'], piece: ['piece', 'pieces'], box: ['box', 'boxes'], bag: ['bag', 'bags'], bale: ['bale', 'bales'], m2: ['m²', 'm²'], seat: ['seat', 'seats'], bed: ['bed', 'beds'] },
 };
 
 const it: Words = {
@@ -116,7 +116,7 @@ const it: Words = {
     foot: 'Ogni sito è tenuto dalle sue persone. Questa pagina legge soltanto quello che pubblicano.',
     guide: 'Che cosa legge Claude',
   },
-  units: { minute: ['minuto', 'minuti'], hour: ['ora', 'ore'], day: ['giorno', 'giorni'], night: ['notte', 'notti'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], piece: ['pezzo', 'pezzi'], box: ['scatola', 'scatole'], bag: ['sacco', 'sacchi'], seat: ['posto', 'posti'], bed: ['letto', 'letti'] },
+  units: { minute: ['minuto', 'minuti'], hour: ['ora', 'ore'], day: ['giorno', 'giorni'], night: ['notte', 'notti'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], piece: ['pezzo', 'pezzi'], box: ['scatola', 'scatole'], bag: ['sacco', 'sacchi'], bale: ['balla', 'balle'], m2: ['m²', 'm²'], seat: ['posto', 'posti'], bed: ['letto', 'letti'] },
 };
 
 /** The words for a language tag (`it`, `it-IT`); English when there are none. */

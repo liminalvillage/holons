@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error — the spike relay is plain JS without types
 import { startRelay } from '../../holosphere/spike/mini-relay.js';
@@ -73,6 +73,10 @@ describe('a meeting place', () => {
     await ada.kit('add', 'event', '--title', 'Seed swap', '--when', `${new Date().getFullYear() + 1}-01-05T15:00`, '--place', 'The kitchen');
     const oil = /id (offer-\w+)/.exec(await ada.kit('add', 'offer', '--title', 'Olive oil', '--category', 'Food', '--quantity', '30', '--unit', 'l'))![1];
     expect(await ada.kit('who')).toBe('Nobody else is here yet.');
+    // Commands find the site from the folder it is in, and from inside it.
+    for (const cwd of [dirname(ada.cwd), join(ada.cwd, 'pictures')]) {
+      await runKit(['who'], { cwd, home: ada.home, fetch, say: (l) => expect(l).toBe('Nobody else is here yet.') });
+    }
 
     await bo.kit('start', '--at', at, '--name', 'Officina Bosco', '--about', 'A wood workshop.');
     const canteen = /id (need-\w+)/.exec(await bo.kit('add', 'need', '--title', 'Oil for the canteen', '--category', 'food', '--quantity', '10', '--unit', 'l'))![1];
