@@ -426,7 +426,8 @@ async function sayStillListed(env: KitEnv, s: Session, threads: readonly ThreadV
   if (!mine.length) return;
   for (const t of taken) {
     const offer = (await s.hs.get(t.subject.holon, 'quests', t.subject.id)) as Record<string, any> | null;
-    const same = (r: Record<string, any>) => r.category && line(r.category).toLowerCase() === line(offer?.category).toLowerCase();
+    const unit = line(offer?.supply?.unit ?? 'one').toLowerCase();
+    const same = (r: Record<string, any>) => r.category && line(r.category).toLowerCase() === line(offer?.category).toLowerCase() && line(r.demand?.unit ?? 'one').toLowerCase() === unit;
     for (const r of mine.filter(same)) env.say(`Your site still says it needs ${said(r.title)} [${r.id}]. If ${said(t.subject.title)} covers it: remove ${r.id}. If only partly: change ${r.id} --quantity <what is still missing>.`);
   }
 }

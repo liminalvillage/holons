@@ -47,7 +47,8 @@ to the list.
 - how the page should feel (a colour, a mood, a picture they have).
 
 Short answers and gaps are fine; leave out what they leave out. Do not invent
-facts about them. Tell them that all of it is public, so no phone numbers or
+facts about them. An activity needs a real day: if they have only "in March",
+ask for the day, or leave it out of the programme. Tell them that all of it is public, so no phone numbers or
 home addresses they would not put on a poster.
 
 ## 2. Get the kit
