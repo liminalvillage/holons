@@ -9,6 +9,7 @@
 // Each is kept to one line, so nobody's text can pass for a heading or a
 // section of this file.
 
+import { upNext } from './build.js';
 import type { HolonSite, SiteEvent, SiteNeed, SiteYield } from './types.js';
 
 const line = (s: string): string => s.replace(/\s+/g, ' ').trim();
@@ -17,7 +18,7 @@ const amount = (quantity: number, unit: string): string => (unit === 'one' ? (qu
 
 const join = (...parts: Array<string | undefined | false>): string => parts.filter(Boolean).join('; ');
 
-const eventLine = (e: SiteEvent): string => `- ${line(e.when)}: ${line(e.title)}${e.location ? ` (${line(e.location)})` : ''}${e.description ? `. ${line(e.description)}` : ''}`;
+const eventLine = (e: SiteEvent): string => `- ${line(e.when)}${e.repeats ? ` (repeats ${e.repeats})` : ''}: ${line(e.title)}${e.location ? ` (${line(e.location)})` : ''}${e.description ? `. ${line(e.description)}` : ''}`;
 
 function needLine(n: SiteNeed): string {
   const facts = join(amount(n.quantity, n.unit), n.category && line(n.category), n.urgent && 'urgent', n.expires && `until ${n.expires.slice(0, 10)}`);
@@ -41,7 +42,7 @@ export function siteLlmsTxt(site: HolonSite): string {
     if (g.kind === 'purpose' && !g.cards.length) continue; // already the summary above
     out.push(...section(line(g.title), [...(g.blurb && g.kind !== 'purpose' ? [line(g.blurb), ''] : []), ...g.cards.map((c) => `- ${line(c.title)}${c.body ? `: ${line(c.body)}` : ''}`)]));
   }
-  out.push(...section('Programme', site.programme.map(eventLine)));
+  out.push(...section('Programme', upNext(site.programme).map(eventLine)));
   out.push(...section('What we need', site.needs.map(needLine)));
   out.push(...section('What we offer', site.yields.map(yieldLine)));
   out.push(
@@ -58,7 +59,7 @@ export function siteLlmsTxt(site: HolonSite): string {
   for (const p of site.partners) {
     out.push(`## Partner: ${line(p.name)}`, '');
     if (p.url) out.push(`Website: ${p.url} (for models: ${p.url}/llms.txt)`, '');
-    out.push(...section('Programme', p.programme.map(eventLine), 3), ...section('Needs', p.needs.map(needLine), 3), ...section('Offers', p.yields.map(yieldLine), 3));
+    out.push(...section('Programme', upNext(p.programme).map(eventLine), 3), ...section('Needs', p.needs.map(needLine), 3), ...section('Offers', p.yields.map(yieldLine), 3));
   }
   return `${out.join('\n').trimEnd()}\n`;
 }

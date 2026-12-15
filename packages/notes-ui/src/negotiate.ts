@@ -239,8 +239,10 @@ export function createNegotiator(opts: NegotiatorOptions): Negotiator {
       if (!t) throw new Error('No such conversation.');
       const giving = t.subject.kind === 'need' && t.subject.holon !== opts.myHolon;
       const offer = giving ? (input.offer ?? t.offer) : undefined;
-      if (offer && (input.type === 'propose' || input.type === 'agree')) await checkOffer(offer, input.type === 'agree' ? t.table?.terms : input.terms);
-      return sendMessage(reply(t, { me, myHolon: opts.myHolon, type: input.type, terms: input.terms, offer: giving ? input.offer : undefined, note: input.note, now: now() }));
+      const record = input.terms ? await ports.get(t.subject.holon, t.subject.id) : null;
+      const terms = record ? withUnit(input.terms, record) : input.terms;
+      if (offer && (input.type === 'propose' || input.type === 'agree')) await checkOffer(offer, input.type === 'agree' ? t.table?.terms : terms);
+      return sendMessage(reply(t, { me, myHolon: opts.myHolon, type: input.type, terms, offer: giving ? input.offer : undefined, note: input.note, now: now() }));
     });
 
   const discardDraft = (threadId: string) =>

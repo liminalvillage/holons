@@ -8,9 +8,11 @@ import { demandQuantity, demandUnit } from '../inventory/scarcity.js';
 import { isPublishedNeed } from '../needs/types.js';
 import { holonOf } from '../offers/supply.js';
 import { matchOffersToNeeds, toMarketNeeds, toMarketOffers, type MarketNeed, type MarketOffer } from '../offers/match.js';
+import { parseInstant, toLocalDateField, toLocalTimeField } from '../datetime/index.js';
 import { isEventQuest } from '../tasks/kind.js';
 import { agendaEntries } from '../tasks/placement.js';
-import { questSchedule } from '../tasks/schedule.js';
+import { questFrequency } from '../tasks/recurrence.js';
+import { isTimedValue, questSchedule } from '../tasks/schedule.js';
 import type { Quest } from '../tasks/types.js';
 import { normalizeSiteSettings } from './settings.js';
 import { HOLON_SITE_SCHEMA, PROGRAMME_DAYS, type HolonSite, type SiteEvent, type SiteIdentity, type SiteNeed, type SiteOpportunity, type SitePartner, type SiteYield } from './types.js';
@@ -81,6 +83,32 @@ function market(source: SiteSource, now: number): { offers: MarketOffer[]; needs
   };
 }
 
+const ZONED = /(?:Z|[+-]\d\d:?\d\d)$/;
+
+/**
+ * A repeat's start in the form its series was written in. Core spells a timed
+ * repeat as a UTC instant, reckoned on this machine's clock: for a series
+ * written as plain local time, "18:00" would come out as an instant of the
+ * SERVER's 18:00 and be shown an hour off wherever the holon's zone differs.
+ */
+function repeatWhen(series: unknown, when: string): string {
+  if (!isTimedValue(when) || ZONED.test(String(series).trim())) return when;
+  const at = parseInstant(when);
+  return at ? `${toLocalDateField(at)}T${toLocalTimeField(at)}` : when;
+}
+
+/** The programme with each series once, at its next date. */
+export function upNext(programme: readonly SiteEvent[]): SiteEvent[] {
+  const seen = new Set<string>();
+  return programme.filter((e) => {
+    if (!e.repeats) return true;
+    const series = e.id.slice(0, e.id.lastIndexOf('@'));
+    if (seen.has(series)) return false;
+    seen.add(series);
+    return true;
+  });
+}
+
 /** The programme, needs and yields a holon shows the world. Tasks are internal and never shown. */
 export function siteItems(source: SiteSource, now = new Date(), days = PROGRAMME_DAYS): SiteItems {
   const zone = zoneOf(source.timezone);
@@ -93,15 +121,18 @@ export function siteItems(source: SiteSource, now = new Date(), days = PROGRAMME
     const location = text(q.location, MAX_TITLE);
     for (const e of agendaEntries(q, now, days, zone)) {
       const schedule = questSchedule(e.occurrence ? e.occurrence.schedule : q);
+      const when = e.occurrence ? repeatWhen(q.when, e.when) : e.when;
+      const repeats = e.occurrence ? questFrequency(q) : null;
       programme.push({
-        id: e.occurrence ? `${q.id}@${e.when}` : String(q.id),
+        id: e.occurrence ? `${q.id}@${when}` : String(q.id),
         title: text(q.title, MAX_TITLE) || String(q.id),
         ...(description ? { description } : {}),
         ...(location ? { location } : {}),
-        when: e.when,
+        when,
         start: e.start.toISOString(),
         ...(schedule.end ? { ends: schedule.end.toISOString() } : {}),
         allDay: schedule.allDay,
+        ...(repeats ? { repeats } : {}),
       });
     }
   }

@@ -135,6 +135,10 @@ describe('createNegotiator', () => {
     const bob = agent(w, 'holon-b');
     w.store.set('holon-a/f', { ...createOffer({ holonId: 'holon-a', initiator: { id: 'a' }, title: 'flour', supply: { quantity: 5, unit: 'kg' }, id: 'f', now: 1 }), negotiate: alice.pk });
     expect((await bob.n.open('holon-a', 'f', { type: 'propose', terms: { quantity: 2 } })).terms).toEqual({ quantity: 2, unit: 'kg' });
+    // A counter-proposal's too, not only the opening one's.
+    alice.n.start();
+    await settled();
+    expect((await alice.n.send(alice.n.threads()[0].thread, { type: 'propose', terms: { quantity: 1 } })).terms).toEqual({ quantity: 1, unit: 'kg' });
   });
 
   it('keeps only messages about my records or threads I opened, once each', async () => {

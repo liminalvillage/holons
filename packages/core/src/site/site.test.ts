@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { bytesToHex } from '@noble/hashes/utils';
 import type { HoloSphere } from 'holosphere';
 import { setFederationPartner } from '../federation/partners.js';
 import { createHoloSphere } from '../holosphere/factory.js';
+import { HOLONS_REGISTRY_TABLE } from '../holosphere/registry.js';
 import { negotiationContact } from '../negotiation/contact.js';
 import { createNeed } from '../needs/transform.js';
 import { createOffer } from '../offers/transform.js';
@@ -12,10 +13,11 @@ import { addHolonMember, foundHolon } from '../protocol/founding.js';
 import { testKey } from '../protocol/testing.js';
 import { patchSettings, readHolonSettings } from '../settings/persistence.js';
 import { createTask } from '../tasks/creation.js';
-import { findOpportunities, siteItems, type SiteSource } from './build.js';
+import { findOpportunities, siteItems, upNext, type SiteSource } from './build.js';
 import { siteLlmsTxt } from './llms.js';
+import { sitesAt } from './meeting.js';
 import { readHolonSite } from './read.js';
-import { normalizeSiteSettings, saveSiteSettings, siteAgentOf } from './settings.js';
+import { meetingName, normalizeSiteSettings, saveSiteSettings, siteAgentOf } from './settings.js';
 
 const NOW = new Date('2026-12-15T09:00:00Z');
 const A = 'holon-a';
@@ -74,6 +76,25 @@ describe('siteItems', () => {
   it('shows an offer without a category, which cannot be matched', () => {
     const o = { ...offer(A, 'o', 'Firewood', 'x', 3, 'one'), category: undefined };
     expect(siteItems(source(A, [o]), NOW).yields).toEqual([{ id: 'o', title: 'Firewood', quantity: 3, unit: 'one', mode: 'give' }]);
+  });
+});
+
+describe('a series', () => {
+  const tz = process.env.TZ;
+  afterEach(() => {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  });
+
+  it('keeps the hour it was written with, whatever zone the server is in', () => {
+    const weekly = event(A, 'w', 'Open workshop', '2026-12-17T18:00', { ends: '2026-12-17T20:00', frequency: 'weekly' });
+    for (const zone of ['Europe/Rome', 'UTC', 'America/Los_Angeles']) {
+      process.env.TZ = zone;
+      const { programme } = siteItems({ ...source(A, [weekly]), timezone: 'Europe/Rome' }, NOW);
+      expect(programme.slice(0, 2).map((e) => e.when)).toEqual(['2026-12-17T18:00', '2026-12-24T18:00']);
+      expect(programme.every((e) => e.when.endsWith('T18:00') && e.repeats === 'weekly')).toBe(true);
+      expect(upNext(programme).map((e) => e.id)).toEqual(['w@2026-12-17T18:00']);
+    }
   });
 });
 
@@ -188,6 +209,48 @@ describe('readHolonSite', () => {
     const v = visitor(a, member);
     expect(siteAgentOf(await readHolonSettings(v, A))).toBe(mine);
     expect(await readHolonSite(v, A, { now: NOW })).toMatchObject({ url: 'https://a.example', agent: mine });
+  });
+});
+
+describe('a meeting place', () => {
+  it('is a plain name, whatever the case it was typed in', () => {
+    expect(meetingName(' Winter-Fair-26 ')).toBe('winter-fair-26');
+    for (const bad of ['', 'ab', '-ab', 'a b c', 'x'.repeat(65), null, 7]) expect(meetingName(bad)).toBeUndefined();
+  });
+
+  it('sites that name the same one read each other with no link; leaving ends it', async () => {
+    const { a, b } = await twoHolons();
+    await saveSiteSettings(a, A, { meeting: 'fair' }, await readHolonSettings(a, A));
+    exchange(a, b);
+    // B is not there: nothing of B shows, however much A would like it.
+    expect((await readHolonSite(visitor(a, b), A, { now: NOW })).partners).toEqual([]);
+
+    const b4 = await readHolonSettings(b, B);
+    await saveSiteSettings(b, B, { meeting: 'Fair' }, b4);
+    exchange(a, b);
+    expect((await sitesAt(visitor(a, b), 'fair')).map((s) => [s.holon, s.name, s.url])).toEqual([
+      [B, 'Officina Bosco', 'https://b.example'],
+      [A, 'Valle Alta', undefined],
+    ]);
+    const site = await readHolonSite(visitor(a, b), A, { now: NOW });
+    expect(site.partners).toMatchObject([{ holon: B, needs: [{ title: 'Cooking oil' }] }]);
+    expect(site.opportunities).toMatchObject([{ direction: 'give', partner: { holon: B }, quantity: 10 }]);
+    expect((await readHolonSite(visitor(a, b), B, { now: NOW })).partners).toMatchObject([{ holon: A, programme: [{ title: 'Solstice fire' }] }]);
+
+    await new Promise((r) => setTimeout(r, 1100)); // a later second, so leaving is the newest word
+    await saveSiteSettings(b, B, { meeting: '' }, await readHolonSettings(b, B));
+    exchange(a, b);
+    expect((await sitesAt(visitor(a, b), 'fair')).map((s) => s.holon)).toEqual([A]);
+    expect((await readHolonSite(visitor(a, b), A, { now: NOW })).partners).toEqual([]);
+  });
+
+  it('nobody can be put there by someone else, nor stand there unclaimed', async () => {
+    const { a, b } = await twoHolons();
+    await saveSiteSettings(a, A, { meeting: 'fair' }, await readHolonSettings(a, A));
+    const stranger = instance();
+    await stranger.writeGlobal(HOLONS_REGISTRY_TABLE, { id: B, name: 'Dragged in', purpose: '', created: NOW.toISOString(), type: 'community', meeting: 'fair' });
+    await stranger.put('nobody', 'settings', { id: 'nobody', name: 'Nobody', site: { meeting: 'fair' } });
+    expect((await sitesAt(visitor(a, b, stranger), 'fair')).map((s) => s.holon)).toEqual([A]);
   });
 });
 

@@ -855,6 +855,9 @@ importers:
       '@types/node':
         specifier: ^22.15.17
         version: 22.19.17
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
       holosphere:
         specifier: workspace:*
         version: link:../holosphere

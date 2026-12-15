@@ -3,6 +3,7 @@
 //
 // <holon-site src="https://the-site.example" show="programme,needs"></holon-site>
 // puts a holon's sections inside any page, in the page's own styles: the
+// headings and dates follow the page's `lang` (English or Italian), the
 // markup is plain headings and lists with `hs-…` class names to hook on to.
 // `src` defaults to where this script came from. The HTML is the holon
 // service's own, every text in it escaped there.
@@ -19,6 +20,8 @@ export const ELEMENT_JS = `(() => {
       const url = new URL('fragment', src.endsWith('/') ? src : src + '/');
       const show = this.getAttribute('show');
       if (show) url.searchParams.set('show', show);
+      const lang = (this.closest('[lang]') || document.documentElement).getAttribute('lang');
+      if (lang) url.searchParams.set('lang', lang);
       const turn = this.turn = (this.turn || 0) + 1;
       try {
         const res = await fetch(url);

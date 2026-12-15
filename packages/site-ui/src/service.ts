@@ -5,7 +5,7 @@
 // can mount them: a SvelteKit route, a Netlify function, plain Node.
 //
 //   /               a whole page
-//   /fragment       the sections alone, for <holon-site> (?show=programme,needs)
+//   /fragment       the sections alone, for <holon-site> (?show=programme,needs&lang=it)
 //   /holon-site.js  the <holon-site> element
 //   /holon.json     the view model (`@holons/core/site` HolonSite)
 //   /llms.txt       the same for language models
@@ -23,6 +23,8 @@ export interface SiteServiceOptions {
   ttlMs?: number;
   /** Where it is mounted, e.g. `/holon` (default: the root). */
   base?: string;
+  /** The language of the whole page (a fragment's follows the page it is in). */
+  lang?: string;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -85,8 +87,8 @@ export function createSiteService(opts: SiteServiceOptions): SiteService {
     }
     if (path === '/holon.json') return reply(JSON.stringify(s), 'application/json');
     if (path === '/llms.txt') return reply(siteLlmsTxt(s), 'text/markdown');
-    if (path === '/fragment') return reply(renderFragment(s, sectionsOf(url.searchParams.get('show'))), 'text/html');
-    return reply(renderPage(s, { base }), 'text/html', { 'content-security-policy': PAGE_CSP });
+    if (path === '/fragment') return reply(renderFragment(s, sectionsOf(url.searchParams.get('show')), url.searchParams.get('lang')), 'text/html');
+    return reply(renderPage(s, { base, lang: opts.lang }), 'text/html', { 'content-security-policy': PAGE_CSP });
   };
 
   return { site, handle };

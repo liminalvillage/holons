@@ -5,7 +5,8 @@
 // look of whatever site embeds them, and one whole page (`renderPage`) for a
 // holon that has no website yet. Every text is escaped here.
 
-import type { HolonSite, SiteEvent, SiteNeed, SiteYield } from '@holons/core/site';
+import { upNext, type HolonSite, type SiteEvent, type SiteNeed, type SiteYield } from '@holons/core/site';
+import { wordsFor, type Words } from './words.js';
 
 export const SECTIONS = ['about', 'programme', 'needs', 'yields', 'opportunities', 'partners'] as const;
 export type SectionName = (typeof SECTIONS)[number];
@@ -20,43 +21,46 @@ export function sectionsOf(show: string | null | undefined): SectionName[] {
 const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const para = (s: string | undefined, cls = ''): string => (s ? `<p${cls ? ` class="${cls}"` : ''}>${esc(s)}</p>` : '');
 
+const EN = wordsFor('en');
+
 const ZONED = /(?:Z|[+-]\d\d:?\d\d)$/;
 
 /** When an event is, in words. A time written without a zone is the place's own and is shown as written. */
-export function whenOf(e: SiteEvent, zone?: string): string {
+export function whenOf(e: SiteEvent, zone?: string, w: Words = EN): string {
   const timeZone = !e.allDay && ZONED.test(e.when) ? zone : undefined;
-  const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'long', ...(timeZone ? { timeZone } : {}) });
-  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', ...(timeZone ? { timeZone } : {}) });
+  const day = new Intl.DateTimeFormat(w.locale, { weekday: 'short', day: 'numeric', month: 'long', ...(timeZone ? { timeZone } : {}) });
+  const time = new Intl.DateTimeFormat(w.locale, { hour: '2-digit', minute: '2-digit', ...(timeZone ? { timeZone } : {}) });
   const start = new Date(e.start);
   const from = day.format(start) + (e.allDay ? '' : `, ${time.format(start)}`);
   if (!e.ends) return from;
   const end = new Date(e.ends);
   const sameDay = day.format(end) === day.format(start);
-  if (sameDay) return e.allDay ? from : `${from} to ${time.format(end)}`;
-  const month = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', ...(timeZone ? { timeZone } : {}) });
-  const short = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', ...(timeZone ? { timeZone } : {}) });
-  return `${(month.format(start) === month.format(end) ? short : day).format(start)} to ${day.format(end)}`;
+  if (sameDay) return e.allDay ? from : `${from} ${w.to} ${time.format(end)}`;
+  const month = new Intl.DateTimeFormat(w.locale, { month: 'long', year: 'numeric', ...(timeZone ? { timeZone } : {}) });
+  const short = new Intl.DateTimeFormat(w.locale, { weekday: 'short', day: 'numeric', ...(timeZone ? { timeZone } : {}) });
+  return `${(month.format(start) === month.format(end) ? short : day).format(start)} ${w.to} ${day.format(end)}`;
 }
 
-/** Units that are words take a plural; measures (kg, l) do not. */
-const COUNTED = new Set(['minute', 'hour', 'day', 'night', 'week', 'month', 'piece', 'box', 'bag', 'seat', 'bed']);
-const unitOf = (n: { quantity: number; unit: string }): string => (n.quantity !== 1 && COUNTED.has(n.unit) ? `${n.unit}${n.unit === 'box' ? 'es' : 's'}` : n.unit);
-
-const amount = (n: { quantity: number; unit: string }): string => `<strong class="hs-amount">${esc(n.quantity)}${n.unit === 'one' ? '' : ` <span>${esc(unitOf(n))}</span>`}</strong>`;
-
-const until = (x: { expires?: string }): string => (x.expires ? ` <span class="hs-until">until ${esc(new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(new Date(x.expires)))}</span>` : '');
-
-const needRow = (n: SiteNeed): string => `<li class="hs-item${n.urgent ? ' hs-urgent' : ''}">${amount(n)}<div><h3>${esc(n.title)}</h3>${n.urgent ? '<p class="hs-flag">Urgent</p>' : ''}${para(n.description)}${until(n)}</div></li>`;
-
-function modeOf(y: SiteYield): string {
-  if (y.mode === 'lend') return 'To borrow';
-  if (y.mode === 'sell') return y.price !== undefined ? `For sale, ${y.price}${y.currency ? ` ${y.currency}` : ''}` : 'For sale';
-  return 'Free to whoever can use it';
+function unitOf(n: { quantity: number; unit: string }, w: Words): string {
+  const word = Object.hasOwn(w.units, n.unit) ? w.units[n.unit] : undefined;
+  return word ? word[n.quantity === 1 ? 0 : 1] : n.unit;
 }
-const yieldRow = (y: SiteYield): string => `<li class="hs-item">${amount(y)}<div><h3>${esc(y.title)}</h3><p class="hs-mode">${esc(modeOf(y))}</p>${para(y.description)}${until(y)}</div></li>`;
 
-const eventRow = (e: SiteEvent, zone: string | undefined, style = ''): string =>
-  `<li class="hs-event"${style}><time datetime="${esc(e.when)}">${esc(whenOf(e, zone))}</time><h3>${esc(e.title)}</h3>${para(e.location, 'hs-place')}${para(e.description, 'hs-text')}</li>`;
+const amount = (n: { quantity: number; unit: string }, w: Words): string => `<strong class="hs-amount">${esc(n.quantity)}${n.unit === 'one' ? '' : ` <span>${esc(unitOf(n, w))}</span>`}</strong>`;
+
+const until = (x: { expires?: string }, w: Words): string => (x.expires ? ` <span class="hs-until">${esc(w.until(new Intl.DateTimeFormat(w.locale, { day: 'numeric', month: 'long' }).format(new Date(x.expires))))}</span>` : '');
+
+const needRow = (n: SiteNeed, w: Words): string => `<li class="hs-item${n.urgent ? ' hs-urgent' : ''}">${amount(n, w)}<div><h3>${esc(n.title)}</h3>${n.urgent ? `<p class="hs-flag">${esc(w.urgent)}</p>` : ''}${para(n.description)}${until(n, w)}</div></li>`;
+
+function modeOf(y: SiteYield, w: Words): string {
+  if (y.mode === 'lend') return w.lend;
+  if (y.mode === 'sell') return y.price !== undefined ? `${w.sell}, ${y.price}${y.currency ? ` ${y.currency}` : ''}` : w.sell;
+  return w.give;
+}
+const yieldRow = (y: SiteYield, w: Words): string => `<li class="hs-item">${amount(y, w)}<div><h3>${esc(y.title)}</h3><p class="hs-mode">${esc(modeOf(y, w))}</p>${para(y.description)}${until(y, w)}</div></li>`;
+
+const eventRow = (e: SiteEvent, zone: string | undefined, w: Words = EN, style = ''): string =>
+  `<li class="hs-event"${style}><time datetime="${esc(e.when)}">${esc(whenOf(e, zone, w))}</time><h3>${esc(e.title)}</h3>${e.repeats ? para(w.every[e.repeats], 'hs-repeats') : ''}${para(e.location, 'hs-place')}${para(e.description, 'hs-text')}</li>`;
 
 const section = (name: SectionName, title: string, body: string): string => (body ? `<section class="hs-${name}"><h2>${esc(title)}</h2>${body}</section>` : '');
 const list = (rows: string[]): string => (rows.length ? `<ul>${rows.join('')}</ul>` : '');
@@ -70,38 +74,39 @@ function about(site: HolonSite): string {
   return para(site.about, 'hs-lead') + genes;
 }
 
-function opportunities(site: HolonSite): string {
+function opportunities(site: HolonSite, w: Words): string {
   return list(
     site.opportunities.map((o) => {
-      const said = o.direction === 'give' ? `${linkTo(o.partner)} needs ${esc(o.need.title)}. We offer ${esc(o.yield.title)}.` : `We need ${esc(o.need.title)}. ${linkTo(o.partner)} offers ${esc(o.yield.title)}.`;
-      return `<li class="hs-item">${amount(o)}<p>${said}</p></li>`;
+      const [need, offer] = [esc(o.need.title), esc(o.yield.title)];
+      return `<li class="hs-item">${amount(o, w)}<p>${o.direction === 'give' ? w.theyNeed(linkTo(o.partner), need, offer) : w.weNeed(need, linkTo(o.partner), offer)}</p></li>`;
     }),
   );
 }
 
-function partners(site: HolonSite): string {
+function partners(site: HolonSite, w: Words): string {
+  const titles = (rows: Array<{ title: string }>): string => rows.slice(0, 4).map((r) => r.title).join(', ');
   return list(
     site.partners.map((p) => {
       const next = p.programme[0];
-      const says = [p.needs.length && `Needs ${p.needs.slice(0, 4).map((n) => n.title).join(', ')}.`, p.yields.length && `Offers ${p.yields.slice(0, 4).map((y) => y.title).join(', ')}.`, next && `Next: ${next.title}, ${whenOf(next, site.timezone)}.`];
+      const says = [p.needs.length && w.partnerNeeds(titles(p.needs)), p.yields.length && w.partnerOffers(titles(p.yields)), next && w.next(`${next.title}, ${whenOf(next, site.timezone, w)}`)];
       return `<li class="hs-partner"><h3>${linkTo(p)}</h3>${says.map((s) => (s ? para(s) : '')).join('')}</li>`;
     }),
   );
 }
 
-function render(site: HolonSite, name: SectionName): string {
+function render(site: HolonSite, name: SectionName, w: Words): string {
   switch (name) {
-    case 'about': return section(name, `About ${site.name}`, about(site));
-    case 'programme': return section(name, 'Programme', list(site.programme.map((e) => eventRow(e, site.timezone))));
-    case 'needs': return section(name, 'What we need', list(site.needs.map(needRow)));
-    case 'yields': return section(name, 'What we offer', list(site.yields.map(yieldRow)));
-    case 'opportunities': return section(name, 'Where we can help each other', opportunities(site));
-    case 'partners': return section(name, 'Partners', partners(site));
+    case 'about': return section(name, w.about(site.name), about(site));
+    case 'programme': return section(name, w.programme, list(upNext(site.programme).map((e) => eventRow(e, site.timezone, w))));
+    case 'needs': return section(name, w.needs, list(site.needs.map((n) => needRow(n, w))));
+    case 'yields': return section(name, w.yields, list(site.yields.map((y) => yieldRow(y, w))));
+    case 'opportunities': return section(name, w.opportunities, opportunities(site, w));
+    case 'partners': return section(name, w.partners, partners(site, w));
   }
 }
 
-/** The named sections as plain HTML; an empty one is left out. */
-export const renderFragment = (site: HolonSite, show: readonly SectionName[] = SECTIONS): string => show.map((s) => render(site, s)).join('\n');
+/** The named sections as plain HTML, in a language we have words for (else English); an empty one is left out. */
+export const renderFragment = (site: HolonSite, show: readonly SectionName[] = SECTIONS, lang?: string | null): string => show.map((s) => render(site, s, wordsFor(lang))).join('\n');
 
 // ── The season ─────────────────────────────────────────────────────────────
 
@@ -110,30 +115,31 @@ const DAY = 86_400_000;
 const LABEL = 0.2;
 
 /** The programme drawn along the season it spans: months across, each event hanging from its date. */
-export function season(site: HolonSite): string {
-  if (!site.programme.length) return '';
+export function season(site: HolonSite, w: Words = EN): string {
+  const programme = upNext(site.programme);
+  if (!programme.length) return '';
   const read = new Date(site.read);
   const from = new Date(read.getFullYear(), read.getMonth(), 1).getTime();
-  const last = new Date(site.programme.at(-1)!.start);
+  const last = new Date(programme.at(-1)!.start);
   const to = new Date(last.getFullYear(), last.getMonth() + 1, 1).getTime();
   const at = (t: number): number => (t - from) / (to - from);
   const pct = (x: number): string => `${Math.round(x * 1000) / 10}%`;
 
   const months: string[] = [];
   for (let d = new Date(from); d.getTime() < to; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
-    months.push(`<span style="left:${pct(at(d.getTime()))}">${esc(new Intl.DateTimeFormat('en-GB', { month: 'long' }).format(d))}</span>`);
+    months.push(`<span style="left:${pct(at(d.getTime()))}">${esc(new Intl.DateTimeFormat(w.locale, { month: 'long' }).format(d))}</span>`);
   }
   const lanes: number[] = [];
-  const rows = site.programme.map((e) => {
+  const rows = programme.map((e) => {
     const x = at(new Date(e.start).getTime());
     const left = Math.min(x, 1 - LABEL);
     let lane = lanes.findIndex((end) => end <= left);
     if (lane < 0) lane = lanes.length;
     lanes[lane] = left + LABEL;
-    return eventRow(e, site.timezone, ` style="--at:${pct(x)};--left:${pct(left)};--lane:${lane}"`);
+    return eventRow(e, site.timezone, w, ` style="--at:${pct(x)};--left:${pct(left)};--lane:${lane}"`);
   });
   const today = at(Math.floor(read.getTime() / DAY) * DAY);
-  return `<section class="season"><h2>Programme</h2><div class="months" aria-hidden="true">${months.join('')}<i style="left:${pct(Math.max(0, today))}"></i></div><ul style="--lanes:${lanes.length}">${rows.join('')}</ul></section>`;
+  return `<section class="season"><h2>${esc(w.programme)}</h2><div class="months" aria-hidden="true">${months.join('')}<i style="left:${pct(Math.max(0, today))}"></i></div><ul style="--lanes:${lanes.length}">${rows.join('')}</ul></section>`;
 }
 
 /** Black or white, whichever reads better on `#rrggbb`. */
@@ -180,18 +186,19 @@ main>.wrap{grid-template-columns:1fr 1fr}.hs-opportunities,.hs-about{grid-column
 }`;
 
 /** A whole page for a holon without a website: its colour, its season, what it needs and offers. */
-export function renderPage(site: HolonSite, opts: { base?: string } = {}): string {
+export function renderPage(site: HolonSite, opts: { base?: string; lang?: string } = {}): string {
+  const w = wordsFor(opts.lang);
   const ground = /^#[0-9a-f]{6}$/i.test(site.color ?? '') ? site.color! : '#1f5f4a';
   const on = inkOn(ground);
   const deep = on === '#ffffff' ? ground : `color-mix(in srgb,${ground} 45%,#000)`;
   const base = esc(opts.base ?? '');
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="${w.locale.slice(0, 2)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(site.name)}</title><meta name="description" content="${esc(site.about.slice(0, 280))}">
 <link rel="alternate" type="text/markdown" href="${base}/llms.txt" title="For language models"><link rel="alternate" type="application/json" href="${base}/holon.json">
 <style>:root{--ground:${ground};--on:${on};--deep:${deep}}${CSS}</style></head>
-<body><header><div class="wrap"><h1>${esc(site.name)}</h1>${para(site.about, 'lead')}${season(site)}</div></header>
-<main><div class="wrap">${renderFragment({ ...site, about: '' }, ['needs', 'yields', 'opportunities', 'about', 'partners'])}</div></main>
-<footer><div class="wrap"><p>This page is kept by the people of ${esc(site.name)} in their holon. Also available <a href="${base}/llms.txt">for language models</a> and <a href="${base}/holon.json">as data</a>.</p></div></footer>
+<body><header><div class="wrap"><h1>${esc(site.name)}</h1>${para(site.about, 'lead')}${season(site, w)}</div></header>
+<main><div class="wrap">${renderFragment({ ...site, about: '' }, ['needs', 'yields', 'opportunities', 'about', 'partners'], opts.lang)}</div></main>
+<footer><div class="wrap"><p>${w.keptBy(esc(site.name), `${base}/llms.txt`, `${base}/holon.json`)}</p></div></footer>
 </body></html>`;
 }

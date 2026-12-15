@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HolonSite } from '@holons/core/site';
 import { inkOn, renderFragment, renderPage, sectionsOf, whenOf } from './render.js';
+import { renderMeeting } from './meeting-page.js';
 import { createSiteService } from './service.js';
 
 const site = (extra: Partial<HolonSite> = {}): HolonSite => ({
@@ -21,7 +22,7 @@ describe('render', () => {
       partners: [{ holon: 'p', name: evil, url: 'https://p.example/"><script>', programme: [], needs: [], yields: [] }],
       opportunities: [{ id: 'o', direction: 'give', partner: { holon: 'p', name: evil }, need: { id: 'a', title: evil }, yield: { id: 'b', title: evil }, category: evil, quantity: 1, unit: 'one' }],
     });
-    for (const html of [renderPage(s), renderFragment(s)]) {
+    for (const html of [renderPage(s), renderFragment(s), renderFragment(s, undefined, 'it'), renderMeeting({ title: evil, url: 'https://m.example', sites: [s], lang: 'it' }), renderPage(s, { lang: 'it' })]) {
       expect(html).not.toContain('<img');
       expect(html).not.toContain('<script');
       expect(html).not.toContain('<b>');
@@ -44,6 +45,16 @@ describe('render', () => {
     expect(whenOf(e('2026-12-21T17:00', '2026-12-21T19:00'))).toMatch(/17:00 to 19:00$/);
     expect(whenOf(e('2027-01-15T09:00', '2027-01-16T16:00'))).toMatch(/^Fri 15 to Sat 16 January$/);
     expect(renderFragment(site({ needs: [{ id: 'n', title: 'Beds', quantity: 4, unit: 'night' }] }))).toContain('nights');
+  });
+
+  it('speaks the language of the page it is in', () => {
+    const s = site({
+      programme: [{ id: 'e@2027-01-15T20:00', title: 'Cena sociale', when: '2027-01-15T20:00', start: new Date('2027-01-15T20:00').toISOString(), allDay: false, repeats: 'weekly' }],
+      yields: [{ id: 'y', title: 'Sala grande', quantity: 2, unit: 'day', mode: 'lend' }],
+    });
+    const html = renderFragment(s, undefined, 'it-IT');
+    for (const said of ['Programma', 'ven 15 gennaio', 'Ogni settimana', 'Cosa offriamo', 'giorni', 'In prestito']) expect(html).toContain(said);
+    expect(renderFragment(s, undefined, 'xx')).toContain('Every week');
   });
 
   it('picks readable ink for any ground', () => {

@@ -28,6 +28,7 @@ import { isValidCell } from 'h3-js';
 import { GENES_LENS, purposeAbout, readGenes } from '../dna/genes.js';
 import { isPlaceholderName } from '../identity/ids.js';
 import { normalizePubkey } from '../users/keys.js';
+import { meetingName, normalizeSiteSettings } from '../site/settings.js';
 
 /** Global table holding the holon index. */
 export const HOLONS_REGISTRY_TABLE = 'holons_registry';
@@ -42,6 +43,8 @@ export interface HolonRegistryEntry {
   created: string;
   /** Loose classifier, e.g. `'personal'` | `'community'`. */
   type: string;
+  /** The meeting place its site shows itself at (`settings.site.meeting`): what `@holons/core/site` `sitesAt` looks for. */
+  meeting?: string;
 }
 
 /** Loosely-typed input accepted by {@link registerHolon}. */
@@ -52,6 +55,7 @@ export interface RegisterHolonInput {
   /** ISO string or ms-epoch number; coerced to canonical ISO. */
   created?: string | number | null;
   type?: string | null;
+  meeting?: string | null;
 }
 
 /** Coerce a legacy `createdAt` (ms epoch) or ISO `created` to canonical ISO. */
@@ -73,12 +77,14 @@ export function buildRegistryEntry(input: RegisterHolonInput): HolonRegistryEntr
 
   const name = (input.name ?? '').toString().trim() || `Holon ${id}`;
 
+  const meeting = meetingName(input.meeting);
   return {
     id,
     name,
     purpose: (input.purpose ?? '').toString(),
     created: toCreatedIso(input.created),
     type: (input.type ?? 'community').toString(),
+    ...(meeting ? { meeting } : {}),
   };
 }
 
@@ -218,6 +224,7 @@ export function registryEntryFromSettings(
     purpose: purpose !== undefined ? purpose : str(existing?.purpose),
     created,
     type: holonTypeOf(holon),
+    meeting: normalizeSiteSettings(s).meeting,
   });
 }
 
@@ -245,7 +252,7 @@ export function hasRegistry(host: unknown): boolean {
 }
 
 const sameEntry = (a: Partial<HolonRegistryEntry> | null | undefined, b: HolonRegistryEntry): boolean =>
-  !!a && str(a.name) === b.name && str(a.purpose) === b.purpose && str(a.type) === b.type && !!a.created;
+  !!a && str(a.name) === b.name && str(a.purpose) === b.purpose && str(a.type) === b.type && str(a.meeting) === str(b.meeting) && !!a.created;
 
 /**
  * Every holon whose settings are written is findable. `attachRegistry` wraps
@@ -294,7 +301,7 @@ export function attachRegistry<T extends RegistryHost>(host: T, opts: AttachRegi
       const existing = existingOf(h);
       const entry = registryEntryFromSettings(h, settings, existing, await purposeOf(h));
       if (!entry) return;
-      const sig = JSON.stringify([entry.name, entry.purpose, entry.type]);
+      const sig = JSON.stringify([entry.name, entry.purpose, entry.type, entry.meeting]);
       if (sameEntry(existing, entry) || written.get(h) === sig) return;
       await host.writeGlobal(HOLONS_REGISTRY_TABLE, entry);
       written.set(h, sig);

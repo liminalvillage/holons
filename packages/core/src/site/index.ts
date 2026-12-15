@@ -13,7 +13,9 @@
  * from any Holons surface; the site only reads.
  *
  * `settings.site` (an ambassador's word) says where the holon's website is
- * and which key speaks for it when another site's agent writes.
+ * and which key speaks for it when another site's agent writes, and may name
+ * a meeting place: the sites that name the same one find and read each other
+ * without linking one by one (`sitesAt`).
  * See docs/holon-sites.md.
  */
 
@@ -29,7 +31,8 @@ export {
   type SitePartner,
   type SiteYield,
 } from './types.js';
-export { SITE_FIELD, normalizeSiteSettings, saveSiteSettings, siteAgentOf, type SiteSettings } from './settings.js';
-export { buildHolonSite, findOpportunities, siteItems, type HolonSiteInput, type SiteItems, type SiteSource } from './build.js';
+export { sitesAt, type SitesAtOptions } from './meeting.js';
+export { SITE_FIELD, meetingName, normalizeSiteSettings, saveSiteSettings, siteAgentOf, type SiteSettings } from './settings.js';
+export { buildHolonSite, findOpportunities, siteItems, upNext, type HolonSiteInput, type SiteItems, type SiteSource } from './build.js';
 export { SITE_PARTNER_LIMIT, SITE_READ_MS, readHolonSite, type ReadHolonSiteOptions } from './read.js';
 export { siteLlmsTxt } from './llms.js';

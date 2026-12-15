@@ -100,6 +100,16 @@ describe('attachRegistry', () => {
     expect((await hs.getGlobal(HOLONS_REGISTRY_TABLE, H))?.purpose).toBe('');
   });
 
+  it('lists the meeting place a site names, and takes it off when it leaves', async () => {
+    const hs = fresh();
+    const H = '-1013';
+    const listed = async () => ((await hs.getGlobal(HOLONS_REGISTRY_TABLE, H)) as { meeting?: string } | null)?.meeting;
+    await hs.put(H, 'settings', { id: H, name: 'Orchard', site: { meeting: 'winter-fair' } });
+    expect(await listed()).toBe('winter-fair');
+    await hs.put(H, 'settings', { id: H, name: 'Orchard', site: {} });
+    expect(await listed()).toBeUndefined();
+  });
+
   it('skips non-settings lenses, addresses and map cells', async () => {
     const hs = fresh();
     const spy = vi.spyOn(hs, 'writeGlobal');

@@ -5,6 +5,8 @@
 // chosen, nothing of a record is copied through, and nobody is named (who
 // asked, who answered, handoff codes and reservations stay in the holon).
 
+import type { QuestFrequency } from '../tasks/recurrence.js';
+
 /** The wire version of the view: bumped on any change a reader must know about. */
 export const HOLON_SITE_SCHEMA = 1;
 
@@ -19,6 +21,8 @@ export interface SiteIdentity {
   url?: string;
   /** The key (hex) its agent listens on, for `@holons/core/negotiation`. */
   agent?: string;
+  /** The meeting place it shows itself at, for `sitesAt`. */
+  meeting?: string;
 }
 
 /** One part of the holon's DNA: its purpose, values, practices, … */
@@ -36,12 +40,14 @@ export interface SiteEvent {
   title: string;
   description?: string;
   location?: string;
-  /** As stored: a date, or a date and time. */
+  /** As stored: a date, or a date and time (a repeat's in the form of its series). */
   when: string;
   /** Start as an ISO instant, for sorting and drawing. */
   start: string;
   ends?: string;
   allDay: boolean;
+  /** A repeat of a series, and how often it comes: each repeat is an event of its own here (`upNext` keeps one). */
+  repeats?: QuestFrequency;
 }
 
 interface SiteItem {

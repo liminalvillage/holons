@@ -17,14 +17,15 @@ import { cleanName, isPlaceholderName, shortId } from '../identity/ids.js';
 import { OFFER_RECORD_LENS } from '../offers/types.js';
 import { readHolonSettings } from '../settings/persistence.js';
 import { buildHolonSite, type SiteSource } from './build.js';
+import { sitesAt } from './meeting.js';
 import { normalizeSiteSettings } from './settings.js';
 import type { HolonSite } from './types.js';
 
 /** How long the relays get to answer for one holon. */
 export const SITE_READ_MS = 8000;
 
-/** Partners one site reads: a page, not a crawl. */
-export const SITE_PARTNER_LIMIT = 24;
+/** Partners one site reads: a page, not a crawl. Linked partners come before those met at a meeting place. */
+export const SITE_PARTNER_LIMIT = 60;
 
 const POLL_MS = 200;
 
@@ -53,12 +54,19 @@ async function readRecords(hs: HoloSphere, holon: string, ms: number): Promise<u
   }
 }
 
-/** A linked partner, when it agreed to send its records here; null when it did not or nobody speaks for it. */
-async function readPartner(hs: HoloSphere, holon: string, partner: string, name: string | undefined, ms: number): Promise<SiteSource | null> {
+/**
+ * A partner, when it agreed to send its records here: by its half of a link,
+ * or by standing at the same meeting place. Null when it did not, or nobody
+ * speaks for it.
+ */
+async function readPartner(hs: HoloSphere, holon: string, partner: string, name: string | undefined, meeting: string | undefined, ms: number): Promise<SiteSource | null> {
   if ((await standingOf(hs, partner)) === 'open') return null;
-  const theirs = await counterpartConfig(hs, partner, holon);
-  if (!theirs?.outbound.includes(OFFER_RECORD_LENS)) return null;
-  const [settings, quests] = await Promise.all([readHolonSettings(hs, partner), readRecords(hs, partner, ms)]);
+  const settings = await readHolonSettings(hs, partner);
+  if (!meeting || normalizeSiteSettings(settings).meeting !== meeting) {
+    const theirs = await counterpartConfig(hs, partner, holon);
+    if (!theirs?.outbound.includes(OFFER_RECORD_LENS)) return null;
+  }
+  const quests = await readRecords(hs, partner, ms);
   const said = cleanName(settings?.name) ?? '';
   const own = said && !isPlaceholderName(said, partner) ? said : '';
   return {
@@ -79,10 +87,13 @@ export async function readHolonSite(hs: HoloSphere, holon: string, opts: ReadHol
   if (standing === 'open') return buildHolonSite({ front, settings: null, quests: [], ...when });
 
   const [quests, links] = await Promise.all([readRecords(hs, h, ms), getFederationSnapshot(hs, h)]);
-  const receiving = links.federated.filter((p) => p !== h && links.lensConfig[p]?.inbound.includes(OFFER_RECORD_LENS)).slice(0, SITE_PARTNER_LIMIT);
+  const linked = links.federated.filter((p) => links.lensConfig[p]?.inbound.includes(OFFER_RECORD_LENS));
+  const { meeting } = normalizeSiteSettings(settings);
+  const met = meeting ? (await sitesAt(hs, meeting, { catchUpMs: ms })).map((s) => s.holon) : [];
+  const receiving = [...new Set([...linked, ...met])].filter((p) => p !== h).slice(0, SITE_PARTNER_LIMIT);
   const partners: SiteSource[] = [];
   const unread: string[] = [];
-  const read = await Promise.allSettled(receiving.map((p) => readPartner(hs, h, p, links.partnerNames[p], ms)));
+  const read = await Promise.allSettled(receiving.map((p) => readPartner(hs, h, p, links.partnerNames[p], meeting, ms)));
   read.forEach((r, i) => {
     if (r.status === 'rejected') unread.push(receiving[i]);
     else if (r.value) partners.push(r.value);
