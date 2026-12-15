@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+     SPDX-License-Identifier: AGPL-3.0-or-later
+     A website that already exists, with its own words and styles (fictional).
+     Three <holon-site> elements bring in what its holon says today. -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Officina Bosco</title>
+<script src="/holon-site.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e3a72f; color: #21170a; font: 1.1rem/1.5 Rockwell, "Rockwell Nova", "Roboto Slab", "DejaVu Serif", serif; }
+  a { color: inherit; }
+  .page { max-width: 68rem; margin: 0 auto; padding: clamp(1.5rem, 5vw, 4rem); }
+  h1 { font-size: clamp(2.4rem, 8vw, 5.5rem); line-height: 1; margin: 0 0 1.5rem; font-weight: 700; }
+  .intro { max-width: 34ch; font-size: clamp(1.2rem, 2.4vw, 1.6rem); line-height: 1.35; margin: 0 0 4rem; }
+  .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 3rem; }
+  holon-site.wide { display: block; margin-top: 4rem; background: #21170a; color: #fdf3dc; padding: clamp(1.5rem, 4vw, 3rem); }
+  holon-site h2 { font-size: 1.6rem; margin: 0 0 1rem; }
+  holon-site section + section { margin-top: 2.5rem; }
+  holon-site ul { list-style: none; margin: 0; padding: 0; }
+  holon-site li { padding: .75rem 0; border-top: 2px solid currentColor; }
+  holon-site h3, holon-site p { margin: 0; }
+  holon-site h3 { font-size: 1.1rem; }
+  .hs-amount { font-size: 1.4rem; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Officina Bosco</h1>
+  <p class="intro">Furniture from trees the storm took down. The workshop is in the old sawmill, and the door is open on Thursdays.</p>
+  <div class="board">
+    <holon-site show="programme"><p>The programme is on the workshop door.</p></holon-site>
+    <holon-site show="needs"></holon-site>
+    <holon-site show="yields"></holon-site>
+  </div>
+  <holon-site class="wide" show="opportunities,partners"></holon-site>
+</div>
+</body>
+</html>
