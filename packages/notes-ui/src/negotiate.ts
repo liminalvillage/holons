@@ -31,6 +31,7 @@ import {
   type Terms,
 } from '@holons/core/negotiation';
 import type { NostrEventLike } from '@holons/core/nostr';
+import { normalizeOffer, remainingSupply } from '@holons/core/offers';
 import type { Quest, QuestInitiator } from '@holons/core/tasks';
 import type { BridgeState, NegotiationState } from './state.js';
 
@@ -46,6 +47,18 @@ export interface NegotiatorPorts extends SettlePorts {
   publish(events: NostrEventLike[]): void;
   /** Live: every kind-1059 wrap addressed to `pubkey` since `sinceSec`. Returns close. */
   listen(pubkey: string, sinceSec: number, onWrap: (wrap: NostrEventLike) => void): () => void;
+  /** The person's own standing offers, to give from. */
+  offers?(): Promise<StandingOffer[]>;
+  /** The agent a holon names for records that name none (`settings.site.agent`). */
+  agentOf?(holon: string): Promise<string | null>;
+}
+
+/** An offer of mine with something left to give. */
+export interface StandingOffer {
+  id: string;
+  title: string;
+  left: number;
+  unit: string;
 }
 
 export interface NegotiatorOptions {
@@ -72,6 +85,8 @@ export interface ThreadView extends NegotiationThread {
 export interface MoveInput {
   type: Move;
   terms?: Terms;
+  /** About their need: which of my standing offers I give from (none: something not listed). */
+  offer?: string;
   note?: string;
 }
 
@@ -82,6 +97,8 @@ export interface Negotiator {
   /** Take in one gift wrap; true when it was a new negotiation message kept. */
   receive(wrap: NostrEventLike): Promise<boolean>;
   threads(): ThreadView[];
+  /** What I could give from. */
+  offers(): Promise<StandingOffer[]>;
   /** Open a thread about a record in any holon that names an agent key. */
   open(holon: string, id: string, input: MoveInput & { type: 'inquire' | 'propose' }): Promise<NegotiationMessage>;
   /** Send my next move in a thread. */
@@ -188,25 +205,42 @@ export function createNegotiator(opts: NegotiatorOptions): Negotiator {
       return true;
     });
 
+  /** Never promise from an offer more than it has left. */
+  const checkOffer = async (offerId: string, terms: Terms | undefined) => {
+    const offer = normalizeOffer(await ports.get(opts.myHolon, offerId), now());
+    if (!offer || (offer.status !== 'open' && offer.status !== 'reserved')) throw new Error('The offer you give from is not open any more.');
+    const { unit } = offer.supply;
+    if (terms?.unit && terms.unit.trim().toLowerCase() !== unit.trim().toLowerCase()) throw new Error(`"${offer.title}" is counted in ${unit}, not ${terms.unit}.`);
+    const left = remainingSupply(offer);
+    const asked = terms?.quantity ?? (left > 0 ? 0 : 1);
+    if (asked > left) throw new Error(`"${offer.title}" has only ${left}${unit === 'one' ? '' : ` ${unit}`} left to promise.`);
+  };
+
   const open = (holon: string, id: string, input: MoveInput & { type: 'inquire' | 'propose' }) =>
     serial(async () => {
       const record = await ports.get(holon, id);
       if (!record) throw new Error('No such record (yet): check the holon and the id.');
       const subject = subjectOfRecord(record, holon);
       if (!subject) throw new Error('That record is neither a need nor an offer.');
-      const to = negotiationContact(record);
+      const to = negotiationContact(record) ?? negotiationContact(null, await ports.agentOf?.(holon));
       if (!to) throw new Error('That record names no agent to negotiate with.');
       if (to === me) throw new Error('That record is yours.');
       const existing = findThread(threadIdOf(subject, me, to)) ?? findThread(threadIdOf(subject, to, me));
       if (existing) throw new Error(existing.status === 'open' ? 'You are already talking about it: answer in that conversation.' : `That conversation is ${existing.status}.`);
-      return sendMessage(openThread({ subject, me, myHolon: opts.myHolon, to, type: input.type, terms: withUnit(input.terms, record), note: input.note, now: now() }));
+      const terms = withUnit(input.terms, record);
+      const offer = subject.kind === 'need' ? input.offer : undefined;
+      if (offer) await checkOffer(offer, terms);
+      return sendMessage(openThread({ subject, me, myHolon: opts.myHolon, to, type: input.type, terms, offer, note: input.note, now: now() }));
     });
 
   const send = (threadId: string, input: MoveInput) =>
     serial(async () => {
       const t = findThread(threadId);
       if (!t) throw new Error('No such conversation.');
-      return sendMessage(reply(t, { me, myHolon: opts.myHolon, type: input.type, terms: input.terms, note: input.note, now: now() }));
+      const giving = t.subject.kind === 'need' && t.subject.holon !== opts.myHolon;
+      const offer = giving ? (input.offer ?? t.offer) : undefined;
+      if (offer && (input.type === 'propose' || input.type === 'agree')) await checkOffer(offer, input.type === 'agree' ? t.table?.terms : input.terms);
+      return sendMessage(reply(t, { me, myHolon: opts.myHolon, type: input.type, terms: input.terms, offer: giving ? input.offer : undefined, note: input.note, now: now() }));
     });
 
   const discardDraft = (threadId: string) =>
@@ -237,7 +271,7 @@ export function createNegotiator(opts: NegotiatorOptions): Negotiator {
     });
   };
 
-  return { me, start, receive, threads, open, send, discardDraft, settle: () => serial(async () => {
+  return { me, start, receive, threads, offers: async () => (await ports.offers?.()) ?? [], open, send, discardDraft, settle: () => serial(async () => {
     const out = await settleAll();
     await opts.save(state);
     return out;

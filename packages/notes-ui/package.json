@@ -8,6 +8,24 @@
   "bin": {
     "holons-notes": "./dist/cli.js"
   },
+  "exports": {
+    "./holosphere": {
+      "types": "./src/holosphere.ts",
+      "import": "./dist/holosphere.js"
+    },
+    "./negotiate": {
+      "types": "./src/negotiate.ts",
+      "import": "./dist/negotiate.js"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./dist/server.js"
+    },
+    "./state": {
+      "types": "./src/state.ts",
+      "import": "./dist/state.js"
+    }
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",

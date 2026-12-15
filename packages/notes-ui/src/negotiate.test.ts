@@ -5,7 +5,8 @@ import { randomBytes } from 'node:crypto';
 import { pubkeyOfSecret } from '@holons/core/auth';
 import { agreementIds, openThread, wrapNegotiation, type Drafter } from '@holons/core/negotiation';
 import type { NostrEventLike } from '@holons/core/nostr';
-import { createOffer } from '@holons/core/offers';
+import { createNeed } from '@holons/core/needs';
+import { createOffer, remainingSupply, type OfferRecord } from '@holons/core/offers';
 import type { Quest } from '@holons/core/tasks';
 import { createNegotiator, type NegotiatorPorts } from './negotiate.js';
 import { freshState } from './state.js';
@@ -91,6 +92,41 @@ describe('createNegotiator', () => {
     w.store.set('holon-a/o', { ...w.store.get('holon-a/o')!, negotiate: alice.pk });
     await expect(alice.n.open('holon-a', 'o', { type: 'inquire' })).rejects.toThrow(/yours/);
     await expect(alice.n.open('holon-a', 'missing', { type: 'inquire' })).rejects.toThrow(/No such record/);
+  });
+
+  it('answering a need sets the amount aside from the offer it is given from, and never promises more than is left', async () => {
+    const w = world();
+    const alice = agent(w, 'holon-a');
+    const bob = agent(w, 'holon-b');
+    const need = (id: string, quantity: number) => w.store.set(`holon-a/${id}`, { ...createNeed({ holonId: 'holon-a', initiator: { id: 'a' }, title: 'oil', category: 'food', demand: { quantity, unit: 'l' }, id, now: 1 }), negotiate: alice.pk });
+    need('n1', 15);
+    need('n2', 50);
+    w.store.set('holon-b/oil', createOffer({ holonId: 'holon-b', initiator: { id: 'b' }, title: 'Olive oil', supply: { quantity: 60, unit: 'l' }, id: 'oil', now: 1 }));
+    alice.n.start();
+    bob.n.start();
+
+    await bob.n.open('holon-a', 'n1', { type: 'propose', terms: { quantity: 10 }, offer: 'oil' });
+    await settled();
+    const t = alice.n.threads()[0];
+    // A counter and an agreement from the giver keep the offer named at the start.
+    await alice.n.send(t.thread, { type: 'propose', terms: { quantity: 15, unit: 'l' } });
+    await settled();
+    await bob.n.send(t.thread, { type: 'agree' });
+    await settled();
+    const left = () => remainingSupply(w.store.get('holon-b/oil') as OfferRecord);
+    expect(left()).toBe(45);
+    expect(w.store.get('holon-a/n1')).toMatchObject({ status: 'claimed', responses: [{ offerId: 'oil', offerHolonId: 'holon-b' }] });
+
+    await expect(bob.n.open('holon-a', 'n2', { type: 'propose', terms: { quantity: 50 }, offer: 'oil' })).rejects.toThrow(/only 45 l left/);
+    await expect(bob.n.open('holon-a', 'n2', { type: 'propose', terms: { quantity: 5, unit: 'kg' }, offer: 'oil' })).rejects.toThrow(/counted in l/);
+    await expect(bob.n.open('holon-a', 'n2', { type: 'propose', terms: { quantity: 5 }, offer: 'gone' })).rejects.toThrow(/not open any more/);
+    await bob.n.open('holon-a', 'n2', { type: 'propose', terms: { quantity: 40 }, offer: 'oil' });
+    await settled();
+    const t2 = alice.n.threads().find((x) => x.subject.id === 'n2')!;
+    await alice.n.send(t2.thread, { type: 'propose', terms: { quantity: 46, unit: 'l' } });
+    await settled();
+    await expect(bob.n.send(t2.thread, { type: 'agree' })).rejects.toThrow(/only 45 l left/);
+    expect(left()).toBe(45);
   });
 
   it("an amount without a unit takes the record's", async () => {

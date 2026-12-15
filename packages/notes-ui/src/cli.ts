@@ -170,7 +170,7 @@ async function main(): Promise<void> {
     // Each record names this agent's key, so other agents know where to write about it.
     record: { holonId: holon, initiator, policy, negotiate: me },
   });
-  const negotiatorPorts = holosphereNegotiatorPorts(hs, ports);
+  const negotiatorPorts = holosphereNegotiatorPorts(hs, holon, ports);
   const negotiator = createNegotiator({
     secret: privateKey!,
     myHolon: holon,

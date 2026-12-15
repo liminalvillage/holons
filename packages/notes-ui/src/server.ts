@@ -8,11 +8,15 @@
 // answers) and a loopback Host (against DNS rebinding).
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { SiteOpportunity } from '@holons/core/site';
 import type { Bridge } from './bridge.js';
 import type { MoveInput, Negotiator } from './negotiate.js';
 
 export interface ReviewServerOptions {
-  bridge: Bridge;
+  /** What the person's notes propose; a holon's website has none. */
+  bridge?: Bridge;
+  /** Where the holon and its partners can help each other; the page lists them, each a start for a conversation. */
+  opportunities?: () => Promise<SiteOpportunity[]>;
   /** Conversations with other agents; the page shows them when given. */
   negotiator?: Negotiator;
   port: number;
@@ -51,6 +55,7 @@ function moveOf(body: any): MoveInput {
   return {
     type: String(body?.type ?? '') as MoveInput['type'],
     ...(Object.keys(terms).length ? { terms } : {}),
+    ...(typeof body?.offer === 'string' && body.offer ? { offer: body.offer } : {}),
     ...(typeof body?.note === 'string' && body.note.trim() ? { note: body.note.trim() } : {}),
   };
 }
@@ -77,21 +82,27 @@ export function reviewHandler(opts: ReviewServerOptions) {
           'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
           'x-frame-options': 'DENY',
         });
-        res.end(page(opts.holonLabel ?? '', !!opts.negotiator));
+        res.end(page(opts.holonLabel ?? '', { notes: !!bridge, talks: !!opts.negotiator, market: !!opts.opportunities }));
         return;
       }
-      if (req.method === 'GET' && url.pathname === '/api/pending') {
+      if (opts.opportunities && req.method === 'GET' && url.pathname === '/api/opportunities') {
+        return json(res, 200, { opportunities: await opts.opportunities() });
+      }
+      if (bridge && req.method === 'GET' && url.pathname === '/api/pending') {
         return json(res, 200, { changes: bridge.pending() });
       }
       const neg = opts.negotiator;
       if (req.method === 'GET' && url.pathname === '/api/threads') {
         return json(res, 200, neg ? { me: neg.me, threads: neg.threads() } : { me: null, threads: [] });
       }
+      if (neg && req.method === 'GET' && url.pathname === '/api/offers') {
+        return json(res, 200, { offers: await neg.offers() });
+      }
       if (req.method === 'POST') {
         if (req.headers[WRITE_HEADER] !== '1') return json(res, 403, { error: 'missing header' });
-        if (url.pathname === '/api/scan') return json(res, 200, await bridge.scan());
-        if (url.pathname === '/api/approve') return json(res, 200, { outcomes: await bridge.approve(ids(await readJson(req))) });
-        if (url.pathname === '/api/dismiss') return json(res, 200, { dismissed: await bridge.dismiss(ids(await readJson(req))) });
+        if (bridge && url.pathname === '/api/scan') return json(res, 200, await bridge.scan());
+        if (bridge && url.pathname === '/api/approve') return json(res, 200, { outcomes: await bridge.approve(ids(await readJson(req))) });
+        if (bridge && url.pathname === '/api/dismiss') return json(res, 200, { dismissed: await bridge.dismiss(ids(await readJson(req))) });
         if (neg && url.pathname === '/api/threads/open') {
           const body = await readJson(req);
           const move = moveOf(body);
@@ -122,11 +133,11 @@ export function startReviewServer(opts: ReviewServerOptions): Promise<Server> {
   });
 }
 
-function page(holonLabel: string, talks: boolean): string {
+function page(holonLabel: string, show: { notes: boolean; talks: boolean; market: boolean }): string {
   const label = holonLabel.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Holons notes: review</title>
+<title>${show.notes ? 'Holons notes: review' : `Desk${label ? `: ${label}` : ''}`}</title>
 <style>
   :root { color-scheme: light dark; --ink: #1d2b2a; --muted: #5b6b69; --teal: #0f766e; --line: #d5dedd; --bg: #f7faf9; --card: #fff; }
   @media (prefers-color-scheme: dark) { :root { --ink: #e6efee; --muted: #9fb1af; --teal: #5eead4; --line: #2c3b3a; --bg: #101716; --card: #17201f; } }
@@ -166,16 +177,25 @@ function page(holonLabel: string, talks: boolean): string {
   [hidden] { display: none !important; }
 </style></head>
 <body><main>
-<h1>Proposals from your notes</h1>
-<p class="sub">Nothing leaves your notes until you publish it. Each card shows exactly what others will see${label ? ` from <strong>${label}</strong>` : ''}.</p>
-<div class="bar"><button id="scan">Scan notes now</button><button id="all" class="go">Publish all</button></div>
-<p id="status" role="status" aria-live="polite"></p>
-<ul id="list"></ul>
-${talks ? CONVERSATIONS : ''}
+${show.notes ? notesSection(label) : `<h1>${label || 'Desk'}</h1>`}
+${show.market ? MARKET : ''}
+${show.talks ? CONVERSATIONS : ''}
 <script>
 const H = { 'content-type': 'application/json', '${WRITE_HEADER}': '1' };
 const $ = (s) => document.querySelector(s);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+${show.notes ? NOTES_JS : ''}
+</script>${show.market ? `<script>${MARKET_JS}</script>` : ''}${show.talks ? `<script>${CONVERSATIONS_JS}</script>` : ''}
+</main></body></html>`;
+}
+
+const notesSection = (label: string): string => `<h1>Proposals from your notes</h1>
+<p class="sub">Nothing leaves your notes until you publish it. Each card shows exactly what others will see${label ? ` from <strong>${label}</strong>` : ''}.</p>
+<div class="bar"><button id="scan">Scan notes now</button><button id="all" class="go">Publish all</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+<ul id="list"></ul>`;
+
+const NOTES_JS = `
 const amount = (r) => { const q = r.demand || r.supply; return q ? q.quantity + ' ' + q.unit : ''; };
 let current = [];
 async function load() {
@@ -215,9 +235,48 @@ $('#scan').onclick = async () => {
   load();
 };
 load(); setInterval(load, 15000);
-</script>${talks ? `<script>${CONVERSATIONS_JS}</script>` : ''}
-</main></body></html>`;
+`;
+
+const MARKET = `<section aria-labelledby="market-h">
+<h1 id="market-h">Opportunities</h1>
+<p class="sub">Where your open needs and offers meet a partner's. Starting a conversation fills in the form below; nothing is sent until you press Send.</p>
+<ul id="market"></ul>
+</section>`;
+
+const MARKET_JS = `
+async function loadMarket() {
+  const r = await fetch('/api/opportunities');
+  const list = $('#market');
+  if (!r.ok) { list.replaceChildren(el('li', 'Partners could not be read just now. Trying again shortly.', 'empty')); return; }
+  const found = (await r.json()).opportunities;
+  list.replaceChildren();
+  if (!found.length) { list.append(el('li', 'Nothing matches right now. A need and an offer meet when their category and unit agree.', 'empty')); return; }
+  for (const o of found) {
+    const li = el('li'), give = o.direction === 'give';
+    li.append(el('h2', give ? o.partner.name + ' needs ' + o.need.title : o.partner.name + ' offers ' + o.yield.title));
+    li.append(el('p', (give ? 'You offer ' + o.yield.title : 'You need ' + o.need.title) + ': ' + o.quantity + (o.unit === 'one' ? '' : ' ' + o.unit) + ', ' + o.category, 'meta'));
+    const f = $('#open');
+    if (f) {
+      const go = el('button', give ? 'Offer it' : 'Ask for it', 'go');
+      go.onclick = async () => {
+        await loadOffers();
+        f.reset();
+        f.elements.holon.value = o.partner.holon;
+        f.elements.id.value = give ? o.need.id : o.yield.id;
+        f.elements.type.value = 'propose';
+        f.elements.offer.value = give ? o.yield.id : '';
+        f.elements.quantity.value = o.quantity;
+        f.elements.unit.value = o.unit === 'one' ? '' : o.unit;
+        f.closest('details').open = true;
+        f.elements.note.focus();
+      };
+      const a = el('div', null, 'actions'); a.append(go); li.append(a);
+    }
+    list.append(li);
+  }
 }
+loadMarket(); setInterval(loadMarket, 30000);
+`;
 
 const TERM_FIELDS: Array<[string, string, string]> = [
   ['quantity', 'Amount', 'number'],
@@ -233,7 +292,7 @@ const termInputs = TERM_FIELDS.map(([k, label, type]) => `<label>${label}<input 
 
 const CONVERSATIONS = `<section aria-labelledby="talks-h">
 <h1 id="talks-h">Conversations</h1>
-<p class="sub">Other people's agents write here about your needs and offers. Nothing is sent until you press Send; an agreement is written to your holon on its own.</p>
+<p class="sub">Other people's agents write here about your needs and offers. Nothing is sent until you press Send; an agreement is written to your holon on its own, and what you agreed to give is set aside from your offer.</p>
 <p id="tstatus" role="status" aria-live="polite"></p>
 <ul id="threads"></ul>
 <details><summary>Start a conversation about someone's need or offer</summary>
@@ -241,6 +300,7 @@ const CONVERSATIONS = `<section aria-labelledby="talks-h">
 <div class="row"><label>Holon<input name="holon" required></label><label>Record id<input name="id" required></label>
 <label>Move<select name="type"><option value="inquire">Ask</option><option value="propose">Propose terms</option></select></label></div>
 <div class="row">${termInputs}</div>
+<label>If you are answering a need, give from<select name="offer"><option value="">Something not listed yet</option></select></label>
 <label>Message<textarea name="note" maxlength="2000"></textarea></label>
 <div><button class="go">Send</button></div>
 </form></details>
@@ -252,6 +312,15 @@ const VERB = { inquire: 'wrote', propose: 'proposed', agree: 'agreed', decline: 
 const FIELDS = ${JSON.stringify(TERM_FIELDS.map(([k]) => k))};
 const short = (k) => k.slice(0, 8) + '…' + k.slice(-4);
 const termsLine = (t) => { if (!t) return ''; const p = []; if (t.quantity != null) p.push(t.quantity + (t.unit ? ' ' + t.unit : '')); if (t.when) p.push(t.when); if (t.where) p.push('at ' + t.where); if (t.price != null) p.push(t.price + (t.currency ? ' ' + t.currency : '')); if (t.returnBy) p.push('back by ' + t.returnBy); return p.join(' · '); };
+let offers = [];
+async function loadOffers() {
+  const r = await fetch('/api/offers'); if (!r.ok) return;
+  offers = (await r.json()).offers;
+  const sel = $('#open').elements.offer, kept = sel.value;
+  while (sel.options.length > 1) sel.remove(1);
+  offers.forEach((o) => { const x = el('option', o.title + ' (' + o.left + (o.unit === 'one' ? '' : ' ' + o.unit) + ' left)'); x.value = o.id; sel.append(x); });
+  sel.value = offers.some((o) => o.id === kept) ? kept : '';
+}
 const formMove = (f) => { const terms = {}; FIELDS.forEach((k) => { if (f.elements[k] && f.elements[k].value) terms[k] = f.elements[k].value; }); return { type: f.elements.type.value, terms, note: f.elements.note.value }; };
 async function post(path, body) {
   const r = await fetch(path, { method: 'POST', headers: H, body: JSON.stringify(body) });
@@ -301,6 +370,7 @@ async function loadThreads() {
     li.append(h, el('p', 'With ' + short(t.other), 'meta'));
     if (t.table && t.status === 'open') li.append(el('p', 'On the table, from ' + (t.table.by === r.me ? 'you' : 'them') + ': ' + termsLine(t.table.terms), 'table'));
     if (t.agreement) li.append(el('p', 'Agreed: ' + (termsLine(t.agreement.terms) || 'as discussed') + '. ' + (t.settlement ? (t.settlement.wrote ? 'Written to your holon.' : t.settlement.done ? (t.settlement.reason || 'Nothing to write on your side.') : 'Waiting: ' + (t.settlement.reason || 'not settled yet') + '.') : ''), 'table'));
+    if (t.offer && t.subject.kind === 'need') { const mine = offers.find((o) => o.id === t.offer); if (mine) li.append(el('p', 'Given from your offer: ' + mine.title, 'meta')); }
     const ol = el('ol', null, 'msgs');
     for (const m of t.messages) {
       const who = m.sender === r.me ? 'You' : 'They';
@@ -319,9 +389,9 @@ async function loadThreads() {
 $('#open').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
-  const body = Object.assign({ holon: f.elements.holon.value, id: f.elements.id.value }, formMove(f));
+  const body = Object.assign({ holon: f.elements.holon.value, id: f.elements.id.value, offer: f.elements.offer.value }, formMove(f));
   if (body.type !== 'propose') body.terms = {};
   if (await post('/api/threads/open', body)) f.reset();
 };
-loadThreads(); setInterval(loadThreads, 10000);
+loadOffers(); loadThreads(); setInterval(() => { loadOffers(); loadThreads(); }, 10000);
 `;

@@ -9,11 +9,13 @@
 import type { HoloSphere } from '@holons/core/holosphere';
 import { readSettingsHex } from '@holons/core/federation';
 import { publishNeedNearby, type PublishedNeed } from '@holons/core/needs';
-import { isOfferRecord, publishOfferNearby } from '@holons/core/offers';
+import { holonOf, isOfferRecord, normalizeOffer, publishOfferNearby, remainingSupply } from '@holons/core/offers';
 import { directMessageFilter, type NostrEventLike } from '@holons/core/nostr';
+import { readHolonSettings } from '@holons/core/settings';
+import { siteAgentOf } from '@holons/core/site';
 import type { Quest } from '@holons/core/tasks';
 import type { BridgePorts } from './bridge.js';
-import type { NegotiatorPorts } from './negotiate.js';
+import type { NegotiatorPorts, StandingOffer } from './negotiate.js';
 
 export interface PublishOptions {
   /** Copies to federation partners. Default true. */
@@ -53,7 +55,7 @@ export function holosphereBridgePorts(hs: HoloSphere, holonId: string, opts: Pub
  * partners and map cell), and gift wraps in and out on the relay set — one
  * live REQ for the inbox.
  */
-export function holosphereNegotiatorPorts(hs: HoloSphere, bridge: Pick<BridgePorts, 'publish'>): NegotiatorPorts {
+export function holosphereNegotiatorPorts(hs: HoloSphere, holonId: string, bridge: Pick<BridgePorts, 'publish'>): NegotiatorPorts {
   const h = hs as any;
   return {
     async get(holon, id) {
@@ -62,6 +64,17 @@ export function holosphereNegotiatorPorts(hs: HoloSphere, bridge: Pick<BridgePor
     },
     write: (holon, record) => bridge.publish(holon, record),
     publish: (events) => h.publishNostrEvents(events),
+    async offers() {
+      const out: StandingOffer[] = [];
+      for (const r of ((await h.getAll(holonId, 'quests')) ?? []) as unknown[]) {
+        const o = normalizeOffer(r);
+        if (!o || holonOf(r, holonId) !== holonId || (o.status !== 'open' && o.status !== 'reserved')) continue;
+        const left = remainingSupply(o);
+        if (left > 0) out.push({ id: String(o.id), title: String(o.title ?? o.id), left, unit: o.supply.unit });
+      }
+      return out.sort((a, b) => a.title.localeCompare(b.title));
+    },
+    agentOf: async (holon) => siteAgentOf(await readHolonSettings(hs, holon)),
     listen: (pubkey, sinceSec, onWrap) => h.subscribeNostr(directMessageFilter(pubkey, sinceSec), (e: NostrEventLike) => onWrap(e)),
   };
 }
