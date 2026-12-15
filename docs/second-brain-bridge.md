@@ -124,8 +124,11 @@ When a match appears, the two people's agents settle it over NIP-17 private
 messages (subject `holons/negotiation`), in an open format any agent can
 speak. A record says where to write about it: its `negotiate` field holds
 the key its agent listens on (the bridge sets it on every record it
-publishes). A record without one is not negotiated in this format; nobody
-guesses a key from a user id. Four moves:
+publishes). For a record without one, the agent its holon
+names in `settings.site.agent` answers ([holon sites](./holon-sites.md)); with
+neither, it is not negotiated in this format: nobody guesses a key from a
+user id. An agent refuses to propose or agree to more than the offer it gives
+from has left. Four moves:
 
 | Move | Means |
 | --- | --- |
@@ -145,7 +148,10 @@ An agreement settles through the records every surface reads, each side
 writing only its own holon, with ids both derive from the agreement:
 
 - **About a need:** its owner answers it with the provider's response and
-  claims it (handoff code included). The provider writes nothing.
+  claims it (handoff code included). The provider reserves the amount on the
+  standing offer their messages named (`offer`), or, when they named none,
+  raises an offer for exactly this need, already reserved. Need and offer name
+  each other, so the handoff settles the reservation.
 - **About an offer:** the requester publishes a need for it, answered and
   claimed; the offer's owner reserves the offer for that need.
 

@@ -48,18 +48,19 @@ describe('settlement', () => {
   const asker = { pk: key().pk, holon: 'holon-a' };
   const giver = { pk: key().pk, holon: 'holon-b' };
 
-  it('subject a need: the requester answers and claims; the provider writes nothing', () => {
+  it('subject a need: the requester answers and claims, naming the offer the provider reserves', () => {
     const need = createNeed({ holonId: 'holon-a', initiator: { id: 'holon-a' }, title: 'flour', demand: { quantity: 2, unit: 'kg' }, id: 'need-1', now: 1 });
     const a = agree({ kind: 'need', holon: 'holon-a', id: 'need-1' }, asker, giver);
     expect(a.requester).toEqual({ pubkey: asker.pk, holon: 'holon-a' });
     expect(settlementStep(a, asker.pk)).toBe('claim-need');
-    expect(settlementStep(a, giver.pk)).toBe('none');
+    expect(settlementStep(a, giver.pk)).toBe('reserve-offer');
+    expect(settlementStep(a, key().pk)).toBe('none');
 
     const r = settleNeed(need, a, 10);
     expect(r.ok).toBe(true);
     expect(r.record.status).toBe('claimed');
     const resp = r.record.responses!.find((x) => x.id === agreementIds(a).responseId)!;
-    expect(resp).toMatchObject({ responder: { id: 'holon-b', holonId: 'holon-b' }, price: 5, currency: 'EUR', message: '2 kg · Friday · 5 EUR' });
+    expect(resp).toMatchObject({ responder: { id: 'holon-b', holonId: 'holon-b' }, price: 5, currency: 'EUR', message: '2 kg · Friday · 5 EUR', offerId: agreementIds(a).offerId, offerHolonId: 'holon-b', reservationId: agreementIds(a).reservationId });
     expect(settleNeed(r.record, a, 11)).toMatchObject({ ok: true, reason: 'already settled' });
   });
 

@@ -42,10 +42,13 @@ export {
   agreementIds,
   formatTerms,
   needForAgreedOffer,
+  offerForAgreedNeed,
   reserveForAgreement,
+  reserveForNeed,
   settleNeed,
   settlementStep,
   type AgreementIds,
+  type NeedReservation,
   type SettleResult,
   type SettlementStep,
 } from './settle.js';

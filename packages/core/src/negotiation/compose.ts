@@ -22,6 +22,8 @@ export interface OpenInput {
   to: string;
   type: 'inquire' | 'propose';
   terms?: Terms;
+  /** About their need: my standing offer I give from. */
+  offer?: string;
   note?: string;
   id?: string;
   now?: number;
@@ -50,6 +52,7 @@ export function openThread(input: OpenInput): NegotiationMessage {
     to,
     holon: input.myHolon,
     ...(terms ? { terms } : {}),
+    ...(input.offer ? { offer: input.offer } : {}),
     ...(input.note ? { note: input.note } : {}),
     at: input.now ?? Date.now(),
   };
@@ -79,6 +82,8 @@ export interface ReplyInput {
   myHolon: string;
   type: Move;
   terms?: Terms;
+  /** About their need: my standing offer I give from. */
+  offer?: string;
   note?: string;
   id?: string;
   now?: number;
@@ -106,6 +111,7 @@ export function reply(thread: NegotiationThread, input: ReplyInput): Negotiation
     holon: input.myHolon,
     ...(prev ? { prev } : {}),
     ...(input.type !== 'agree' && terms ? { terms } : {}),
+    ...(input.offer ? { offer: input.offer } : {}),
     ...(input.note ? { note: input.note } : {}),
     at: input.now ?? Date.now(),
   };

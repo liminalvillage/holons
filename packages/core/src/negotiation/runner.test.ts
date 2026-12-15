@@ -3,19 +3,21 @@
 import { describe, expect, it } from 'vitest';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { createNeed } from '../needs/transform.js';
-import { createOffer } from '../offers/transform.js';
+import type { PublishedNeed } from '../needs/types.js';
+import { createOffer, remainingSupply } from '../offers/transform.js';
+import type { OfferRecord } from '../offers/types.js';
 import type { Quest } from '../tasks/types.js';
 import { openThread, reply } from './compose.js';
 import { negotiationContact, subjectOfRecord } from './contact.js';
 import { settleAgreement, type SettlePorts } from './runner.js';
 import { agreementIds } from './settle.js';
 import { foldThread } from './thread.js';
-import type { Agreement, NegotiationSubject } from './types.js';
+import type { Agreement, NegotiationSubject, Terms } from './types.js';
 
 const pk = () => getPublicKey(generateSecretKey());
 
-function agreed(subject: NegotiationSubject, owner: { pk: string; holon: string }, other: { pk: string; holon: string }): Agreement {
-  const m1 = openThread({ subject, me: other.pk, myHolon: other.holon, to: owner.pk, type: 'propose', terms: { quantity: 2, unit: 'kg' }, now: 1 });
+function agreed(subject: NegotiationSubject, owner: { pk: string; holon: string }, other: { pk: string; holon: string }, offer?: string, terms: Terms = { quantity: 2, unit: 'kg' }): Agreement {
+  const m1 = openThread({ subject, me: other.pk, myHolon: other.holon, to: owner.pk, type: 'propose', terms, offer, now: 1 });
   const t1 = foldThread([{ sender: other.pk, message: m1 }])!;
   const m2 = reply(t1, { me: owner.pk, myHolon: owner.holon, type: 'agree', now: 2 });
   return foldThread([
@@ -58,7 +60,7 @@ describe('settleAgreement', () => {
   const asker = { pk: pk(), holon: 'holon-a' };
   const giver = { pk: pk(), holon: 'holon-b' };
 
-  it('subject a need: the asker claims it once; the giver has nothing to do', async () => {
+  it('subject a need: the asker claims it once', async () => {
     const need = createNeed({ holonId: 'holon-a', initiator: { id: 'a' }, title: 'flour', demand: { quantity: 2, unit: 'kg' }, id: 'need-1', now: 1 });
     const a = agreed({ kind: 'need', holon: 'holon-a', id: 'need-1' }, asker, giver);
     const ports = memory([['holon-a', need]]);
@@ -68,8 +70,61 @@ describe('settleAgreement', () => {
     expect(ports.store.get('holon-a/need-1')!.status).toBe('claimed');
     expect(await settleAgreement(a, ports, ctx)).toMatchObject({ done: true, reason: 'already settled' });
     expect(ports.writes).toBe(1);
+  });
 
-    expect(await settleAgreement(a, ports, { ...ctx, me: giver.pk, myHolon: 'holon-b' })).toEqual({ step: 'none', done: true });
+  describe('subject a need: the giver reserves', () => {
+    const subject = { kind: 'need', holon: 'holon-a', id: 'need-1' } as const;
+    const need = createNeed({ holonId: 'holon-a', initiator: { id: 'a' }, title: 'flour', category: 'food', demand: { quantity: 2, unit: 'kg' }, id: 'need-1', now: 1 });
+    const standing = (quantity: number, unit = 'kg') => createOffer({ holonId: 'holon-b', initiator: { id: 'b' }, title: 'stone-ground flour', category: 'food', supply: { quantity, unit }, id: 'offer-1', now: 1 });
+    const asks = { me: asker.pk, myHolon: 'holon-a', initiator: { id: 'a' }, now: 10 };
+    const gives = { me: giver.pk, myHolon: 'holon-b', initiator: { id: 'b' }, now: 11 };
+    const offerOf = (p: ReturnType<typeof memory>, id: string) => p.store.get(`holon-b/${id}`) as OfferRecord;
+
+    it('the standing offer named in the thread, once, in either order, and both records name each other', async () => {
+      const a = agreed(subject, asker, giver, 'offer-1');
+      const ids = agreementIds(a);
+      for (const order of [[asks, gives], [gives, asks]]) {
+        const ports = memory([['holon-a', need], ['holon-b', standing(5)]]);
+        for (const ctx of [...order, ...order]) expect((await settleAgreement(a, ports, ctx)).done).toBe(true);
+        expect(ports.writes).toBe(2);
+        const offer = offerOf(ports, 'offer-1');
+        expect(remainingSupply(offer)).toBe(3);
+        expect(offer.reservations).toMatchObject([{ id: ids.reservationId, needId: 'need-1', needHolonId: 'holon-a', responseId: ids.responseId, quantity: 2 }]);
+        const claimed = ports.store.get('holon-a/need-1') as PublishedNeed;
+        expect(claimed.responses).toMatchObject([{ id: ids.responseId, offerId: 'offer-1', offerHolonId: 'holon-b', reservationId: ids.reservationId }]);
+      }
+    });
+
+    it('an offer raised for this need when none was named, with nothing left for anyone else', async () => {
+      const a = agreed(subject, asker, giver, undefined, { returnBy: '2027-01-10' });
+      const ids = agreementIds(a);
+      const ports = memory([['holon-a', need]]);
+      expect(await settleAgreement(a, ports, gives)).toMatchObject({ step: 'reserve-offer', done: true, wrote: { holon: 'holon-b', id: ids.offerId } });
+      const offer = offerOf(ports, ids.offerId);
+      expect(offer).toMatchObject({ title: 'flour', mode: 'lend', supply: { quantity: 2, unit: 'kg' }, source: { kind: 'need', needId: 'need-1', holonId: 'holon-a' } });
+      expect(remainingSupply(offer)).toBe(0);
+      expect(await settleAgreement(a, ports, gives)).toMatchObject({ done: true, reason: 'already settled' });
+      await settleAgreement(a, ports, asks);
+      expect((ports.store.get('holon-a/need-1') as PublishedNeed).responses).toMatchObject([{ offerId: ids.offerId, reservationId: ids.reservationId }]);
+      expect(ports.writes).toBe(2);
+    });
+
+    it('nothing, and says why, when the offer cannot cover it', async () => {
+      const a = agreed(subject, asker, giver, 'offer-1');
+      for (const [offer, why] of [[standing(1), /less left/], [standing(9, 'hour'), /another unit/], [{ ...standing(9), status: 'withdrawn' as const }, /no longer open/]] as const) {
+        const ports = memory([['holon-a', need], ['holon-b', offer]]);
+        expect(await settleAgreement(a, ports, gives)).toMatchObject({ done: true, reason: why });
+        expect(ports.writes).toBe(0);
+      }
+      expect(await settleAgreement(a, memory([['holon-a', need]]), gives)).toMatchObject({ done: false, reason: /not found/ });
+    });
+
+    it('only the giver can name the offer: the asker cannot pick one for them', () => {
+      const m1 = openThread({ subject, me: giver.pk, myHolon: 'holon-b', to: asker.pk, type: 'propose', terms: { quantity: 1 }, offer: 'offer-1', now: 1 });
+      const t1 = foldThread([{ sender: giver.pk, message: m1 }])!;
+      const m2 = reply(t1, { me: asker.pk, myHolon: 'holon-a', type: 'agree', offer: 'offer-9', now: 2 });
+      expect(foldThread([{ sender: giver.pk, message: m1 }, { sender: asker.pk, message: m2 }])!.agreement!.offer).toBe('offer-1');
+    });
   });
 
   it('subject an offer: the asker publishes the answered need, the giver reserves; both once', async () => {

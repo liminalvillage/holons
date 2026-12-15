@@ -58,6 +58,11 @@ export interface NegotiationMessage {
   /** The message this one answers. Required for `agree` and for a `propose` over terms on the table. */
   prev?: string;
   terms?: Terms;
+  /**
+   * About a need, from the party who would give: the id of the standing offer
+   * in their own holon they give from. Absent: something not listed yet.
+   */
+  offer?: string;
   /** Words for the person on the other side. */
   note?: string;
   /** ms since epoch, as the sender's clock says. */
@@ -85,6 +90,8 @@ export interface Agreement {
   thread: string;
   subject: NegotiationSubject;
   terms: Terms;
+  /** About a need: the provider's standing offer it is given from, when they named one. */
+  offer?: string;
   /** Who asks (holds the need) and who gives (holds or answers with the offer). */
   requester: { pubkey: string; holon: string };
   provider: { pubkey: string; holon: string };
@@ -101,6 +108,8 @@ export interface NegotiationThread {
   holons: Record<string, string>;
   status: ThreadStatus;
   table?: TableEntry;
+  /** About a need: the standing offer the giver last named. */
+  offer?: string;
   agreement?: Agreement;
   /** The accepted messages, in causal order. */
   messages: Received[];

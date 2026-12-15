@@ -7,8 +7,11 @@
 // every id derives from the agreement, so the two halves name each other
 // without another message:
 //
-//   subject = need   requester (the need's owner) answers and claims it.
-//                    The provider writes nothing.
+//   subject = need   requester (the need's owner) answers and claims it,
+//                    the response naming the provider's offer; the provider
+//                    reserves that offer for the need. The offer is the
+//                    standing one the provider named, or one raised for this
+//                    need alone (the rule of offers/answer.ts).
 //   subject = offer  requester publishes a need for the offer, answered and
 //                    claimed; the provider reserves the offer for that need.
 //
@@ -17,8 +20,10 @@
 
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+import { demandQuantity } from '../inventory/scarcity.js';
 import { claimNeed, respondToNeed } from '../needs/responses.js';
 import type { PublishedNeed } from '../needs/types.js';
+import { offerForNeed } from '../offers/answer.js';
 import { reserveOffer, type ReserveResult } from '../offers/lifecycle.js';
 import { needFromOffer } from '../offers/request.js';
 import type { OfferRecord } from '../offers/types.js';
@@ -28,13 +33,15 @@ import type { Agreement, Terms } from './types.js';
 export interface AgreementIds {
   /** The need the requester publishes for an offer (unused for a need subject). */
   needId: string;
+  /** The offer the provider raises for a need when they named none of theirs. */
+  offerId: string;
   responseId: string;
   reservationId: string;
 }
 
 export function agreementIds(a: Pick<Agreement, 'thread' | 'id'>): AgreementIds {
   const h = bytesToHex(sha256(utf8ToBytes(`${a.thread}\u0000${a.id}`))).slice(0, 16);
-  return { needId: `need-neg-${h}`, responseId: `resp-neg-${h}`, reservationId: `resv-neg-${h}` };
+  return { needId: `need-neg-${h}`, offerId: `offer-neg-${h}`, responseId: `resp-neg-${h}`, reservationId: `resv-neg-${h}` };
 }
 
 export type SettlementStep = 'claim-need' | 'request-offer' | 'reserve-offer' | 'none';
@@ -43,7 +50,7 @@ export type SettlementStep = 'claim-need' | 'request-offer' | 'reserve-offer' | 
 export function settlementStep(a: Agreement, me: string): SettlementStep {
   const key = me.toLowerCase();
   if (key === a.requester.pubkey) return a.subject.kind === 'need' ? 'claim-need' : 'request-offer';
-  if (key === a.provider.pubkey) return a.subject.kind === 'offer' ? 'reserve-offer' : 'none';
+  if (key === a.provider.pubkey) return 'reserve-offer';
   return 'none';
 }
 
@@ -85,7 +92,7 @@ export function settleNeed(need: PublishedNeed, a: Agreement, now = Date.now()):
   if (a.subject.kind !== 'need' || String(need.id) !== a.subject.id) return { ok: false, record: need, reason: 'not the agreed need' };
   const ids = agreementIds(a);
   if ((need.responses ?? []).some((r) => r.id === ids.responseId)) return { ok: true, record: need, reason: 'already settled' };
-  return answerAndClaim(need, a, ids, {}, now);
+  return answerAndClaim(need, a, ids, { offerId: a.offer ?? ids.offerId, offerHolonId: a.provider.holon, reservationId: ids.reservationId }, now);
 }
 
 /** Requester, subject an offer: the need for it, already answered by the provider and claimed. */
@@ -109,6 +116,45 @@ export function needForAgreedOffer(offer: OfferRecord, a: Agreement, initiator: 
     return { ok: false, record: null, reason: err instanceof Error ? err.message : String(err) };
   }
   return answerAndClaim(need, a, ids, { offerId: a.subject.id, offerHolonId: a.subject.holon, reservationId: ids.reservationId }, now);
+}
+
+const sameUnit = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export type NeedReservation = Omit<ReserveResult, 'reason'> & { reason?: ReserveResult['reason'] | 'unit' };
+
+/** Provider, subject a need: reserve the standing offer it is given from. */
+export function reserveForNeed(offer: OfferRecord, need: PublishedNeed, a: Agreement, now = Date.now()): NeedReservation {
+  if (a.subject.kind !== 'need' || String(need.id) !== a.subject.id) return { ok: false, offer, reason: 'closed' };
+  // "3 hours" cannot come out of an offer counted in kilos.
+  if (a.terms.unit && !sameUnit(a.terms.unit, offer.supply.unit)) return { ok: false, offer, reason: 'unit' };
+  const ids = agreementIds(a);
+  return reserveOffer(offer, {
+    needId: a.subject.id,
+    needHolonId: a.subject.holon,
+    responseId: ids.responseId,
+    quantity: a.terms.quantity ?? demandQuantity(need),
+    id: ids.reservationId,
+    now,
+  });
+}
+
+/** Provider, subject a need, nothing standing named: the offer for exactly this need, already reserved for it. */
+export function offerForAgreedNeed(need: PublishedNeed, a: Agreement, initiator: QuestInitiator, now = Date.now()): NeedReservation {
+  const raised = offerForNeed(need, a.subject.holon, {
+    holonId: a.provider.holon,
+    initiator,
+    quantity: a.terms.quantity,
+    price: a.terms.price,
+    currency: a.terms.currency,
+    id: agreementIds(a).offerId,
+    now,
+  });
+  const offer: OfferRecord = {
+    ...raised,
+    ...(a.terms.returnBy ? { mode: 'lend' as const } : {}),
+    supply: { ...raised.supply, ...(a.terms.unit ? { unit: a.terms.unit } : {}) },
+  };
+  return reserveForNeed(offer, need, a, now);
 }
 
 /** Provider, subject an offer: reserve it for the requester's need. */

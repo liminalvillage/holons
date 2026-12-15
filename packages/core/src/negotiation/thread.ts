@@ -63,6 +63,7 @@ export function parseMessage(raw: unknown): NegotiationMessage | null {
   if (s.title !== undefined && !str(s.title, 200)) return null;
   if (m.prev !== undefined && !str(m.prev, 64)) return null;
   if (m.note !== undefined && (typeof m.note !== 'string' || m.note.length > 2000)) return null;
+  if (m.offer !== undefined && !str(m.offer, 128)) return null;
   let terms: Terms | undefined;
   if (m.terms !== undefined) {
     const t = normalizeTerms(m.terms);
@@ -79,6 +80,7 @@ export function parseMessage(raw: unknown): NegotiationMessage | null {
     holon: m.holon,
     ...(m.prev !== undefined ? { prev: m.prev as string } : {}),
     ...(terms ? { terms } : {}),
+    ...(m.offer !== undefined ? { offer: m.offer as string } : {}),
     ...(typeof m.note === 'string' && m.note ? { note: m.note } : {}),
     at: m.at,
   };
@@ -106,11 +108,16 @@ function agreementOf(t: NegotiationThread, agreeId: string, at: number): Agreeme
     thread: t.thread,
     subject: t.subject,
     terms: t.table!.terms,
+    ...(t.offer ? { offer: t.offer } : {}),
     requester: { pubkey: req, holon: t.holons[req] ?? '' },
     provider: { pubkey: prov, holon: t.holons[prov] ?? '' },
     at,
   };
 }
+
+/** The offer a message gives from: only the giver in a thread about a need names one. */
+const givenFrom = (subject: NegotiationSubject, m: NegotiationMessage): string | undefined =>
+  subject.kind === 'need' && m.holon !== subject.holon ? m.offer : undefined;
 
 /** Causal order: a message only after its `prev`; ties by time, then id. */
 function causalOrder(items: Received[]): Received[] {
@@ -176,6 +183,8 @@ export function foldThread(items: readonly Received[], threadId?: string): Negot
         rejected: [],
       };
       if (m.type === 'propose') t.table = { id: m.id, by: r.sender, terms: m.terms! };
+      const from = givenFrom(t.subject, m);
+      if (from) t.offer = from;
       continue;
     }
     if (m.thread !== t.thread) continue;
@@ -230,6 +239,7 @@ export function foldThread(items: readonly Received[], threadId?: string): Negot
           continue;
         }
         t.holons[r.sender] = m.holon;
+        if (givenFrom(t.subject, m)) t.offer = m.offer;
         t.status = 'agreed';
         t.agreement = agreementOf(t, m.id, m.at);
         break;
@@ -238,6 +248,8 @@ export function foldThread(items: readonly Received[], threadId?: string): Negot
         break;
     }
     t.holons[r.sender] = m.holon;
+    const from = givenFrom(t.subject, m);
+    if (from) t.offer = from;
     t.messages.push(r);
   }
   return t;
