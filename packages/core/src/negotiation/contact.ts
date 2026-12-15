@@ -3,7 +3,9 @@
 //
 // Where to negotiate about a record. A need or offer that accepts
 // negotiation names the key its agent listens on, in the record's
-// `negotiate` field. A record without one is not negotiated in this format:
+// `negotiate` field. A record without one is its holon's to answer for, when
+// the holon's ambassadors named an agent (`settings.site.agent`, see
+// `@holons/core/site`). With neither, it is not negotiated in this format:
 // nobody guesses a key from a user id.
 
 import type { NegotiationSubject } from './types.js';
@@ -13,10 +15,16 @@ export const NEGOTIATE_FIELD = 'negotiate';
 
 const HEX64 = /^[0-9a-f]{64}$/i;
 
-/** The key to write to about this record, or null when it accepts no negotiation. */
-export function negotiationContact(record: unknown): string | null {
-  const key = (record as Record<string, unknown> | null)?.[NEGOTIATE_FIELD];
-  return typeof key === 'string' && HEX64.test(key) ? key.toLowerCase() : null;
+/**
+ * The key to write to about this record, or null when it accepts no
+ * negotiation. `holonAgent` is the agent the record's holon names, for a
+ * record that names none itself.
+ */
+export function negotiationContact(record: unknown, holonAgent?: string | null): string | null {
+  for (const key of [(record as Record<string, unknown> | null)?.[NEGOTIATE_FIELD], holonAgent]) {
+    if (typeof key === 'string' && HEX64.test(key)) return key.toLowerCase();
+  }
+  return null;
 }
 
 /** The subject a thread about this record carries; null when it is neither a need nor an offer. */

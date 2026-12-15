@@ -202,6 +202,10 @@ export const GUARDED_SETTINGS_FIELDS = Object.freeze([
   // far it travels: what leaves the group is an ambassador's call, like the
   // federation link itself.
   'brain',
+  // The holon's public website and the key that speaks for it there
+  // (core/site): a member who could rewrite it could send visitors, and
+  // other organizations' agents, to themselves.
+  'site',
 ]);
 
 /**
