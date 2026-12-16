@@ -6,7 +6,7 @@
 // who is here. It reloads itself. Every text in it is escaped here.
 
 import { upNext, type HolonSite } from '@holons/core/site';
-import { inkOn, whenOf } from './render.js';
+import { chatLinkHtml, inkOn, whenOf } from './render.js';
 import { wordsFor, type Words } from './words.js';
 
 const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -31,16 +31,18 @@ main.wrap{padding-block:clamp(2rem,5vw,4rem);display:grid;gap:clamp(2.5rem,5vw,4
 .sites h3{background:var(--ground);color:var(--on);padding:.9rem 1.1rem;font-size:1.3rem;line-height:1.2;font-weight:600;overflow-wrap:anywhere}
 .sites div{padding:1rem 1.1rem 1.2rem}
 .sites dl{margin-top:.75rem}.sites dt{font-weight:600;margin-top:.6rem}
+.talk{margin-top:.75rem;font-weight:600}
 footer{border-top:1px solid #d9dfdc;padding:1.5rem 0 2.5rem;color:#52605b}`;
 
 function card(s: HolonSite, w: Words): string {
   const ground = /^#[0-9a-f]{6}$/i.test(s.color ?? '') ? s.color! : '#dfe7e3';
   const next = upNext(s.programme).slice(0, 3).map((e) => `<dd>${esc(whenOf(e, s.timezone, w))}: ${esc(e.title)}</dd>`).join('');
   const rows = [next && `<dt>${esc(w.meeting.comingUp)}</dt>${next}`, s.yields.length && `<dt>${esc(w.meeting.offers)}</dt><dd>${names(s.yields, w)}</dd>`, s.needs.length && `<dt>${esc(w.meeting.needs)}</dt><dd>${names(s.needs, w)}</dd>`].filter(Boolean).join('');
-  return `<li style="--ground:${ground};--on:${inkOn(ground)}"><h3>${linkTo(s)}</h3><div><p>${esc(s.about)}</p>${rows ? `<dl>${rows}</dl>` : ''}</div></li>`;
+  const chat = s.chat ? `<p class="talk">${chatLinkHtml(s.chat, w.talkWithThem, w)}</p>` : '';
+  return `<li style="--ground:${ground};--on:${inkOn(ground)}"><h3>${linkTo(s)}</h3><div><p>${esc(s.about)}</p>${rows ? `<dl>${rows}</dl>` : ''}${chat}</div></li>`;
 }
 
-export function renderMeeting(m: { title: string; url: string; sites: readonly HolonSite[]; lang?: string }): string {
+export function renderMeeting(m: { title: string; url: string; sites: readonly HolonSite[]; lang?: string; chat?: string }): string {
   const w = wordsFor(m.lang);
   const t = w.meeting;
   // Each match is seen from both of its sites: say it once, from the giver's.
@@ -50,7 +52,7 @@ export function renderMeeting(m: { title: string; url: string; sites: readonly H
 <html lang="${w.locale.slice(0, 2)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20">
 <title>${esc(m.title)}</title><link rel="alternate" type="text/markdown" href="/guide.md" title="For Claude">
 <style>${CSS}</style></head>
-<body><header><div class="wrap"><h1>${esc(m.title)}</h1><p>${esc(t.say)}</p><code>${esc(t.invitation(m.url))}</code></div></header>
+<body><header><div class="wrap"><h1>${esc(m.title)}</h1><p>${esc(t.say)}</p><code>${esc(t.invitation(m.url))}</code>${m.chat ? `<p class="talk">${chatLinkHtml(m.chat, t.talkWithEveryone, w)}</p>` : ''}</div></header>
 <main class="wrap">
 <section><h2>${esc(t.sites(m.sites.length))}</h2>${m.sites.length ? `<ul class="sites">${m.sites.map((s) => card(s, w)).join('')}</ul>` : ''}</section>
 ${meets.length ? `<section class="meets"><h2>${esc(w.opportunities)}</h2><ul>${meets.map(({ giver, o }) => `<li>${t.meets(linkTo(o.partner), `${esc(o.need.title)} (${esc(amount(o))})`, linkTo(giver), esc(o.yield.title))}</li>`).join('')}</ul></section>` : ''}

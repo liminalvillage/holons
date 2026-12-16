@@ -326,7 +326,7 @@ async function post(path, body) {
   const r = await fetch(path, { method: 'POST', headers: H, body: JSON.stringify(body) });
   const out = await r.json();
   $('#tstatus').textContent = r.ok ? 'Sent.' : (out.error || 'Something went wrong.');
-  if (r.ok) loadThreads();
+  if (r.ok) loadThreads(true);
   return r.ok;
 }
 function composer(t) {
@@ -357,8 +357,10 @@ function composer(t) {
   f.onsubmit = (e) => { e.preventDefault(); const m = formMove(f); if (m.type !== 'propose') m.terms = {}; post('/api/threads/send', Object.assign({ thread: t.thread }, m)); };
   return f;
 }
-async function loadThreads() {
-  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#threads form')) return;
+// A poll leaves a reply being written alone; after a send (force) the thread shows what was sent.
+async function loadThreads(force) {
+  const a = document.activeElement;
+  if (!force && a && a.closest && a.closest('#threads form') && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && a.value) return;
   const r = await (await fetch('/api/threads')).json();
   const list = $('#threads'); list.replaceChildren();
   if (!r.threads.length) { list.append(el('li', 'No conversations yet.', 'empty')); return; }

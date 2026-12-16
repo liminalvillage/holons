@@ -3,18 +3,19 @@
 //
 // The public view as HTML: plain sections (`renderFragment`) that take the
 // look of whatever site embeds them, and one whole page (`renderPage`) for a
-// holon that has no website yet. Every text is escaped here.
+// holon that has no website yet. Every text is escaped here. A group chat
+// (`site.chat`, checked by core) is linked wherever people may want to talk:
+// its own `talk` section, the page's header, each match and each partner.
 
 import { upNext, type HolonSite, type SiteEvent, type SiteNeed, type SiteYield } from '@holons/core/site';
 import { wordsFor, type Words } from './words.js';
 
-export const SECTIONS = ['about', 'programme', 'needs', 'yields', 'opportunities', 'partners'] as const;
+export const SECTIONS = ['about', 'talk', 'programme', 'needs', 'yields', 'opportunities', 'partners'] as const;
 export type SectionName = (typeof SECTIONS)[number];
 
-/** The sections a `show` list names, in page order; all of them when it names none we know. */
+/** The sections a `show` list names, in its order; all of them, in page order, when it names none we know. */
 export function sectionsOf(show: string | null | undefined): SectionName[] {
-  const wanted = new Set((show ?? '').split(',').map((s) => s.trim()));
-  const named = SECTIONS.filter((s) => wanted.has(s));
+  const named = [...new Set((show ?? '').split(',').map((s) => s.trim()))].filter((s): s is SectionName => (SECTIONS as readonly string[]).includes(s));
   return named.length ? named : [...SECTIONS];
 }
 
@@ -66,6 +67,16 @@ const section = (name: SectionName, title: string, body: string): string => (bod
 const list = (rows: string[]): string => (rows.length ? `<ul>${rows.join('')}</ul>` : '');
 const linkTo = (p: { name: string; url?: string }): string => (p.url ? `<a href="${esc(p.url)}">${esc(p.name)}</a>` : esc(p.name));
 
+const onTelegram = (chat: string): boolean => /^https:\/\/t\.me\//.test(chat);
+
+/** A link to a group chat, with `on Telegram` after the words when it goes there. */
+export function chatLinkHtml(chat: string, words: string, w: Words = EN, telegram = true): string {
+  return `<a class="hs-chat" href="${esc(chat)}" rel="noopener">${esc(words)}${telegram && onTelegram(chat) ? ` ${esc(w.onTelegram)}` : ''}</a>`;
+}
+
+/** The `talk` section has no heading: it is one link, and says what it is. */
+const talk = (site: HolonSite, w: Words): string => (site.chat ? `<section class="hs-talk"><p>${chatLinkHtml(site.chat, w.talkWithUs, w)}</p></section>` : '');
+
 function about(site: HolonSite): string {
   const genes = site.genes
     .filter((g) => g.kind !== 'terms' && (g.kind !== 'purpose' || g.cards.length))
@@ -78,7 +89,8 @@ function opportunities(site: HolonSite, w: Words): string {
   return list(
     site.opportunities.map((o) => {
       const [need, offer] = [esc(o.need.title), esc(o.yield.title)];
-      return `<li class="hs-item">${amount(o, w)}<p>${o.direction === 'give' ? w.theyNeed(linkTo(o.partner), need, offer) : w.weNeed(need, linkTo(o.partner), offer)}</p></li>`;
+      const chat = o.partner.chat ? ` · ${chatLinkHtml(o.partner.chat, w.talkAboutThis, w, false)}` : '';
+      return `<li class="hs-item">${amount(o, w)}<p>${o.direction === 'give' ? w.theyNeed(linkTo(o.partner), need, offer) : w.weNeed(need, linkTo(o.partner), offer)}${chat}</p></li>`;
     }),
   );
 }
@@ -89,7 +101,7 @@ function partners(site: HolonSite, w: Words): string {
     site.partners.map((p) => {
       const next = p.programme[0];
       const says = [p.needs.length && w.partnerNeeds(titles(p.needs)), p.yields.length && w.partnerOffers(titles(p.yields)), next && w.next(`${next.title}, ${whenOf(next, site.timezone, w)}`)];
-      return `<li class="hs-partner"><h3>${linkTo(p)}</h3>${says.map((s) => (s ? para(s) : '')).join('')}</li>`;
+      return `<li class="hs-partner"><h3>${linkTo(p)}</h3>${says.map((s) => (s ? para(s) : '')).join('')}${p.chat ? `<p>${chatLinkHtml(p.chat, w.talkWithThem, w)}</p>` : ''}</li>`;
     }),
   );
 }
@@ -97,6 +109,7 @@ function partners(site: HolonSite, w: Words): string {
 function render(site: HolonSite, name: SectionName, w: Words): string {
   switch (name) {
     case 'about': return section(name, w.about(site.name), about(site));
+    case 'talk': return talk(site, w);
     case 'programme': return section(name, w.programme, list(upNext(site.programme).map((e) => eventRow(e, site.timezone, w))));
     case 'needs': return section(name, w.needs, list(site.needs.map((n) => needRow(n, w))));
     case 'yields': return section(name, w.yields, list(site.yields.map((y) => yieldRow(y, w))));
@@ -158,6 +171,7 @@ a{color:inherit;text-underline-offset:.18em}a:focus-visible{outline:3px solid cu
 header{background:var(--ground);color:var(--on);padding:clamp(2rem,6vw,4.5rem) 0 clamp(2rem,4vw,3.5rem)}
 h1{font-size:clamp(2.75rem,9vw,6.5rem);line-height:.95;font-weight:600;letter-spacing:-.025em;text-wrap:balance}
 header .lead{font-size:clamp(1.15rem,2.2vw,1.5rem);line-height:1.4;max-width:38ch;margin-top:1.25rem}
+header .talk{margin-top:1rem;font-weight:600}
 h2{font-size:clamp(1.5rem,3vw,2.1rem);line-height:1.15;font-weight:600;letter-spacing:-.01em}
 h3{font-size:1.0625rem;line-height:1.3;font-weight:600}
 .season{margin-top:clamp(2.5rem,6vw,4.5rem)}
@@ -197,7 +211,7 @@ export function renderPage(site: HolonSite, opts: { base?: string; lang?: string
 <title>${esc(site.name)}</title><meta name="description" content="${esc(site.about.slice(0, 280))}">
 <link rel="alternate" type="text/markdown" href="${base}/llms.txt" title="For language models"><link rel="alternate" type="application/json" href="${base}/holon.json">
 <style>:root{--ground:${ground};--on:${on};--deep:${deep}}${CSS}</style></head>
-<body><header><div class="wrap"><h1>${esc(site.name)}</h1>${para(site.about, 'lead')}${season(site, w)}</div></header>
+<body><header><div class="wrap"><h1>${esc(site.name)}</h1>${para(site.about, 'lead')}${site.chat ? `<p class="talk">${chatLinkHtml(site.chat, w.talkWithUs, w)}</p>` : ''}${season(site, w)}</div></header>
 <main><div class="wrap">${renderFragment({ ...site, about: '' }, ['needs', 'yields', 'opportunities', 'about', 'partners'], opts.lang)}</div></main>
 <footer><div class="wrap"><p>${w.keptBy(esc(site.name), `${base}/llms.txt`, `${base}/holon.json`)}</p></div></footer>
 </body></html>`;

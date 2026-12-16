@@ -28,6 +28,13 @@ export interface Words {
   partnerNeeds(list: string): string;
   partnerOffers(list: string): string;
   next(event: string): string;
+  /** A link to the site's group chat, and to a partner's. */
+  talkWithUs: string;
+  talkWithThem: string;
+  /** After a chat link that goes to Telegram. */
+  onTelegram: string;
+  /** After a match, to the partner's chat. */
+  talkAboutThis: string;
   /** The foot of a page served here; links come ready-made as HTML. */
   keptBy(name: string, llms: string, data: string): string;
   /** The meeting place's own page. */
@@ -42,6 +49,8 @@ export interface Words {
     meets(who: string, need: string, giver: string, offer: string): string;
     foot: string;
     guide: string;
+    /** The meeting place's own group chat. */
+    talkWithEveryone: string;
   };
   /** Units that are words, one and many; measures (kg, l) are as they are. */
   units: Record<string, [string, string]>;
@@ -67,6 +76,10 @@ const en: Words = {
   partnerNeeds: (list) => `Needs ${list}.`,
   partnerOffers: (list) => `Offers ${list}.`,
   next: (event) => `Next: ${event}.`,
+  talkWithUs: 'Talk with us',
+  talkWithThem: 'Talk with them',
+  onTelegram: 'on Telegram',
+  talkAboutThis: 'talk about this',
   keptBy: (name, llms, data) => `This page is kept by the people of ${name} in their holon. Also available <a href="${llms}">for language models</a> and <a href="${data}">as data</a>.`,
   meeting: {
     say: 'To put your site here, open your folder in Claude Code and say:',
@@ -79,6 +92,7 @@ const en: Words = {
     meets: (who, need, giver, offer) => `${who} needs ${need}. ${giver} offers ${offer}.`,
     foot: 'Each site is kept by its own people. This page only reads what they publish.',
     guide: 'What Claude is told',
+    talkWithEveryone: 'Talk with everyone here',
   },
   units: { minute: ['minute', 'minutes'], hour: ['hour', 'hours'], day: ['day', 'days'], night: ['night', 'nights'], week: ['week', 'weeks'], month: ['month', 'months'], piece: ['piece', 'pieces'], box: ['box', 'boxes'], bag: ['bag', 'bags'], bale: ['bale', 'bales'], m2: ['m²', 'm²'], seat: ['seat', 'seats'], bed: ['bed', 'beds'] },
 };
@@ -103,6 +117,10 @@ const it: Words = {
   partnerNeeds: (list) => `Cerca: ${list}.`,
   partnerOffers: (list) => `Offre: ${list}.`,
   next: (event) => `Prossimo evento: ${event}.`,
+  talkWithUs: 'Parla con noi',
+  talkWithThem: 'Parla con loro',
+  onTelegram: 'su Telegram',
+  talkAboutThis: 'parlane con loro',
   keptBy: (name, llms, data) => `Questa pagina è tenuta dalle persone di ${name} nel loro holon. C’è anche <a href="${llms}">per i modelli linguistici</a> e <a href="${data}">come dati</a>.`,
   meeting: {
     say: 'Per esserci anche tu, apri la tua cartella in Claude Code e scrivi:',
@@ -115,6 +133,7 @@ const it: Words = {
     meets: (who, need, giver, offer) => `${who} cerca: ${need}. ${giver} offre: ${offer}.`,
     foot: 'Ogni sito è tenuto dalle sue persone. Questa pagina legge soltanto quello che pubblicano.',
     guide: 'Che cosa legge Claude',
+    talkWithEveryone: 'Parla con tutti qui',
   },
   units: { minute: ['minuto', 'minuti'], hour: ['ora', 'ore'], day: ['giorno', 'giorni'], night: ['notte', 'notti'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], piece: ['pezzo', 'pezzi'], box: ['scatola', 'scatole'], bag: ['sacco', 'sacchi'], bale: ['balla', 'balle'], m2: ['m²', 'm²'], seat: ['posto', 'posti'], bed: ['letto', 'letti'] },
 };

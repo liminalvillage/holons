@@ -23,6 +23,8 @@ export interface SiteIdentity {
   agent?: string;
   /** The meeting place it shows itself at, for `sitesAt`. */
   meeting?: string;
+  /** Its group chat, where people can talk with it (https; see `chatLink`). */
+  chat?: string;
 }
 
 /** One part of the holon's DNA: its purpose, values, practices, … */

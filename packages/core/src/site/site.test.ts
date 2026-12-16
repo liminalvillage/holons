@@ -17,7 +17,7 @@ import { findOpportunities, siteItems, upNext, type SiteSource } from './build.j
 import { siteLlmsTxt } from './llms.js';
 import { sitesAt } from './meeting.js';
 import { readHolonSite } from './read.js';
-import { meetingName, normalizeSiteSettings, saveSiteSettings, siteAgentOf } from './settings.js';
+import { chatLink, meetingName, normalizeSiteSettings, saveSiteSettings, siteAgentOf } from './settings.js';
 
 const NOW = new Date('2026-12-15T09:00:00Z');
 const A = 'holon-a';
@@ -123,6 +123,23 @@ describe('settings.site', () => {
     expect(normalizeSiteSettings({ site: { url: 'https://a.example/', agent: pk.toUpperCase() } })).toEqual({ url: 'https://a.example', agent: pk });
     expect(normalizeSiteSettings({ site: { url: 'javascript:alert(1)', agent: 'nope' } })).toEqual({});
     expect(normalizeSiteSettings(null)).toEqual({});
+  });
+
+  it('takes a group chat only as a public invite or address, never a bot link', () => {
+    for (const ok of ['https://t.me/+AbCdEf12', 'https://t.me/joinchat/AbC', 'https://t.me/forno_sereno', 'https://telegram.me/forno_sereno/']) expect(chatLink(ok)).toMatch(/^https:\/\/t\.me\/[^/]+(\/\w+)?$/);
+    expect(chatLink('https://chat.whatsapp.com/Xy')).toBe('https://chat.whatsapp.com/Xy');
+    for (const bad of ['http://t.me/+AbCdEf12', 'https://t.me/HolonsBot?start=link_x', 'https://t.me/c/123/4', 'https://t.me/joinchat', 'https://t.me/+AbCd#x', 'javascript:alert(1)', 'https://u:p@chat.example', '', null]) expect(chatLink(bad)).toBeUndefined();
+    // Other spellings of a Telegram host are held to the same rule.
+    for (const bad of ['https://t.me./HolonsBot?start=link_abc', 'https://www.t.me/HolonsBot?start=link_abc', 'https://www.telegram.me/HolonsBot?start=claim_x', 'https://holonsbot.t.me/?start=x', 'https://holonsbot.t.me/c/1', 'https://a.b.t.me/', '@ab', '@forno sereno', 'forno']) expect(chatLink(bad)).toBeUndefined();
+    expect(chatLink('https://www.t.me/+AbCdEf12')).toBe('https://t.me/+AbCdEf12');
+    expect(chatLink('https://forno_sereno.t.me/')).toBe('https://t.me/forno_sereno');
+    // What people paste: @name, and an address without https://.
+    expect(chatLink('@forno_sereno')).toBe('https://t.me/forno_sereno');
+    expect(chatLink(' t.me/+AbCd123 ')).toBe('https://t.me/+AbCd123');
+    expect(chatLink('telegram.me/casaselva')).toBe('https://t.me/casaselva');
+    expect(chatLink('chat.whatsapp.com/Xy')).toBe('https://chat.whatsapp.com/Xy');
+    expect(normalizeSiteSettings({ site: { chat: 'https://t.me/+AbCdEf12' } })).toEqual({ chat: 'https://t.me/+AbCdEf12' });
+    expect(normalizeSiteSettings({ site: { chat: 'https://t.me/Bot?start=x' } })).toEqual({});
   });
 
   it('is the contact for a record that names none', () => {
@@ -254,7 +271,30 @@ describe('a meeting place', () => {
   });
 });
 
+describe('settings.site.chat', () => {
+  it('is saved by an ambassador, refused when it is no chat link, and cleared with an empty word', async () => {
+    const a = instance();
+    await foundHolon(a, A, { name: 'Valle Alta' });
+    await saveSiteSettings(a, A, { chat: 'https://t.me/+AbCdEf12' }, null);
+    expect(normalizeSiteSettings(await readHolonSettings(a, A)).chat).toBe('https://t.me/+AbCdEf12');
+    await expect(saveSiteSettings(a, A, { chat: 'https://t.me/HolonsBot?start=claim_x' }, await readHolonSettings(a, A))).rejects.toThrow(/invite link/);
+    await new Promise((r) => setTimeout(r, 1100)); // a later second, so clearing is the newest word
+    expect(await saveSiteSettings(a, A, { chat: '' }, await readHolonSettings(a, A))).toEqual({});
+    expect(normalizeSiteSettings(await readHolonSettings(a, A)).chat).toBeUndefined();
+  });
+});
+
 describe('siteLlmsTxt', () => {
+  it('says where to talk with the site and with each partner', () => {
+    const empty = { programme: [], needs: [], yields: [] };
+    const txt = siteLlmsTxt({
+      schema: 1, holon: A, name: 'Valle Alta', about: '', chat: 'https://t.me/+AbCdEf12', genes: [], ...empty, opportunities: [], unread: [], read: NOW.toISOString(),
+      partners: [{ holon: B, name: 'Officina Bosco', chat: 'https://t.me/officina_bosco', ...empty }],
+    });
+    expect(txt).toContain('Talk with us: https://t.me/+AbCdEf12');
+    expect(txt).toContain('Chat: https://t.me/officina_bosco');
+  });
+
   it('says everything, and no text in it can start a section of its own', async () => {
     const { a, b } = await twoHolons();
     await setFederationPartner(a, A, B, lanes);

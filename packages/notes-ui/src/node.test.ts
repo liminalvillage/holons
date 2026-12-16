@@ -151,6 +151,12 @@ describe('review server: conversations', () => {
     expect(await (await fetch(`${base}/`)).text()).toContain('Conversations');
   });
 
+  it('shows a thread as it is after a send, even with the Send button still focused', async () => {
+    const page = await (await fetch(`${base}/`)).text();
+    expect(page).toContain('if (r.ok) loadThreads(true);');
+    expect(page).toMatch(/if \(!force && [^\n]*a\.value\) return;/);
+  });
+
   it('sends only with the header, numbers as numbers, empty fields left out', async () => {
     expect((await post('/api/threads/send', { thread: 't', type: 'propose', terms: {} }, { 'content-type': 'application/json' })).status).toBe(403);
     expect((await post('/api/threads/send', { thread: 't', type: 'propose', terms: { quantity: '2', unit: 'kg', when: '' }, note: ' hi ' })).status).toBe(200);

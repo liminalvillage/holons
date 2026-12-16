@@ -9,7 +9,7 @@ export function nodeHandler(service: { handle(req: Request): Promise<Response | 
     const path = String(req.url ?? '/').replace(/^\/+/, '/');
     let answer: Response | null;
     try {
-      answer = await service.handle(new Request(new URL(path, 'http://site.invalid'), { method: req.method ?? 'GET', headers: { accept: req.headers.accept ?? '' } }));
+      answer = await service.handle(new Request(new URL(path, 'http://site.invalid'), { method: req.method ?? 'GET', headers: { accept: req.headers.accept ?? '', 'if-none-match': String(req.headers['if-none-match'] ?? '') } }));
     } catch {
       answer = new Response('Bad request', { status: 400 });
     }
@@ -17,7 +17,11 @@ export function nodeHandler(service: { handle(req: Request): Promise<Response | 
       if (next) return next();
       answer = new Response('Not found', { status: 404 });
     }
-    res.writeHead(answer.status, Object.fromEntries(answer.headers));
+    const headers: Record<string, string> = {};
+  answer.headers.forEach((value, name) => {
+    headers[name] = value;
+  });
+  res.writeHead(answer.status, headers);
     res.end(req.method === 'HEAD' ? undefined : await answer.text());
   };
 }

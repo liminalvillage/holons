@@ -13,68 +13,41 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { parseArgs } from 'node:util';
-import { npubOf, pubkeyOfSecret, secretHexOf } from '@holons/core/auth';
+import { npubOf, pubkeyOfSecret } from '@holons/core/auth';
 import { createHoloSphere } from '@holons/core/holosphere';
 import { readHolonSite, siteAgentOf } from '@holons/core/site';
+import { tenantFactoryOptions } from '@holons/core/tenant';
 import { readHolonSettings } from '@holons/core/settings';
 import { holosphereBridgePorts, holosphereNegotiatorPorts } from '@holons/notes-ui/holosphere';
 import { createNegotiator } from '@holons/notes-ui/negotiate';
 import { startReviewServer } from '@holons/notes-ui/server';
 import { loadState, saveState } from '@holons/notes-ui/state';
 import { nodeHandler } from './node.js';
+import { parseSiteOptions, readAgentKey, SITE_USAGE } from './cli-options.js';
 import { createSiteReader } from './reader.js';
 import { createSiteService } from './service.js';
 
-const USAGE = `holons-site --holon <id> [options]
-
-  --holon <id>        The public holon the site shows.
-  --port <n>          Public port (default 4300).
-  --host <address>    Public address to listen on (default 127.0.0.1).
-  --relays <url,url>  Relays to use (default: the deployment's, from the environment).
-  --page <file>       Your own HTML for / (put <holon-site> elements in it), in place
-                      of the built-in page. Read again on every visit.
-  --ttl <seconds>     How long one read serves everyone (default 20).
-
-  The agent (optional):
-  --key-file <file>   The site agent's nsec (or HOLONS_SITE_KEY). Its key must be
-                      linked to the holon, and named in settings.site.agent.
-  --desk-port <n>     The desk's port, always on 127.0.0.1 (default 8791).
-  --state <file>      Where conversations are kept (default under ~/.holons-site).
-`;
-
 function fail(message: string): never {
-  process.stderr.write(`holons-site: ${message}\n\n${USAGE}`);
+  process.stderr.write(`holons-site: ${message}\n\n${SITE_USAGE}`);
   process.exit(2);
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({
-    options: {
-      holon: { type: 'string' },
-      port: { type: 'string', default: '4300' },
-      host: { type: 'string', default: '127.0.0.1' },
-      relays: { type: 'string' },
-      page: { type: 'string' },
-      ttl: { type: 'string', default: '20' },
-      'key-file': { type: 'string' },
-      'desk-port': { type: 'string', default: '8791' },
-      state: { type: 'string' },
-      help: { type: 'boolean', short: 'h', default: false },
-    },
-  });
-  if (values.help) {
-    process.stdout.write(USAGE);
-    return;
-  }
-  const holon = values.holon ?? fail('--holon is required');
-  const relays = values.relays?.split(',').map((r) => r.trim()).filter(Boolean);
+  const parsed = parseSiteOptions(process.argv.slice(2), process.env);
+  if (typeof parsed === 'string') fail(parsed);
+  if (parsed.help) return void process.stdout.write(SITE_USAGE);
+  const { holon, appName } = parsed;
+  const { relays } = tenantFactoryOptions({ env: process.env, relays: parsed.relays?.join(',') ?? null });
+  if (!relays.length) fail('no relays: pass --relays');
+  // A bad key is said before anything listens.
+  const key = await readAgentKey(parsed.keyFile, process.env);
+  if ('error' in key) fail(key.error);
   const log = (line: string) => process.stdout.write(`[holons-site] ${line}\n`);
 
-  const reader = createSiteReader(relays ? { relays } : {});
-  const service = createSiteService({ read: () => readHolonSite(reader, holon), ttlMs: Math.max(1, Number(values.ttl) || 20) * 1000, log });
+  const reader = createSiteReader({ relays, ...(appName ? { appName } : {}) });
+  const service = createSiteService({ read: () => readHolonSite(reader, holon), ttlMs: parsed.ttlMs, log });
   const answer = nodeHandler(service);
-  const page = values.page;
+  const page = parsed.page;
   const server = createServer((req, res) => {
     if (!page || req.method !== 'GET' || (req.url ?? '/').split('?')[0] !== '/') return void answer(req, res);
     readFile(page).then(
@@ -83,21 +56,28 @@ async function main(): Promise<void> {
     );
   });
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(Number(values.port), values.host, resolve);
+    server.once('error', (err: NodeJS.ErrnoException) => reject(err.code === 'EADDRINUSE' ? new Error(`port ${parsed.port} is taken: pass another with --port`) : err));
+    server.listen(parsed.port, parsed.host, resolve);
   });
-  log(`site: http://${values.host}:${values.port}/`);
+  log(`site: http://${parsed.host}:${parsed.port}/`);
+  log(`relays: ${relays.join(', ')} (namespace ${appName ?? 'Holons'})`);
+  // One look, so a wrong id or namespace is said now and not as a blank page.
+  service.site().then(
+    (s) => {
+      if (!s.about && !s.programme.length && !s.needs.length && !s.yields.length && !s.genes.length) log(`holon ${holon}: nothing found. Is the id or --app right?`);
+    },
+    (err) => log(`holon ${holon}: could not be read yet (${err instanceof Error ? err.message : String(err)})`),
+  );
 
-  const raw = values['key-file'] ? await readFile(values['key-file'], 'utf8') : process.env.HOLONS_SITE_KEY;
-  if (!raw) {
+  const secret = key.secret;
+  if (!secret) {
     log('no agent key: the site is read-only and takes no messages');
     return;
   }
-  const secret = secretHexOf(raw) ?? fail('the agent key is not an nsec or a hex secret key');
   const me = pubkeyOfSecret(secret);
-  const statePath = values.state ?? join(homedir(), '.holons-site', holon.replace(/[^\w-]/g, '_'), 'state.json');
+  const statePath = parsed.state ?? join(homedir(), '.holons-site', holon.replace(/[^\w-]/g, '_'), 'state.json');
   const state = await loadState(statePath);
-  const hs = await createHoloSphere({ privateKey: secret, awaitReady: true, store: { adapter: 'file', dir: join(dirname(statePath), 'store') }, ...(relays ? { relays } : {}) });
+  const hs = await createHoloSphere({ privateKey: secret, awaitReady: true, store: { adapter: 'file', dir: join(dirname(statePath), 'store') }, relays, ...(appName ? { appName } : {}) });
 
   if (siteAgentOf(await readHolonSettings(hs, holon)) !== me) log(`the holon does not name this agent yet: an ambassador sets settings.site.agent to ${me}`);
   const negotiator = createNegotiator({
@@ -109,8 +89,8 @@ async function main(): Promise<void> {
     ports: holosphereNegotiatorPorts(hs, holon, holosphereBridgePorts(hs, holon, { log })),
     log,
   });
-  await startReviewServer({ negotiator, opportunities: async () => (await service.site()).opportunities, port: Number(values['desk-port']), holonLabel: (await service.site().catch(() => null))?.name ?? holon });
-  log(`desk: http://127.0.0.1:${values['desk-port']}/`);
+  await startReviewServer({ negotiator, opportunities: async () => (await service.site()).opportunities, port: parsed.deskPort, holonLabel: (await service.site().catch(() => null))?.name ?? holon });
+  log(`desk: http://127.0.0.1:${parsed.deskPort}/`);
   log(`agent: ${npubOf(me)}`);
   const stopListening = negotiator.start();
   // An agreement whose record was not readable yet settles on a later pass.

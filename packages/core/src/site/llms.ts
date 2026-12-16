@@ -37,6 +37,7 @@ export function siteLlmsTxt(site: HolonSite): string {
   const out: string[] = [`# ${line(site.name)}`, ''];
   if (site.about) out.push(`> ${line(site.about)}`, '');
   out.push(`Read ${site.read} from the holon ${site.holon}. Dates are as the organization wrote them${site.timezone ? `, in ${site.timezone}` : ''}.`, '');
+  if (site.chat) out.push(`Talk with us: ${site.chat}`, '');
 
   for (const g of site.genes) {
     if (g.kind === 'purpose' && !g.cards.length) continue; // already the summary above
@@ -59,6 +60,7 @@ export function siteLlmsTxt(site: HolonSite): string {
   for (const p of site.partners) {
     out.push(`## Partner: ${line(p.name)}`, '');
     if (p.url) out.push(`Website: ${p.url} (for models: ${p.url}/llms.txt)`, '');
+    if (p.chat) out.push(`Chat: ${p.chat}`, '');
     out.push(...section('Programme', upNext(p.programme).map(eventLine), 3), ...section('Needs', p.needs.map(needLine), 3), ...section('Offers', p.yields.map(yieldLine), 3));
   }
   return `${out.join('\n').trimEnd()}\n`;

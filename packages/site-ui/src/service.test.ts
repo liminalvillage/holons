@@ -32,7 +32,8 @@ describe('render', () => {
   it('shows only the sections asked for, and no empty one', () => {
     const s = site({ needs: [{ id: 'n', title: 'Flour', quantity: 20, unit: 'kg' }] });
     expect(sectionsOf('needs,nonsense')).toEqual(['needs']);
-    expect(sectionsOf('nonsense')).toHaveLength(6);
+    expect(sectionsOf('nonsense')).toHaveLength(7);
+    expect(sectionsOf('yields,talk,yields')).toEqual(['yields', 'talk']);
     const html = renderFragment(s, sectionsOf('needs,yields'));
     expect(html).toContain('Flour');
     expect(html).not.toContain('What we offer');
@@ -55,6 +56,21 @@ describe('render', () => {
     const html = renderFragment(s, undefined, 'it-IT');
     for (const said of ['Programma', 'ven 15 gennaio', 'Ogni settimana', 'Cosa offriamo', 'giorni', 'In prestito']) expect(html).toContain(said);
     expect(renderFragment(s, undefined, 'xx')).toContain('Every week');
+  });
+
+  it('links the group chat where people may want to talk, and only when there is one', () => {
+    const chat = 'https://t.me/+AbCd123';
+    const partner = { holon: 'p', name: 'Officina', chat: 'https://t.me/officina_bosco', programme: [], needs: [], yields: [] };
+    const opportunity = { id: 'o', direction: 'give' as const, partner, need: { id: 'a', title: 'Oil' }, yield: { id: 'b', title: 'Olive oil' }, category: 'food', quantity: 1, unit: 'one' };
+    const s = site({ chat, partners: [partner], opportunities: [opportunity] });
+    expect(renderFragment(s, sectionsOf('talk'))).toBe(`<section class="hs-talk"><p><a class="hs-chat" href="${chat}" rel="noopener">Talk with us on Telegram</a></p></section>`);
+    expect(renderPage(s)).toContain(`<p class="talk"><a class="hs-chat" href="${chat}"`);
+    expect(renderFragment(site(), sectionsOf('talk'))).toBe('');
+    expect(renderPage(site())).not.toContain('hs-chat');
+    expect(renderFragment(s, sectionsOf('opportunities'))).toContain('· <a class="hs-chat" href="https://t.me/officina_bosco" rel="noopener">talk about this</a>');
+    expect(renderFragment(s, sectionsOf('opportunities,partners'), 'it')).toMatch(/parlane con loro[\s\S]*Parla con loro su Telegram/);
+    expect(renderMeeting({ title: 'm', url: 'https://m.example', sites: [s], chat: 'https://t.me/+Fair' })).toMatch(/Talk with everyone here on Telegram[\s\S]*Talk with them on Telegram/);
+    expect(renderFragment(site({ chat: 'https://chat.example/"><b>' }), sectionsOf('talk'))).not.toContain('<b>');
   });
 
   it('picks readable ink for any ground', () => {

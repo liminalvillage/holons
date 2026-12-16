@@ -11,6 +11,7 @@ import { startRelay } from '../../holosphere/spike/mini-relay.js';
 
 const port = Number(process.env.PORT ?? 4400);
 await startRelay({ port: port + 1, maxSubsPerConnection: 20, maxLimit: 500 });
+console.log(`[workshop] relay ws://127.0.0.1:${port + 1} is in memory: everything goes when this stops`);
 const child = spawn(
   process.execPath,
   [fileURLToPath(new URL('../dist/meeting-cli.js', import.meta.url)), '--meeting', 'trial', '--title', process.env.TITLE ?? 'Trial workshop', '--port', String(port), '--relays', `ws://127.0.0.1:${port + 1}`],

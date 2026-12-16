@@ -13,6 +13,9 @@
 //
 // It holds no key and writes nothing. Which sites are here is core's answer
 // (`sitesAt`); only those are served, so it is no window on other holons.
+// Its host can hide a site (`hidden`): it is then gone from the page, from
+// /sites.json, from /s/<holon>, and from every other site's partners and
+// matches served here; nothing is written anywhere.
 
 import { meetingName, upNext, type HolonSite, type SiteIdentity } from '@holons/core/site';
 import { guideMd } from './guide.js';
@@ -26,6 +29,8 @@ export interface MeetingServiceOptions {
   url: string;
   /** Who is here (core `sitesAt`). */
   sites(): Promise<SiteIdentity[]>;
+  /** Sites the host does not show, asked again on every look at who is here. */
+  hidden?(): Iterable<string> | Promise<Iterable<string>>;
   /** One site's public view (core `readHolonSite`). */
   read(holon: string): Promise<HolonSite>;
   /** The language of its pages: English (default) or Italian. */
@@ -55,12 +60,14 @@ export function createMeetingService(opts: MeetingServiceOptions): { handle(req:
   const services = new Map<string, SiteService>();
   let last: { sites: SiteIdentity[]; at: number } | null = null;
   let looking: Promise<SiteIdentity[]> | null = null;
+  let off = new Set<string>();
 
   const sites = (maxAge = ttl): Promise<SiteIdentity[]> => {
     if (last && now() - last.at < maxAge) return Promise.resolve(last.sites);
-    looking ??= opts
-      .sites()
-      .then((s) => {
+    looking ??= Promise.all([opts.sites(), opts.hidden?.() ?? []])
+      .then(([all, hide]) => {
+        off = new Set(hide);
+        const s = all.filter((x) => !off.has(x.holon));
         last = { sites: s, at: now() };
         for (const id of services.keys()) if (!s.some((x) => x.holon === id)) services.delete(id);
         return s;
@@ -76,10 +83,14 @@ export function createMeetingService(opts: MeetingServiceOptions): { handle(req:
     return looking;
   };
 
+  /** A site's view without the sites the host hides, as partners or as matches. */
+  const unhidden = (view: HolonSite): HolonSite =>
+    off.size ? { ...view, partners: view.partners.filter((p) => !off.has(p.holon)), opportunities: view.opportunities.filter((o) => !off.has(o.partner.holon)), unread: view.unread.filter((h) => !off.has(h)) } : view;
+
   const serviceOf = (holon: string): SiteService => {
     let s = services.get(holon);
     if (!s) {
-      s = createSiteService({ base: `/s/${holon}`, lang: opts.lang, read: () => opts.read(holon), ttlMs: ttl, now, log: opts.log });
+      s = createSiteService({ base: `/s/${holon}`, lang: opts.lang, read: () => opts.read(holon).then(unhidden), ttlMs: ttl, now, log: opts.log });
       services.set(holon, s);
     }
     return s;
@@ -98,7 +109,7 @@ export function createMeetingService(opts: MeetingServiceOptions): { handle(req:
     const { pathname } = new URL(req.url);
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
     try {
-      if (pathname === '/guide.md' || (pathname === '/' && wantsGuide(req.headers.get('accept')))) return reply(guideMd({ title: opts.info.title, url }), 'text/markdown', { vary: 'accept' });
+      if (pathname === '/guide.md' || (pathname === '/' && wantsGuide(req.headers.get('accept')))) return reply(guideMd({ title: opts.info.title, url, chat: opts.info.chat }), 'text/markdown', { vary: 'accept' });
       if (pathname === '/kit.mjs') return reply(await opts.kit(), 'text/javascript');
       if (pathname === '/meeting.json') return reply(JSON.stringify(opts.info), 'application/json');
       if (pathname === '/sites.json') {
@@ -107,7 +118,7 @@ export function createMeetingService(opts: MeetingServiceOptions): { handle(req:
       }
       if (pathname === '/') {
         const seen = (await views()).flatMap(({ view }) => (view ? [view] : []));
-        return reply(renderMeeting({ title: opts.info.title, url, sites: seen, lang: opts.lang }), 'text/html', {
+        return reply(renderMeeting({ title: opts.info.title, url, sites: seen, lang: opts.lang, chat: opts.info.chat }), 'text/html', {
           vary: 'accept',
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; base-uri 'none'; form-action 'none'",
         });

@@ -13,8 +13,8 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error — the spike relay is plain JS without types
 import { startRelay } from '../../holosphere/spike/mini-relay.js';
-import { readHolonSite, sitesAt } from '@holons/core/site';
-import { CATEGORIES, guideMd } from './guide.js';
+import { SITE_CATEGORIES, readHolonSite, sitesAt } from '@holons/core/site';
+import { guideMd } from './guide.js';
 import { runKit } from './kit.js';
 import { createMeetingService, wantsGuide } from './meeting.js';
 import { nodeHandler } from './node.js';
@@ -120,6 +120,14 @@ describe('a meeting place', () => {
     expect(await (await fetch(`${base}/llms.txt`)).text()).toContain('## Partner: Officina Bosco');
     const wall = await (await fetch(at, { headers: { accept: 'text/html' } })).text();
     expect(wall).toContain('2 sites here');
+
+    // A group chat: one link, on every surface that shows the site.
+    await expect(ada.kit('about', '--chat', 'https://t.me/X?start=y')).rejects.toThrow(/invite link/);
+    await ada.kit('about', '--chat', 'https://t.me/+AbCd123');
+    await until(() => bo.kit('who'), /"Valle Alta".*chat: https:\/\/t\.me\/\+AbCd123/);
+    expect(await bo.kit('look', 'Valle Alta')).toContain('chat: https://t.me/+AbCd123');
+    await until(async () => (await fetch(at, { headers: { accept: 'text/html' } })).text(), /href="https:\/\/t\.me\/\+AbCd123"/);
+    expect(await (await fetch(`${base}/fragment?show=talk`)).text()).toContain('Talk with us on Telegram');
   });
 
   it('keeps the key out of the folder people upload, and edits only what is there', { timeout: 60_000 }, async () => {
@@ -134,7 +142,7 @@ describe('a meeting place', () => {
     const id = /id (event-\w+)/.exec(await ada.kit('add', 'event', '--title', 'Walk', '--when', `${new Date().getFullYear() + 1}-01-05`))![1];
     await ada.kit('change', id, '--title', 'Long walk', '--repeat', 'weekly');
     expect((await until(() => ada.kit('look'), /repeats weekly, "Long walk"/)).match(/Long walk/g)).toHaveLength(1);
-    await ada.kit('about', '--url', 'https://a.example', '--about', 'New words');
+    await ada.kit('about', '--url', 'a.example', '--about', 'New words');
     await until(() => ada.kit('look'), /https:\/\/a\.example[\s\S]*New words/);
     await ada.kit('remove', id);
     await until(() => ada.kit('look'), /Events: none/);
@@ -143,6 +151,10 @@ describe('a meeting place', () => {
 
     await ada.kit('leave');
     await until(async () => String((await fetch(`${at}/s/${await ada.holon()}/holon.json`)).status), /404/);
+    await expect(ada.kit('look')).rejects.toThrow(/Run join to show it again/);
+    await new Promise((r) => setTimeout(r, 1100)); // a later second, so joining is the newest word
+    expect(await ada.kit('join')).toContain('Back at Winter Fair');
+    await until(() => ada.kit('look'), /^"A"/);
   });
 
   it('serves only who is there, and tells a Claude from a browser', async () => {
@@ -152,6 +164,6 @@ describe('a meeting place', () => {
     expect(await (await fetch(at, { headers: { accept: '*/*' } })).text()).toContain(`start --at ${at}`);
     expect(wantsGuide('text/markdown, text/html, */*')).toBe(true);
     expect(wantsGuide('text/html,application/xhtml+xml,*/*;q=0.8')).toBe(false);
-    for (const c of CATEGORIES) expect(guideMd({ title: 't', url: at })).toContain(c);
+    for (const c of SITE_CATEGORIES) expect(guideMd({ title: 't', url: at })).toContain(c);
   });
 });

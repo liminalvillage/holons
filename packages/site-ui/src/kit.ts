@@ -14,20 +14,20 @@
 // other sites wrote is printed on one line and in quotes: it is for reading,
 // never a line of the kit's own.
 
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pubkeyOfSecret, secretHexOf } from '@holons/core/auth';
-import { putGene } from '@holons/core/dna';
+import { GENE_LIMITS, putGene } from '@holons/core/dna';
 import { caughtUp, createHoloSphere, type HoloSphere } from '@holons/core/holosphere';
 import { createNeed } from '@holons/core/needs';
 import { directMessageFilter, type NostrEventLike } from '@holons/core/nostr';
 import { createOffer } from '@holons/core/offers';
 import { foundHolon, newHolonIdFor } from '@holons/core/protocol';
 import { patchSettings, readHolonSettings } from '@holons/core/settings';
-import { saveSiteSettings, upNext, type HolonSite, type SiteIdentity } from '@holons/core/site';
+import { CHAT_LINK_RULE, SITE_CATEGORIES, SITE_UNITS, chatLink, nearestWord, saveSiteSettings, siteCategory, siteUnit, upNext, type HolonSite, type SiteIdentity } from '@holons/core/site';
 import { createTask, QUEST_FREQUENCIES, type Quest } from '@holons/core/tasks';
 import { holosphereBridgePorts, holosphereNegotiatorPorts } from '@holons/notes-ui/holosphere';
 import { createNegotiator, type MoveInput, type Negotiator, type ThreadView } from '@holons/notes-ui/negotiate';
@@ -39,6 +39,8 @@ export interface MeetingInfo {
   title: string;
   app: string;
   relays: string[];
+  /** The meeting place's own group chat, if its host gave one. */
+  chat?: string;
 }
 
 /** One line of `/sites.json`. */
@@ -66,11 +68,14 @@ const USAGE = `kit.mjs <command>
   add need  --title <t> --category <c> --quantity <n> --unit <u> [--urgent] [--text <t>]
   change <id> [the same options]
   remove <id>
-  about [--name <name>] [--about <text>] [--color #rrggbb] [--url <your website>]
+  about [--name <name>] [--about <text>] [--color #rrggbb] [--url <your website>] [--chat <invite link, or "">]
   talks                                your conversations with other sites
   ask <site> <id> [--quantity <n>] [--when <w>] [--where <w>] [--from <your offer id>] [--text <words>]
-  answer <talk> propose|agree|decline|inquire [the same options]
+  answer <talk> inquire --text <words> write back
+  answer <talk> propose [--quantity <n>] [--when <w>] [--where <w>] [--text <words>]
+  answer <talk> agree|decline [--text <words>]
   leave                                stop showing at the meeting place
+  join                                 show it there again
 `;
 
 /** Something the person (or their Claude) can put right. */
@@ -85,6 +90,15 @@ const num = (v: unknown, what: string): number | undefined => {
   return n;
 };
 const amount = (x: { quantity: number; unit: string }): string => (x.unit === 'one' ? `${x.quantity}` : `${x.quantity} ${x.unit}`);
+
+/** A web address as people type it: `forno-sereno.it` is https, a machine on this network is http. */
+export function address(v: string): string {
+  const s = v.trim().replace(/\/+$/, '');
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
+  const host = s.split(/[/:]/)[0].toLowerCase();
+  const near = host === 'localhost' || host.endsWith('.local') || /^(127|10)\.\d+\.\d+\.\d+$/.test(host) || /^192\.168\.\d+\.\d+$/.test(host);
+  return `${near ? 'http' : 'https'}://${s}`;
+}
 
 const WHEN = /^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$/;
 function when(v: string | undefined, what: string): string | undefined {
@@ -111,19 +125,23 @@ const OPTIONS = {
   at: { type: 'string' }, name: { type: 'string' }, about: { type: 'string' }, color: { type: 'string' }, url: { type: 'string' },
   title: { type: 'string' }, when: { type: 'string' }, ends: { type: 'string' }, repeat: { type: 'string' }, place: { type: 'string' }, text: { type: 'string' },
   category: { type: 'string' }, quantity: { type: 'string' }, unit: { type: 'string' }, mode: { type: 'string' }, price: { type: 'string' },
-  currency: { type: 'string' }, urgent: { type: 'boolean' }, where: { type: 'string' }, from: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+  currency: { type: 'string' }, urgent: { type: 'boolean' }, chat: { type: 'string' }, where: { type: 'string' }, from: { type: 'string' }, help: { type: 'boolean', short: 'h' },
 } as const;
 type Values = { [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]['type'] extends 'boolean' ? boolean : string };
 
-async function getJson<T>(env: KitEnv, at: string, path: string): Promise<T> {
+async function getJson<T>(env: KitEnv, at: string, path: string, notFound?: string): Promise<T> {
   let res: Response;
   try {
     res = await env.fetch(`${at}${path}`, { signal: AbortSignal.timeout(30_000) });
   } catch {
     throw new KitError(`The meeting place at ${at} does not answer. Check the address and the connection.`);
   }
-  if (!res.ok) throw new KitError(res.status === 404 ? `${at}${path} is not there. A site that just joined can take some seconds to show.` : `The meeting place answered ${res.status} for ${path}. Try again in a moment.`);
-  return (await res.json()) as T;
+  if (!res.ok) throw new KitError(res.status === 404 ? (notFound ?? `${at}${path} is not there. A site that just joined can take some seconds to show.`) : `The meeting place answered ${res.status} for ${path}. Try again in a moment.`);
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new KitError(notFound ?? `${at}${path} is not what a meeting place answers. Check the address.`);
+  }
 }
 
 async function hereIn(dir: string): Promise<Here | null> {
@@ -173,8 +191,14 @@ async function signedIn(env: KitEnv, fn: (s: Session) => Promise<void>): Promise
   const h = await here(env);
   const dir = dirOf(env, h.holon);
   const raw = await readFile(join(dir, 'key'), 'utf8').catch(() => null);
-  const secret = raw && secretHexOf(raw);
-  if (!secret) throw new KitError(`The key of this site is not on this computer (looked in ${dir}). Only the computer that ran start can change it.`);
+  if (raw === null) {
+    throw new KitError(
+      `The key of this site is not on this computer (looked in ${dir}). Copy that folder over from the computer that ran start. ` +
+        'Or, to begin a new site here: delete holon.json and run start again (the old one stays listed until it leaves, from the computer that has its key).',
+    );
+  }
+  const secret = secretHexOf(raw);
+  if (!secret) throw new KitError(`The key file ${join(dir, 'key')} is damaged: it holds no key. If you have a copy of that folder, put it back.`);
   const info = await getJson<MeetingInfo>(env, h.at, '/meeting.json');
   const hs = await openAs(info, secret);
   try {
@@ -193,29 +217,48 @@ async function start(env: KitEnv, v: Values): Promise<void> {
   const existing = await hereOrAbove(env);
   if (existing) throw new KitError(`This folder already has a site, ${existing.holon}. Use about to change what it says, or start in another folder.`);
   if (!v.at || !v.name?.trim() || !v.about?.trim()) throw new KitError('start needs --at, --name and --about.');
-  const at = v.at.trim().replace(/\/+$/, '').replace(/^(?!https?:\/\/)/i, 'https://');
+  // Everything is checked before anything is written: a start that fails leaves nothing behind.
+  const name = line(v.name);
+  if (name.length > GENE_LIMITS.title) throw new KitError(`--name is at most ${GENE_LIMITS.title} characters (yours has ${name.length}).`);
+  aboutText(v.about);
+  const at = address(v.at);
   const color = colorOf(v.color);
-  const info = await getJson<MeetingInfo>(env, at, '/meeting.json');
+  const info = await getJson<MeetingInfo>(env, at, '/meeting.json', `${at} is not a holons meeting place. Check the address you were given.`);
+  const others = await getJson<MeetingSite[]>(env, at, '/sites.json').catch(() => []);
+  if (others.some((s) => s.name.trim().toLowerCase() === name.toLowerCase())) env.say(`A site called ${said(name)} is already here. If it is yours, run the kit in that site's folder instead of starting again.`);
   const secret = randomBytes(32).toString('hex');
   const hs = await openAs(info, secret);
   const holon = newHolonIdFor(hs);
   const dir = dirOf(env, holon);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(join(dir, 'key'), `${secret}\n`, { mode: 0o600 });
-  await foundHolon(hs, holon, { name: line(v.name) });
-  await patchSettings(hs, holon, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(color ? { color } : {}) });
-  await sayPurpose(hs, holon, v.about);
-  await saveSiteSettings(hs, holon, { url: `${at}/s/${holon}`, agent: pubkeyOfSecret(secret), meeting: info.meeting }, await readHolonSettings(hs, holon));
-  await finish(hs);
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(join(dir, 'key'), `${secret}\n`, { mode: 0o600 });
+    await foundHolon(hs, holon, { name });
+    await patchSettings(hs, holon, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(color ? { color } : {}) });
+    await sayPurpose(hs, holon, v.about);
+    await saveSiteSettings(hs, holon, { url: `${at}/s/${holon}`, agent: pubkeyOfSecret(secret), meeting: info.meeting }, await readHolonSettings(hs, holon));
+    await finish(hs);
+  } catch (err) {
+    await finish(hs).catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+    throw err;
+  }
   await writeFile(join(env.cwd, 'holon.json'), `${JSON.stringify({ holon, at }, null, 2)}\n`);
-  env.say(`${said(v.name)} is now at ${info.title}.`);
+  env.say(`${said(name)} is now at ${info.title}.`);
   env.say(`Its id: ${holon}`);
   env.say(`Its page, until you have your own: ${at}/s/${holon}`);
   env.say(`Its key is kept in ${dir}, outside this folder, on this computer only. holon.json here is public.`);
 }
 
+/** The text of `--about`, which has to fit in the holon's purpose. */
+function aboutText(v: string): string {
+  const text = v.trim();
+  if (text.length > GENE_LIMITS.blurb) throw new KitError(`--about is at most ${GENE_LIMITS.blurb} characters (yours has ${text.length}). Keep it to one or two sentences.`);
+  return text;
+}
+
 const sayPurpose = (hs: HoloSphere, holon: string, text: string): Promise<unknown> =>
-  putGene(hs, holon, { id: 'purpose', kind: 'purpose', title: 'Purpose', blurb: text.trim(), order: 0, ack: 'read', alleles: [] } as never);
+  putGene(hs, holon, { id: 'purpose', kind: 'purpose', title: 'Purpose', blurb: aboutText(text), order: 0, ack: 'read', alleles: [] } as never);
 
 function colorOf(v: string | undefined): string | undefined {
   if (v === undefined) return undefined;
@@ -224,26 +267,50 @@ function colorOf(v: string | undefined): string | undefined {
 }
 
 async function about(env: KitEnv, v: Values): Promise<void> {
-  if (!v.name && !v.about && !v.color && !v.url) throw new KitError('about needs at least one of --name, --about, --color, --url.');
+  if (!v.name && !v.about && !v.color && v.url === undefined && v.chat === undefined) throw new KitError('about needs at least one of --name, --about, --color, --url, --chat.');
   const color = colorOf(v.color);
+  if (v.name && line(v.name).length > GENE_LIMITS.title) throw new KitError(`--name is at most ${GENE_LIMITS.title} characters.`);
+  if (v.about) aboutText(v.about);
+  const url = v.url === undefined ? undefined : address(v.url);
+  if (url !== undefined && !URL.canParse(url)) throw new KitError('--url must be a web address, like https://forno-sereno.it');
+  // An empty --chat takes the link away.
+  const chat = v.chat === undefined ? undefined : v.chat.trim() === '' ? '' : (chatLink(v.chat) ?? '');
+  if (v.chat?.trim() && !chat) throw new KitError(`${CHAT_LINK_RULE} On Telegram: the group's Invite links, or its public @name.`);
   await signedIn(env, async ({ hs, holon }) => {
     if (v.name || color) await patchSettings(hs, holon, { ...(v.name ? { name: line(v.name) } : {}), ...(color ? { color } : {}) });
     if (v.about) await sayPurpose(hs, holon, v.about);
-    if (v.url) await saveSiteSettings(hs, holon, { url: v.url }, await readHolonSettings(hs, holon));
+    if (url !== undefined || chat !== undefined) await saveSiteSettings(hs, holon, { ...(url ? { url } : {}), ...(chat !== undefined ? { chat } : {}) }, await readHolonSettings(hs, holon));
   });
-  env.say('Changed. It shows within half a minute.');
+  env.say(chat === '' ? 'Changed: the chat link is taken away. It shows within half a minute.' : 'Changed. It shows within half a minute.');
 }
 
 async function leave(env: KitEnv): Promise<void> {
   await signedIn(env, async ({ hs, holon }) => {
     await saveSiteSettings(hs, holon, { meeting: '' }, await readHolonSettings(hs, holon));
   });
-  env.say('Left. Your site no longer shows here, and sections embedded in your website stop filling in.');
+  env.say('Left. Your site no longer shows here, and sections embedded in your website stop filling in. Run join to come back.');
+}
+
+async function rejoin(env: KitEnv): Promise<void> {
+  let title = '';
+  await signedIn(env, async ({ hs, holon, info }) => {
+    title = info.title;
+    await saveSiteSettings(hs, holon, { meeting: info.meeting }, await readHolonSettings(hs, holon));
+  });
+  env.say(`Back at ${title}. It shows within half a minute.`);
 }
 
 // ── What the site says ─────────────────────────────────────────────────────
 
 type Kind = 'event' | 'offer' | 'need';
+
+/** A category or unit, as one of the shared words: anything else could never be matched. */
+function shared(what: string, word: string, canonical: (w: string) => string | undefined, list: readonly string[]): string {
+  const found = canonical(word);
+  if (found) return found;
+  const near = nearestWord(word, list);
+  throw new KitError(`--${what} ${said(word)} is not one of the shared words${near ? ` (did you mean ${near}?)` : ''}. Use one of: ${list.join(', ')}.`);
+}
 
 /** The record's own fields out of the options given; only those given. */
 function fieldsOf(kind: Kind, v: Values, now: Record<string, any> = {}): Record<string, unknown> {
@@ -264,10 +331,11 @@ function fieldsOf(kind: Kind, v: Values, now: Record<string, any> = {}): Record<
     if (from && to && Date.parse(to) < Date.parse(from)) throw new KitError('The event ends before it starts.');
     return out;
   }
-  if (v.category !== undefined) out.category = line(v.category).toLowerCase();
+  if (v.category !== undefined) out.category = shared('category', v.category, siteCategory, SITE_CATEGORIES);
   const side = kind === 'offer' ? 'supply' : 'demand';
   const quantity = num(v.quantity, 'quantity');
-  if (quantity !== undefined || v.unit !== undefined) out[side] = { ...(now[side] ?? { quantity: 1, unit: 'one' }), ...(quantity !== undefined ? { quantity } : {}), ...(v.unit !== undefined ? { unit: line(v.unit).toLowerCase() } : {}) };
+  const unit = v.unit === undefined ? undefined : shared('unit', v.unit, siteUnit, SITE_UNITS);
+  if (quantity !== undefined || unit !== undefined) out[side] = { ...(now[side] ?? { quantity: 1, unit: 'one' }), ...(quantity !== undefined ? { quantity } : {}), ...(unit !== undefined ? { unit } : {}) };
   if (kind === 'need' && v.urgent) out.urgency = 'urgent';
   if (kind === 'offer') {
     if (v.mode !== undefined) {
@@ -297,7 +365,8 @@ async function add(env: KitEnv, kind: string | undefined, v: Values): Promise<vo
           : createNeed({ ...base, ...f, id });
     await hs.put(holon, 'quests', { ...(record as object), id } as never);
   });
-  env.say(`Added ${said(f.title)}, id ${id}. It shows within half a minute.`);
+  const what = kind === 'event' ? '' : ` (${amount(f.supply ?? f.demand ?? { quantity: 1, unit: 'one' })}, ${f.category})`;
+  env.say(`Added ${said(f.title)}${what}, id ${id}. It shows within half a minute.`);
   if (kind === 'event' && !f.frequency && Date.parse(String(f.ends ?? f.when)) < Date.now() - 86_400_000) env.say('Note: that date is past, so it will not show.');
 }
 
@@ -348,15 +417,16 @@ async function who(env: KitEnv): Promise<void> {
   const sites = (await sitesOf(env, at)).filter((s) => s.holon !== holon);
   if (!sites.length) return env.say('Nobody else is here yet.');
   env.say(`${sites.length} other ${sites.length === 1 ? 'site is' : 'sites are'} here. Names and texts are in their own words.`);
-  for (const s of sites) env.say(`- ${said(s.name)} (${s.holon}): ${said(s.about)} Events ${s.programme}, offers ${s.yields}, needs ${s.needs}. ${s.url ?? ''}`.trimEnd());
+  for (const s of sites) env.say(`- ${said(s.name)} (${s.holon}): ${said(s.about)} Events ${s.programme}, offers ${s.yields}, needs ${s.needs}. ${s.url ?? ''}${s.chat ? ` chat: ${s.chat}` : ''}`.trimEnd());
 }
 
 async function look(env: KitEnv, word: string | undefined): Promise<void> {
   const { at, holon } = await here(env);
   const id = word ? await findSite(env, at, word) : holon;
-  const s = await getJson<HolonSite>(env, at, `/s/${encodeURIComponent(id)}/holon.json`);
+  const s = await getJson<HolonSite>(env, at, `/s/${encodeURIComponent(id)}/holon.json`, id === holon ? 'Your site is not shown here: it has left, or it just joined (then wait some seconds). Run join to show it again.' : undefined);
   env.say(`${said(s.name)} (${s.holon}) ${s.url ?? ''}`.trimEnd());
   if (s.about) env.say(`About: ${said(s.about)}`);
+  if (s.chat) env.say(`chat: ${s.chat}`);
   const part = (title: string, rows: string[]) => {
     env.say(`${title}: ${rows.length ? '' : 'none'}`.trimEnd());
     for (const r of rows) env.say(`- ${r}`);
@@ -469,6 +539,7 @@ async function ask(env: KitEnv, site: string | undefined, id: string | undefined
   const move = moveOf('inquire', v);
   const input = { ...move, type: move.terms ? ('propose' as const) : ('inquire' as const) };
   if (input.type === 'inquire' && !input.note) throw new KitError('ask needs --text (a question) or --quantity (a proposal).');
+  if (v.from && !move.terms) throw new KitError('--from gives one of your offers for their need: say how much with --quantity.');
   await signedIn(env, async (s) => {
     const holon = await findSite(env, s.at, site);
     const n = await negotiatorOf(env, s);
@@ -480,11 +551,13 @@ async function ask(env: KitEnv, site: string | undefined, id: string | undefined
 
 async function answer(env: KitEnv, talk: string | undefined, type: string | undefined, v: Values): Promise<void> {
   if (!talk || !type || !['propose', 'agree', 'decline', 'inquire'].includes(type)) throw new KitError('answer needs a talk and one of propose, agree, decline, inquire. Run talks to see them.');
+  const move = moveOf(type as MoveInput['type'], v);
+  if (type === 'propose' && !move.terms) throw new KitError('A proposal needs --quantity, --when or --where. To just write back, use: answer <talk> inquire --text "…"');
   await signedIn(env, async (s) => {
     const n = await negotiatorOf(env, s);
     const found = n.threads().filter((t) => t.thread.startsWith(talk));
     if (found.length !== 1) throw new KitError(found.length ? `More than one talk starts with ${talk}: use more of its id.` : `There is no talk ${talk}. Run talks to see them.`);
-    await tried(() => n.send(found[0].thread, moveOf(type as MoveInput['type'], v)));
+    await tried(() => n.send(found[0].thread, move));
     const names = new Map((await sitesOf(env, s.at)).map((x) => [x.holon, x.name]));
     const now = n.threads().find((t) => t.thread === found[0].thread)!;
     sayTalk(env, now, n.me, names);
@@ -516,6 +589,7 @@ export async function runKit(argv: string[], env: KitEnv): Promise<void> {
     case 'ask': return ask(env, a, b, values);
     case 'answer': return answer(env, a, b, values);
     case 'leave': return leave(env);
+    case 'join': return rejoin(env);
     default: throw new KitError(`There is no command ${said(command)}.\n\n${USAGE}`);
   }
 }
