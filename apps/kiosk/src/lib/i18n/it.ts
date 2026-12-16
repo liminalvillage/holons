@@ -824,6 +824,45 @@ export const it: Record<MessageKey, Msg> = {
   "settings.groupScreen": "Questo schermo",
   "settings.groupLook": "Aspetto",
   "settings.groupHub": "Quest{@g:o|a} {@holon}",
+  // Settings → Website (WebsiteSettings)
+  "website.title": "Sito web",
+  "website.publicSite": "Sito pubblico",
+  "website.publishedSub":
+    "Chiunque può vedere eventi, bisogni e offerte di quest{@g:o|a} {@holon} nella sua pagina. I compiti e chi partecipa restano nascosti.",
+  "website.unpublishedSub":
+    "Dai a quest{@g:o|a} {@holon} una pagina pubblica con eventi, bisogni e offerte, e lascia che altri siti li mostrino.",
+  "website.publish": "Pubblica il sito",
+  "website.unpublish": "Smetti di pubblicare",
+  "website.published": "Il sito è pubblicato",
+  "website.unpublished": "Il sito non è più pubblicato",
+  "website.onlyAmbassadors":
+    "Solo gli ambasciatori possono cambiare il sito web.",
+  "website.address": "Indirizzo del sito",
+  "website.addressSub":
+    "La pagina qui sopra, oppure il vostro sito quando mostra queste sezioni.",
+  "website.urlRule":
+    "L'indirizzo deve essere un URL http o https, come https://example.org",
+  "website.embed": "Mostralo sul vostro sito",
+  "website.embedSub": "Incolla questo nella pagina. Si aggiorna da solo.",
+  "website.copy": "Copia",
+  "website.copied": "Copiato",
+  "website.copyFailed":
+    "Non è stato possibile copiare. Seleziona il testo e copialo.",
+  "website.chat": "Chat di gruppo",
+  "website.chatSub":
+    "Dove le persone possono parlare con voi: un link d'invito Telegram in cui gli admin approvano ogni richiesta.",
+  "website.chatRule":
+    "Usa il link d'invito di un gruppo, come https://t.me/+AbCd…, o l'indirizzo di una chat pubblica.",
+  "website.meeting": "Luogo d'incontro",
+  "website.meetingSub":
+    "Mostra quest{@g:o|a} {@holon} agli altri siti di un evento e vedi i loro. Lascia vuoto per uscire.",
+  "website.meetingRule":
+    "Un luogo d'incontro ha da 3 a 64 lettere minuscole, cifre e trattini.",
+  "website.answers": "Messaggi da altri siti",
+  "website.answeredBy": "Risponde {name}.",
+  "website.nobodyAnswers": "Per ora nessuno risponde.",
+  "website.saveFailed":
+    "Non salvato. Solo un ambasciatore può cambiare il sito.",
   "settings.holonName": "Nome",
   "settings.holonId": "Id {@of_the_holon}",
   "settings.holonNameInvalid": "Questo non è un nome — non è cambiato nulla",

@@ -66,6 +66,25 @@ the holon is.
   records, which then look like any other, so `readHolonSite` refuses to run on
   an instance seated in the holon or in a partner.
 
+## Publishing from Holons
+
+Nothing needs to run. An ambassador opens the holon's settings (Website in
+the kiosk and the web dashboard, `/website` in its Telegram group, or the
+MCP tools `site_settings_get` / `site_settings_save`) and publishes it. That
+sets `settings.site.url` to the page the deploy serves at
+`/s/<holon>` (core `hostedSiteUrl`), with the same paths as below:
+`/s/<holon>/fragment`, `/holon-site.js`, `/holons.js`, `/holon.json`,
+`/llms.txt`. The
+panel shows the snippet to paste (core `siteEmbed`). The address may then
+be changed to the organization's own website once it embeds the sections.
+
+The kiosk serves the holons on its relays (hubs.network) and the web app those
+on its tenant's. A deploy serves `/s/<holon>` only for a holon whose
+`settings.site.url` is set (core `servesSite`): any other answers 404, and is
+not read again for a minute. The bot and MCP point a new site at
+`SITE_ORIGIN` (default `https://hubs.network`). Publishing changes what is
+readable on the relays not at all; it makes it a page.
+
 ## Running one
 
 ```sh

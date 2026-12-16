@@ -68,6 +68,9 @@ importers:
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@holons/site-ui':
+        specifier: workspace:*
+        version: link:../../packages/site-ui
       '@noble/curves':
         specifier: ^1.9.7
         version: 1.9.7
@@ -195,6 +198,9 @@ importers:
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@holons/site-ui':
+        specifier: workspace:*
+        version: link:../../packages/site-ui
       '@mapbox/search-js-web':
         specifier: ^1.0.0-beta.21
         version: 1.5.1(mapbox-gl@3.23.1)

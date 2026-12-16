@@ -30,6 +30,7 @@ import Keys from '../src/Keys.js';
 import JoinRequests from '../src/JoinRequests.js';
 import HolonDna from '../src/HolonDna.js';
 import FederationRequests from '../src/FederationRequests.js';
+import Website from '../src/Website.js';
 import AppsPin from '../src/AppsPin.js';
 import Succession from '../src/Succession.js';
 import Premium from '../src/Premium.js';
@@ -596,6 +597,15 @@ export const serviceDefinitions = {
   federationRequests: {
     factory: ({ telebot, database, settings }) =>
       new FederationRequests(telebot, database, settings),
+    singleton: true,
+    dependencies: ['telebot', 'database', 'settings'],
+  },
+
+  // A holon's website (`settings.site`): /website shows it, and the chat's
+  // admins publish it, set its address, group chat and meeting place.
+  website: {
+    factory: ({ telebot, database, settings }) =>
+      new Website(telebot, database, settings),
     singleton: true,
     dependencies: ['telebot', 'database', 'settings'],
   },

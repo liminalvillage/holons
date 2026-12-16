@@ -37,4 +37,5 @@ export { CHAT_LINK_RULE, SITE_FIELD, chatLink, meetingName, normalizeSiteSetting
 export { buildHolonSite, findOpportunities, siteItems, upNext, type HolonSiteInput, type SiteItems, type SiteSource } from './build.js';
 export { SITE_PARTNER_LIMIT, SITE_READ_MS, readHolonSite, type ReadHolonSiteOptions } from './read.js';
 export { siteLlmsTxt } from './llms.js';
+export { DEFAULT_SITE_ORIGIN, HOSTED_SITE_PREFIX, hostedSiteUrl, servesSite, siteEmbed, siteOrigin, type SiteEmbed } from './hosting.js';
 export { SITE_CATEGORIES, SITE_UNITS, nearestWord, siteCategory, siteUnit, type SiteCategory, type SiteUnit } from './vocabulary.js';

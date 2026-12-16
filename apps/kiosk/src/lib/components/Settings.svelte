@@ -116,6 +116,7 @@
   import HexPicker from "./HexPicker.svelte";
   import ValueEquation from "./ValueEquation.svelte";
   import ModerationSettings from "./ModerationSettings.svelte";
+  import WebsiteSettings from "./WebsiteSettings.svelte";
 
   // Drafts for the free-text fields only — every other control writes through
   // on touch and renders its store.
@@ -1526,6 +1527,9 @@
 
   <!-- Federation moved to the dock: close the board and drag one circle onto
        another to link, or tap an intersection to tune its lenses. -->
+
+  <!-- The holon as a public website: page, embed, chat, meeting place. -->
+  <WebsiteSettings />
 
   <!-- Safety: blocked people, reports for the ambassadors, contact us. -->
   <ModerationSettings />
