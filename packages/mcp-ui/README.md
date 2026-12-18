@@ -37,17 +37,21 @@ authorizes it on `/oauth/connect/<request>`:
 
 - **Their own signer app** (nsec.app, Amber, …) scans the QR code or opens
   the `nostrconnect://` link. Works on any server.
-- **Sign in with Holons**, shown when `HOLONS_WEB_URL` is set: the web app
-  signs them in, shows a consent page (`/mcp/connect`), and asks the tenant
-  signer (`@holons/signer`) to authorize the client key. That web server
-  needs `HOLONS_MCP_PUBLIC_URL` set to this server, so it only hands bunker
-  URLs back here.
+- **Sign in with Holons ID**, shown when `HOLONS_ID_URL` is set: the browser
+  goes to Holons ID (`apps/id`) with PKCE, the person signs in there (email,
+  Google, Telegram, WhatsApp…) and allows this server, and the browser comes
+  back to `/oauth/connect/callback` with a code. This server exchanges it,
+  server to server, for a NIP-46 connection to the Holons ID signer that
+  answers only the client key held here. Register the server in Holons ID's
+  `HOLONS_APP_CLIENTS` as `{"mcp":{"name":"Holons MCP","redirects":
+  ["https://<host>/oauth/connect/callback"],"custody":"signer"}}`, and list
+  the Holons ID signer's relays in `HOLONS_MCP_CONNECT_RELAYS`.
 
 Each MCP session then acts as that user: its actor is their pubkey, and its
 HoloSphere signs every write through their signer. Sessions under one grant
 share one signer connection; revoking the grant (or its refresh token) ends
-them, and a grant from "Sign in with Holons" ends when the tenant signer's
-authorization does. A session belongs to its grant: another token cannot
+them, and a grant from "Sign in with Holons ID" ends when the signer's
+authorization does (also on "Sign out everywhere" at Holons ID). A session belongs to its grant: another token cannot
 use it. The events tools sign themselves (founding a holon, a kind 0, a
 shift RSVP, a member-log entry) are signed by the user's signer too; the
 server's key is never used for an OAuth session.
@@ -81,7 +85,8 @@ tool whose name is not a clear read or write goes into `EXCEPTIONS` there.
 - `HOLONS_MCP_PUBLIC_URL` — the server's public origin; turns on OAuth (see above)
 - `HOLONS_MCP_STATE_DIR` / `HOLONS_MCP_STATE_KEY` — where OAuth grants are kept, and the key that encrypts them (64-hex, or any secret)
 - `HOLONS_MCP_CONNECT_RELAYS` — relays a signer app answers on (default: `HOLOSPHERE_RELAYS`)
-- `HOLONS_WEB_URL` — a Holons web app with `@holons/signer`: offers "Sign in with Holons"
+- `HOLONS_ID_URL` — Holons ID: offers "Sign in with Holons ID"
+- `HOLONS_ID_CLIENT` — this server's client id at Holons ID (default `mcp`)
 - `HOLONS_MCP_GRANT_TTL_S` — how long a grant lasts (default 30 days)
 - `HOLONS_MCP_TRUST_PROXY` — Express `trust proxy` behind a reverse proxy
 - `HOLONS_MCP_HOST` — address to listen on (default: all; `127.0.0.1` behind a reverse proxy)

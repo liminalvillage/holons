@@ -1,6 +1,6 @@
 # Plan: Holons ID is the only sign-in (dashboard, kiosk, MCP)
 
-Status: planned 2026-12-19, not started. Builds on `e1f69af28`.
+Status: steps 0 to 2 done 2026-12-19 (`c45669280`, `930572075`, then the MCP commit), each run end to end against a local Holons ID. Builds on `e1f69af28`.
 
 ## Why
 

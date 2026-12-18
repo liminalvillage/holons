@@ -8,8 +8,10 @@
 //   HOLONS_MCP_STATE_DIR       where grants are kept (encrypted); unset keeps
 //   HOLONS_MCP_STATE_KEY       them in memory, so a restart signs everyone out
 //   HOLONS_MCP_CONNECT_RELAYS  relays for nostrconnect (default: HOLOSPHERE_RELAYS)
-//   HOLONS_WEB_URL             a Holons web app with @holons/signer: adds
-//                              "Sign in with Holons" to the connect page
+//   HOLONS_ID_URL              Holons ID (apps/id): adds "Sign in with Holons ID"
+//   HOLONS_ID_CLIENT           this server's client id there (default "mcp",
+//                              custody "signer"); its signer's relays must be
+//                              among HOLONS_MCP_CONNECT_RELAYS
 //   HOLONS_MCP_GRANT_TTL_S     how long a grant lasts (default 30 days)
 import { resolveRelays } from '@holons/core/holosphere';
 import { createUserHoloSphere } from '../holosphere.js';
@@ -28,13 +30,14 @@ export function oauthFromEnv(env: NodeJS.ProcessEnv = process.env): OAuthHttpOpt
   if (!dir) console.error('holons-mcp-ui: HOLONS_MCP_STATE_DIR is unset; grants live in memory and a restart signs everyone out');
   const store = dir ? fileStore(dir, stateKey(key)) : new OAuthStore();
   const connectRelays = resolveRelays(env.HOLONS_MCP_CONNECT_RELAYS || env.HOLOSPHERE_RELAYS);
-  const web = (env.HOLONS_WEB_URL ?? '').trim();
+  const idUrl = (env.HOLONS_ID_URL ?? '').trim();
+  const idClient = (env.HOLONS_ID_CLIENT ?? '').trim() || 'mcp';
   const ttl = Number(env.HOLONS_MCP_GRANT_TTL_S);
   const provider = new HolonsOAuthProvider({
     store,
     publicUrl,
     connectRelays,
-    webUrl: web ? new URL(web) : undefined,
+    holonsId: idUrl ? { url: new URL(idUrl), clientId: idClient } : undefined,
     grantTtlS: Number.isFinite(ttl) && ttl > 0 ? ttl : undefined,
   });
   return { provider, identities: new IdentityPool({ build: createUserHoloSphere }), publicUrl };
