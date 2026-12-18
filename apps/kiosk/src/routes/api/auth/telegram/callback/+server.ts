@@ -112,7 +112,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   }
 
   // Send the user back to where they started — subdomain, path and card (the
-  // session cookie is .hubs.network-wide, so it's visible there). Fall back
-  // to this host's root.
-  redirect(303, returnDestination(returnTo));
+  // session cookie is .hubs.network-wide, so it's visible there), or a page on
+  // this host when the deploy runs its own callback (app.holons.io). Fall
+  // back to this host's root.
+  redirect(303, returnDestination(returnTo, url.origin));
 };

@@ -8,6 +8,10 @@
 import type { RemoteSigner } from '@holons/core/holosphere';
 import { remoteSignerFromBunker } from '@holons/core/holosphere';
 import type { Grant } from './store.js';
+import { SIGNER_TIMEOUT_MS, withTimeout } from './timeout.js';
+
+/** How long an unused identity stays open for the next session. */
+const IDLE_MS = 5 * 60_000;
 
 export interface GrantIdentity {
   pubkey: string;
@@ -20,10 +24,6 @@ export interface IdentityPoolOptions {
   build: (signer: RemoteSigner) => Promise<any>;
   /** Reconnect to the grant's signer (no connect handshake: the key already connected). */
   resume?: (grant: Grant) => Promise<RemoteSigner & { close?: () => Promise<void> }>;
-  /** How long an unused identity stays open (ms). Default 5 minutes. */
-  idleMs?: number;
-  /** How long the signer gets to answer when a grant is resumed (ms). Default 20 s. */
-  resumeTimeoutMs?: number;
 }
 
 interface Entry {
@@ -42,11 +42,9 @@ export const resumeGrantSigner = async (grant: Grant) =>
 
 export class IdentityPool {
   private readonly entries = new Map<string, Entry>();
-  private readonly idleMs: number;
   private readonly resume: NonNullable<IdentityPoolOptions['resume']>;
 
   constructor(private readonly opts: IdentityPoolOptions) {
-    this.idleMs = opts.idleMs ?? 5 * 60_000;
     this.resume = opts.resume ?? resumeGrantSigner;
   }
 
@@ -56,13 +54,7 @@ export class IdentityPool {
     if (!e) {
       const ready = (async () => {
         // An offline signer must fail the session, not hang it and every later one.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const signer = await Promise.race([
-          this.resume(grant).finally(() => clearTimeout(timer)),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error('The signer did not answer in time')), this.opts.resumeTimeoutMs ?? 20_000);
-          }),
-        ]);
+        const signer = await withTimeout(this.resume(grant), SIGNER_TIMEOUT_MS, 'The signer');
         if (signer.pubkey !== grant.pubkey) throw new Error('The signer answers for a different key than this grant');
         const holosphere = await this.opts.build(signer);
         return {
@@ -97,7 +89,7 @@ export class IdentityPool {
   release(grantId: string): void {
     const e = this.entries.get(grantId);
     if (!e || --e.users > 0) return;
-    e.timer = setTimeout(() => void this.close(grantId), this.idleMs);
+    e.timer = setTimeout(() => void this.close(grantId), IDLE_MS);
     e.timer.unref?.();
   }
 
@@ -108,13 +100,5 @@ export class IdentityPool {
     this.entries.delete(grantId);
     if (e.timer) clearTimeout(e.timer);
     await e.ready.then((id) => id.close()).catch(() => {});
-  }
-
-  async closeAll(): Promise<void> {
-    await Promise.all([...this.entries.keys()].map((id) => this.close(id)));
-  }
-
-  size(): number {
-    return this.entries.size;
   }
 }

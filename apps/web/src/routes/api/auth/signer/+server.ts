@@ -11,7 +11,10 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { authContext } from "$lib/server/auth/context";
 import { readSession, SESSION_COOKIE } from "$lib/server/auth/session";
-import { authorizeSessionClient } from "$lib/server/auth/signer";
+import {
+  authorizeSessionClient,
+  isSignerRefusal,
+} from "$lib/server/auth/signer";
 import { createRateLimiter } from "$lib/server/auth/rateLimit";
 
 // A browser authorizes one client per page load; 30 an hour per subject is generous.
@@ -47,9 +50,7 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
   } catch (err) {
     const msg = (err as Error)?.message ?? String(err);
     console.error("[auth] signer authorize failed:", msg);
-    const clientError = /clientPubkey|own key|suspended|another subject/.test(
-      msg,
-    );
+    const clientError = isSignerRefusal(msg);
     return json(
       {
         error: clientError

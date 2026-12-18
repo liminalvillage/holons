@@ -25,6 +25,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { CompactEncrypt, compactDecrypt } from "jose";
+import { NATIVE_CHALLENGE_RE } from "@holons/core/auth";
 
 /** Where the native apps are served from (Capacitor's defaults). */
 export const NATIVE_ORIGINS: readonly string[] = [
@@ -62,13 +63,11 @@ export function bearerToken(header: string | null | undefined): string | null {
   return m ? m[1] : null;
 }
 
-/** A challenge is b64url(sha256(verifier)): 43 url-safe characters. */
-const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 /** A verifier: 43–128 url-safe characters (RFC 7636 §4.1). */
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 
 export function isNativeChallenge(v: string | null | undefined): v is string {
-  return !!v && CHALLENGE.test(v);
+  return !!v && NATIVE_CHALLENGE_RE.test(v);
 }
 
 /** b64url(sha256(verifier)) — what the app sends to start a login. */

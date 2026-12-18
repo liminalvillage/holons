@@ -74,6 +74,18 @@ export {
   type RedeemRefusal,
 } from './linkCode.js';
 
+export {
+  COMMAND_ALIASES,
+  commandList,
+  commandName,
+  commandUsage,
+  parseToolCommand,
+  resolveCommandTool,
+  splitCommand,
+  tokenize,
+  type ParsedCommand,
+} from './command.js';
+
 export { attributeToolCall, type AttributedActor, type AttributedCall } from './actor.js';
 
 export {

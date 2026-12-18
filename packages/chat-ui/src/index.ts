@@ -21,9 +21,11 @@ export {
   type InboundDocument,
   type InboundPicture,
   type QuotedContext,
+  type CommandInput,
   type ReplyInput,
   type SandboxAgentDeps,
 } from './agent.js';
+export { formatCommandResult } from './command.js';
 export {
   GroupHistories,
   HISTORY_TTL_MS,
@@ -74,6 +76,7 @@ export {
   isLinkCodeCommand,
   isLoginCommand,
   leavers,
+  type ChatAgent,
   type DirectTurn,
   type PrivateTurn,
   type ChatSandboxDeps,

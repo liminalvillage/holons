@@ -25,6 +25,7 @@
 
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
+import { b64url, domainKey, fromB64url, timingSafeEqual } from './mac.js';
 
 const enc = new TextEncoder();
 const DOMAIN = 'holons-media-url-v1';
@@ -50,24 +51,6 @@ export interface MediaGrant {
   key: string;
 }
 
-function b64url(bytes: Uint8Array): string {
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromB64url(s: string): Uint8Array {
-  const pad = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
-  return Uint8Array.from(atob(pad), (c) => c.charCodeAt(0));
-}
-
-function equal(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
-}
-
 const SUB_RE = /^[A-Za-z0-9_-]{22}$/;
 const SIG_RE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -77,8 +60,7 @@ export function mediaSubjectTag(subject: string): string {
 }
 
 function grantKey(secret: string, sub: string, exp: number): Uint8Array {
-  const root = hmac(sha256, enc.encode(secret), enc.encode(DOMAIN));
-  return hmac(sha256, root, enc.encode(`grant\n${sub}\n${exp}`));
+  return hmac(sha256, domainKey(secret, DOMAIN), enc.encode(`grant\n${sub}\n${exp}`));
 }
 
 /** Server: a grant for a verified session's subject. */
@@ -145,5 +127,5 @@ export function verifyMediaUrl(url: URL, opts: { secret: string; now?: number })
   const exp = Number(expRaw);
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   if (exp <= now || exp > now + MEDIA_GRANT_TTL_S) return false;
-  return equal(sig, signature(grantKey(opts.secret, sub, exp), url.pathname, id, sub, exp));
+  return timingSafeEqual(sig, signature(grantKey(opts.secret, sub, exp), url.pathname, id, sub, exp));
 }

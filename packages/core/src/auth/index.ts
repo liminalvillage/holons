@@ -33,15 +33,6 @@ export interface AuthIdentity {
   label?: string;
 }
 
-/**
- * Holon id: a Telegram user keeps their numeric id (pre-existing data);
- * every other identity — email, OIDC, chat apps and key-based — is its
- * pubkey hex.
- */
-export function holonIdForIdentity(identity: AuthIdentity): string {
-  return identity.provider === 'telegram' && identity.subject ? identity.subject : identity.pubkey;
-}
-
 export {
   IDENTITY_DERIVATION_PREFIX,
   IDENTITY_PROVIDER_CONTEXT,
@@ -168,6 +159,7 @@ export {
   type MagicLinkPayload,
   type MagicLinkVerdict,
 } from './magic-link.js';
+export { NATIVE_CHALLENGE_RE } from './mac.js';
 
 export {
   MEDIA_GRANT_TTL_S,

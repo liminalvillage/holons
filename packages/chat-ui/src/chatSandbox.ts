@@ -7,6 +7,10 @@
  *
  * - commands: /help, /holon, /link <holon id>, /linkcode [me|code], /create
  *   (rules: `@holons/core/sandbox`)
+ * - typed tool commands (`/task Fix the gate`, any tool by name): run at
+ *   once through the agent's sandboxed tools, no model, free of premium;
+ *   an unknown command is answered, never guessed at (grammar:
+ *   `@holons/core/sandbox` command.ts)
  * - link codes, one mechanism for groups and people (`@holons/core/sandbox`
  *   linkCode): `/linkcode` in a group gives a code that binds a group on
  *   another app to this group's holon; `/linkcode me` (or `/linkcode` in a
@@ -46,6 +50,8 @@ import {
   autoFoundDecision,
   canIssueLinkCode,
   canLinkHolon,
+  commandName,
+  splitCommand,
   foundedSince,
   holonNameForChat,
   issueLinkCode,
@@ -69,6 +75,7 @@ import {
   WORDLESS_REPLY_TEXT,
   type InboundAudio,
   type InboundDocument,
+  type CommandInput,
   type InboundPicture,
   type QuotedContext,
   type ReplyInput,
@@ -88,6 +95,20 @@ export interface KnownChat {
   participants: ChatParticipant[];
 }
 
+/**
+ * The agent a sandbox talks to: plain-language turns, and (when it has
+ * them) typed tool commands run without the model (`SandboxAgent`).
+ */
+export interface ChatAgent {
+  reply(input: ReplyInput): Promise<ChatReply>;
+  /** Run `/<tool or alias> …` directly; null when it names no tool here. */
+  command?(input: CommandInput): Promise<ChatReply | null>;
+  /** Whether `/<name>` is one of its tool commands. */
+  knowsCommand?(name: string): boolean;
+  /** The tool commands, for /help. */
+  commandHelp?(isAdmin: boolean): string;
+}
+
 export interface ChatSandboxDeps {
   /** Transport id in binding records ('whatsapp', 'signal'). */
   provider: string;
@@ -102,7 +123,7 @@ export interface ChatSandboxDeps {
   bindings: ChatBindingStore;
   histories: GroupHistories;
   membership: MembershipSync;
-  agent: { reply(input: ReplyInput): Promise<ChatReply> };
+  agent: ChatAgent;
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   /**
@@ -204,13 +225,16 @@ export function privateChatId(
 
 /**
  * An operator's command in a private chat (`groups`, `create 2`,
- * `link 2 <holon>`, `premium 2 30`, or anything with a slash): everything
- * else an operator writes is plain words for the assistant, like anyone's.
+ * `link 2 <holon>`, `premium 2 30`, the same with a slash, or `/admin`):
+ * everything else an operator writes is plain words for the assistant or a
+ * tool command, like anyone's.
  */
 export function isOperatorCommand(text: string): boolean {
   const t = String(text ?? '').trim();
   return (
-    /^[/!]\w/.test(t) ||
+    /^[/!](admin|groups|holons|list|premium|unpremium|create|link)\b/i.test(
+      t
+    ) ||
     /^(groups|holons|list)$/i.test(t) ||
     /^(premium|unpremium)\s+\d+(\s+\S+)?$/i.test(t) ||
     /^create\s+\d+$/i.test(t) ||
@@ -364,8 +388,32 @@ export class ChatSandbox {
   }
 
   /**
-   * Handle a group message. Returns what to answer, or null to stay silent.
+   * Whether a message is a command this bot runs: one the sandbox answers
+   * (/help, /link …) or a tool command (/task …). Transports count it as
+   * addressed to the bot, mention or not — a typed command is for the bot.
    */
+  isCommand(text: string): boolean {
+    const name = commandName(text);
+    if (!name) return false;
+    return (
+      this.commands.has(name) || Boolean(this.deps.agent.knowsCommand?.(name))
+    );
+  }
+
+  /** What an unknown command gets: no guessing by the assistant. */
+  private unknownCommand(name: string): string {
+    return `I do not know /${name}. Send ${this.b('/help')} for the commands.`;
+  }
+
+  /** /help in a private chat: the tool commands on the personal holon. */
+  privateHelp(): string {
+    const tools = this.deps.agent.commandHelp?.(true);
+    return (
+      'I am your Holons assistant: write in plain words and I act on your personal holon.' +
+      (tools ? `\n${tools}` : '')
+    );
+  }
+
   /**
    * A group message that did not address the bot: kept briefly so a later
    * mention can be read against it. Commands are not conversation.
@@ -415,6 +463,9 @@ export class ChatSandbox {
     return senderIds.some(id => wait.ids.includes(id));
   }
 
+  /**
+   * Handle a group message. Returns what to answer, or null to stay silent.
+   */
   async handleGroupMessage(turn: GroupTurn): Promise<ChatReply | null> {
     this.awaiting.delete(turn.chatId);
     const reply = await this.groupTurn(turn);
@@ -500,6 +551,20 @@ export class ChatSandbox {
         'I could not open your personal holon just now. Try again in a minute.'
       );
     const chatId = privateChatId(turn.participant);
+    const actor = this.actorOf(turn, true);
+    const name = commandName(turn.text);
+    if (name && this.deps.agent.command) {
+      if (name === 'help' || name === 'start')
+        return textReply(this.privateHelp());
+      return this.toolCommand(name, {
+        chatId,
+        holonId,
+        holonName: 'your personal holon',
+        actor,
+        text: turn.text,
+        pictures: await turn.pictures?.(),
+      });
+    }
     const said = await this.whatWasSaid(turn, false);
     if ('reply' in said) return said.reply;
     const { text, audio, pictures, documents } = said;
@@ -507,11 +572,7 @@ export class ChatSandbox {
       chatId,
       holonId,
       holonName: 'your personal holon',
-      actor: {
-        id: this.deps.membership.memberKey(turn.participant),
-        name: turn.participant.name ?? turn.senderName ?? undefined,
-        isAdmin: true,
-      },
+      actor,
       text,
       ...(pictures.length ? { pictures } : {}),
       ...(documents.length ? { documents } : {}),
@@ -595,14 +656,12 @@ export class ChatSandbox {
   }
 
   private async groupTurn(turn: GroupTurn): Promise<ChatReply | null> {
-    const command = /^[/!](\w+)\s*(.*)$/s.exec(turn.text);
+    const command = splitCommand(turn.text);
     if (command) {
-      const out = await this.command(
-        turn,
-        command[1].toLowerCase(),
-        command[2].trim()
-      );
-      if (out !== null) return textReply(out);
+      const own = this.commands.get(command.name);
+      if (own) return textReply(await own(turn, command.rest));
+      if (this.deps.agent.command)
+        return this.groupToolCommand(turn, command.name);
     }
 
     const binding = await this.ensureBinding(
@@ -639,16 +698,11 @@ export class ChatSandbox {
     if ('reply' in said) return said.reply;
     const { text, audio, pictures, documents } = said;
 
-    const actor: SandboxActor = {
-      id: this.deps.membership.memberKey(turn.participant),
-      name: turn.participant.name ?? turn.senderName ?? undefined,
-      isAdmin: Boolean(turn.participant.admin),
-    };
     return this.deps.agent.reply({
       chatId: turn.chatId,
       holonId: binding.holonId,
       holonName: binding.chatName,
-      actor,
+      actor: this.actorOf(turn, Boolean(turn.participant.admin)),
       text,
       ...(pictures.length ? { pictures } : {}),
       ...(documents.length ? { documents } : {}),
@@ -667,45 +721,113 @@ export class ChatSandbox {
     });
   }
 
-  /** A command's answer, or null when the text is not a command we own. */
-  private async command(
-    turn: GroupTurn,
-    name: string,
-    arg: string
-  ): Promise<string | null> {
-    if (name === 'help' || name === 'start') return this.groupHelp();
-    if (name === 'holon') {
-      const binding = await this.deps.bindings.get(turn.chatId);
-      return binding
-        ? `This group is bound to holon ${this.b(binding.holonId)}${binding.mode === 'created' ? ' (founded for this group)' : ' (linked)'}.`
-        : 'This group is not bound to a holon yet.';
-    }
-    if (name === 'link') return this.link(turn, arg);
-    if (name === 'premium') {
-      const binding = await this.deps.bindings.get(turn.chatId);
-      if (!binding) return this.unboundText();
-      if (!this.deps.premium)
-        return 'AI premium is not required here: mention me and ask in plain words.';
-      return this.deps.premium.describe(binding.holonId);
-    }
-    if (name === 'linkcode') {
-      if (!arg) return this.issueGroupCode(turn);
-      if (/^me$/i.test(arg))
-        return this.issuePersonCode(turn.participant, { inGroup: true });
-      return this.redeemInGroup(turn, arg);
-    }
-    if (name === 'create') {
-      if (!turn.isOperator)
-        return 'Only the bot operator can found a holon for a group.';
-      const current = await this.deps.bindings.get(turn.chatId);
-      if (current)
-        return `This group is already bound to holon ${this.b(current.holonId)}.`;
-      const binding = await this.found(turn.chatId, turn.chatName);
-      this.syncOnce(binding, turn.participants);
-      return `Founded holon ${this.b(binding.holonId)} for this group.`;
-    }
-    return null;
+  /** The person behind a message, as the agent's tools see them. */
+  private actorOf(
+    turn: Pick<GroupTurn, 'participant' | 'senderName'>,
+    isAdmin: boolean
+  ): SandboxActor {
+    return {
+      id: this.deps.membership.memberKey(turn.participant),
+      name: turn.participant.name ?? turn.senderName ?? undefined,
+      isAdmin,
+    };
   }
+
+  /**
+   * A typed tool command (`/task Fix the gate`), run at once with no model in
+   * between: unknown commands are answered, never guessed at.
+   */
+  private async toolCommand(
+    name: string,
+    input: CommandInput
+  ): Promise<ChatReply> {
+    const reply = await this.deps.agent.command?.(input);
+    return reply ?? textReply(this.unknownCommand(name));
+  }
+
+  /** A tool command in a group: on the group's holon, free of AI premium. */
+  private async groupToolCommand(
+    turn: GroupTurn,
+    name: string
+  ): Promise<ChatReply> {
+    const binding = await this.ensureBinding(
+      turn.chatId,
+      turn.chatName,
+      turn.participants
+    );
+    if (!binding) return textReply(this.unboundText());
+    this.syncOnce(binding, turn.participants);
+    return this.toolCommand(name, {
+      chatId: turn.chatId,
+      holonId: binding.holonId,
+      holonName: binding.chatName,
+      actor: this.actorOf(turn, Boolean(turn.participant.admin)),
+      text: turn.text,
+      pictures: await turn.pictures?.(),
+      stillMember: turn.stillMember,
+    });
+  }
+
+  private helpInGroup(turn: GroupTurn): string {
+    const tools = this.deps.agent.commandHelp?.(
+      Boolean(turn.participant.admin)
+    );
+    return tools ? `${this.groupHelp()}\n${tools}` : this.groupHelp();
+  }
+
+  /**
+   * The commands the sandbox answers itself in groups. `isCommand` and the
+   * dispatch both read this table; anything else is a tool command.
+   */
+  private readonly commands = new Map<
+    string,
+    (turn: GroupTurn, arg: string) => string | Promise<string>
+  >([
+    ['help', turn => this.helpInGroup(turn)],
+    ['start', turn => this.helpInGroup(turn)],
+    [
+      'holon',
+      async turn => {
+        const binding = await this.deps.bindings.get(turn.chatId);
+        return binding
+          ? `This group is bound to holon ${this.b(binding.holonId)}${binding.mode === 'created' ? ' (founded for this group)' : ' (linked)'}.`
+          : 'This group is not bound to a holon yet.';
+      },
+    ],
+    ['link', (turn, arg) => this.link(turn, arg)],
+    [
+      'premium',
+      async turn => {
+        const binding = await this.deps.bindings.get(turn.chatId);
+        if (!binding) return this.unboundText();
+        if (!this.deps.premium)
+          return 'AI premium is not required here: mention me and ask in plain words.';
+        return this.deps.premium.describe(binding.holonId);
+      },
+    ],
+    [
+      'linkcode',
+      (turn, arg) => {
+        if (!arg) return this.issueGroupCode(turn);
+        if (/^me$/i.test(arg))
+          return this.issuePersonCode(turn.participant, { inGroup: true });
+        return this.redeemInGroup(turn, arg);
+      },
+    ],
+    [
+      'create',
+      async turn => {
+        if (!turn.isOperator)
+          return 'Only the bot operator can found a holon for a group.';
+        const current = await this.deps.bindings.get(turn.chatId);
+        if (current)
+          return `This group is already bound to holon ${this.b(current.holonId)}.`;
+        const binding = await this.found(turn.chatId, turn.chatName);
+        this.syncOnce(binding, turn.participants);
+        return `Founded holon ${this.b(binding.holonId)} for this group.`;
+      },
+    ],
+  ]);
 
   private async link(turn: GroupTurn, holonId: string): Promise<string> {
     const current = await this.deps.bindings.get(turn.chatId);

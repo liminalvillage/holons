@@ -36,6 +36,7 @@ import {
   shouldRespondInGroup,
   textReply,
   viewable,
+  type ChatAgent,
   type ChatBindingStore,
   type ChatReply,
   type GroupHistories,
@@ -48,7 +49,6 @@ import {
   type MembershipSync,
   type QuotedContext,
   type PremiumGate,
-  type ReplyInput,
   type Transcriber,
   type HeardInChat,
 } from '@holons/chat-ui';
@@ -155,7 +155,8 @@ export interface WhatsAppUIDeps {
   directory: GroupDirectory;
   histories: GroupHistories;
   membership: MembershipSync;
-  agent: { reply(input: ReplyInput): Promise<ChatReply> };
+  /** Plain-language turns, and typed tool commands (/task …) without the model. */
+  agent: ChatAgent;
   /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
   premium?: PremiumGate;
   /** A loaded extension that listens to group chats (`ToolSource.observe`). */
@@ -308,8 +309,10 @@ export class WhatsAppUI {
   ): Promise<void> {
     const ctx = contextInfoOf(msg.message);
     const botIds = this.botIds();
+    // A typed command (/task …) is for the bot, mentioned or not.
     const addressed =
       isAddressedToBot(ctx, { ids: botIds }) ||
+      this.sandbox.isCommand(extractText(msg.message)) ||
       this.sandbox.expectsAnswer(
         jid,
         idsOf(msg.key.participant, msg.key.participantAlt)

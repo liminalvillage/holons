@@ -11,6 +11,7 @@
 // can read them.
 
 import { redirect, error } from "@sveltejs/kit";
+import { safeReturnTo } from "@holons/core/auth";
 import type { RequestHandler } from "./$types";
 import {
   NATIVE_LOGIN_COOKIE,
@@ -48,15 +49,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   cookies.set("tg_oidc_state", state, opts);
   // Where to return the user after the canonical callback completes: this
   // origin plus the path login started on. Only a same-origin relative path
-  // is accepted — a leading "/" but not "//" (protocol-relative) or a
-  // backslash — so the cookie can never become an open redirect.
-  const returnTo = url.searchParams.get("returnTo") ?? "";
-  const path =
-    returnTo.startsWith("/") &&
-    !returnTo.startsWith("//") &&
-    !returnTo.includes("\\")
-      ? returnTo
-      : "/";
+  // is kept (core `safeReturnTo`), so the cookie can never become an open
+  // redirect.
+  const path = safeReturnTo(url.searchParams.get("returnTo")) ?? "/";
   cookies.set("tg_oidc_return", url.origin + path, opts);
   // Started by the native app in the system browser (`?native=<challenge>`):
   // the callback hands the session back to the app instead of this browser.

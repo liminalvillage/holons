@@ -61,6 +61,15 @@ export async function authorizeSessionClient(
 }
 
 /**
+ * Whether `authorizeSessionClient` failed because the request was refused (a
+ * 400 the person may read) rather than because the signer could not be
+ * reached. Told by the message: the signer's errors carry no code.
+ */
+export function isSignerRefusal(message: string): boolean {
+  return /clientPubkey|own key|suspended|another subject/.test(message);
+}
+
+/**
  * Logout: revoke this session's client (when the browser names it) or, for
  * logout-everywhere, every client of the subject. Best effort — the session
  * cookie is revoked regardless; an unreachable signer is logged.

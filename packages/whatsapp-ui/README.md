@@ -34,6 +34,29 @@ Rules enforced on every group message:
 4. The agent sees only sandbox-admitted tools; every call is re-checked, holon fields forced to the bound holon, any other holon refused.
 5. History is per group, in memory.
 
+### Typed commands
+
+A message that starts with `/` (or `!`) and names a tool runs that tool at
+once, without the assistant: no model call, so no AI premium, and an unknown
+command gets "I do not know /x" instead of a guess. It counts as addressed to
+the bot, mentioned or not. The words after the command fill the tool's first
+required text field; other fields go as `field=value` (quote several words:
+`description="before Sunday"`), or the whole input as a JSON object.
+
+    /task Fix the gate priority=2
+    /done abc123
+    /buy Olive oil
+    /tasks                       (the task board, as an image)
+    /task_update taskId=abc123 status=done
+
+Short names (`/task`, `/done`, `/buy`, `/need`, `/event`, `/find`, `/tasks`,
+`/calendar`, `/roles`…) are listed in `COMMAND_ALIASES` (`@holons/core/sandbox`);
+any sandboxed tool also runs by its own name. The call goes through the same
+sandbox as the assistant's (holon pinned, admin tools for group admins, the
+member re-checked before a write). `/help` lists them. In a private chat they
+run on the sender's personal holon; operators reach their console with
+`/admin` (or `groups`, `create <n>`, `link <n> <holon>`).
+
 ### Pictures
 
 - **Out:** the agent's answer is text plus images. The picture of the single record a reply is about (a task, an offer, an item fetched with one tool call) is attached automatically; the model can call `attach_picture` for specific ones (max 4) and `send_qr_code` for a link (e.g. the holon's dashboard). Only pictures that came back from this group's holon-scoped tools — or the member's own photo — can be attached. They are fetched **only** from `MEDIA_SERVERS` hosts (no redirects, 15 s timeout, 8 MB cap, must sniff as JPEG/PNG/WebP/GIF); anything else falls back to a link in the text. One picture with short text is one captioned image; otherwise text first, then pictures.

@@ -174,6 +174,15 @@ describe("returnDestination", () => {
       "http://localhost:5173/x?event=e",
     );
   });
+  it("returns to a page on the callback's own origin, any domain", () => {
+    const self = "https://app.holons.io";
+    expect(returnDestination("https://app.holons.io/liminal?t=1", self)).toBe(
+      "https://app.holons.io/liminal?t=1",
+    );
+    expect(returnDestination("https://app.holons.io/liminal")).toBe("/");
+    expect(returnDestination("http://app.holons.io/", self)).toBe("/");
+    expect(returnDestination("https://evil.example/", self)).toBe("/");
+  });
   it("falls back to the root for a foreign origin, garbage, or nothing", () => {
     expect(returnDestination("https://evil.example/liminal")).toBe("/");
     expect(returnDestination("http://hubs.network/")).toBe("/");

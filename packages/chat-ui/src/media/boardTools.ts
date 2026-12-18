@@ -54,6 +54,17 @@ export const BOARD_TOOLS: AgentTool[] = [
   },
 ];
 
+/** The boards need this tool: they are drawn from the holon's lenses. */
+export const LENS_READER = 'lens_get_all';
+
+/** The board tools a source can serve: none when it cannot read lenses. */
+export function boardToolsFor(tools: readonly { name: string }[]): AgentTool[] {
+  const names = new Set(tools.map(t => t.name));
+  return names.has(LENS_READER)
+    ? BOARD_TOOLS.filter(t => !names.has(t.name))
+    : [];
+}
+
 export function isBoardTool(name: string): boolean {
   return (
     name === SEND_TASK_BOARD || name === SEND_CALENDAR || name === SEND_ROLES
@@ -81,6 +92,18 @@ function clockOf(ctx: BoardContext): BoardClock {
     now: ctx.now?.() ?? new Date(),
     ...(ctx.timeZone ? { timeZone: ctx.timeZone } : {}),
   };
+}
+
+/** What the model is told about a board it sent. */
+function boardResult(summary: string): string {
+  return `Image attached to your reply (${summary}). Do not repeat the list in the text; one short line is enough.`;
+}
+
+/** The summary inside a board's result, for a reply no model words. */
+export function boardSummary(content: string): string | null {
+  return (
+    /^Image attached to your reply \((.+?)\)\. /.exec(content)?.[1] ?? null
+  );
 }
 
 /** Answer a board tool call: read, select (core), draw, attach. */
@@ -132,7 +155,7 @@ export async function runBoardTool(
       };
     return {
       id: call.id,
-      content: `Image attached to your reply (${summary}). Do not repeat the list in the text; one short line is enough.`,
+      content: boardResult(summary),
       isError: false,
     };
   } catch (err) {

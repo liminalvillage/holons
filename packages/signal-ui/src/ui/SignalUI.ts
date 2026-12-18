@@ -41,6 +41,7 @@ import {
   shouldRespondInGroup,
   textReply,
   viewable,
+  type ChatAgent,
   type ChatBindingStore,
   type ChatReply,
   type GroupHistories,
@@ -52,7 +53,6 @@ import {
   type MediaFetchOptions,
   type MembershipSync,
   type PremiumGate,
-  type ReplyInput,
   type Transcriber,
   type HeardInChat,
 } from '@holons/chat-ui';
@@ -111,7 +111,8 @@ export interface SignalUIDeps {
   personal?: ChatBindingStore;
   histories: GroupHistories;
   membership: MembershipSync;
-  agent: { reply(input: ReplyInput): Promise<ChatReply> };
+  /** Plain-language turns, and typed tool commands (/task …) without the model. */
+  agent: ChatAgent;
   /** AI premium (AI_PREMIUM); absent = every bound group gets the agent. */
   premium?: PremiumGate;
   /** A loaded extension that listens to group chats (`ToolSource.observe`). */
@@ -234,8 +235,10 @@ export class SignalUI {
     const photos = msg.attachments.filter(a => isImage(a) || isPdf(a));
     if (photos.length)
       this.recent.remember(groupId, msg.sourceUuid, msg.timestamp, photos);
+    // A typed command (/task …) is for the bot, mentioned or not.
     const addressed =
       isAddressedToBot(msg, this.bot()) ||
+      this.sandbox.isCommand(msg.text) ||
       this.sandbox.expectsAnswer(groupId, [msg.sourceUuid]);
     if (
       !shouldRespondInGroup({

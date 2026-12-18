@@ -9,14 +9,21 @@
 //                            bare key user (pubkey + provider), or a
 //                            WhatsApp / Signal sign-in: a key user whose
 //                            key is derived here, like Telegram's.
-// DELETE /api/auth/session — log out (clear the cookie).
+// DELETE /api/auth/session — log out: revoke this session (or, with
+//                            ?scope=all, every session of this person)
+//                            and clear the cookie.
 
 import { json } from "@sveltejs/kit";
 import { env } from "$env/dynamic/private";
 import { parseDevTelegramUser } from "@holons/core/auth";
-import { isNativeOrigin } from "@holons/auth-server";
+import {
+  isNativeOrigin,
+  revokeAllSessions,
+  revokeSession,
+} from "@holons/auth-server";
 import type { RequestHandler } from "./$types";
 import {
+  authContext,
   chatKeyFor,
   cookieDomain,
   SESSION_COOKIE,
@@ -91,6 +98,14 @@ export const GET: RequestHandler = async ({ url, cookies, request }) => {
 };
 
 export const DELETE: RequestHandler = async ({ url, cookies }) => {
+  const ctx = authContext();
+  const session = await readKioskSession(cookies.get(SESSION_COOKIE), ctx);
+  const everywhere = url.searchParams.get("scope") === "all";
+  // A cleared cookie alone leaves a copied token valid until it expires.
+  if (session)
+    await (everywhere
+      ? revokeAllSessions(session.identity, ctx.session)
+      : revokeSession(session, ctx.session));
   const domain = cookieDomain(url.hostname);
   cookies.delete(SESSION_COOKIE, { path: "/", ...(domain ? { domain } : {}) });
   // Hold the dev auto-login off until someone logs in for real, so "log out"

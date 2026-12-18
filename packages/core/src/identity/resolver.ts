@@ -287,13 +287,14 @@ export function createNameResolver(hs: ResolverHost, opts: NameResolverOptions =
       if (/^\d+$/.test(id)) return recordName(await personalRecord(id), format);
       return '';
     };
-    for (const id of people) {
-      const n = await fromUsers(id);
-      if (n) {
-        learned.set(id, n);
+    // Independent reads: ask for every person at once.
+    const names = await Promise.all(people.map(fromUsers));
+    people.forEach((id, i) => {
+      if (names[i]) {
+        learned.set(id, names[i]);
         left.delete(id);
       }
-    }
+    });
 
     // 3. Keys: the 31926 directory — a Telegram person behind the key, else the attested name.
     // Read for every key (cached), so `personOf` knows the person behind it.

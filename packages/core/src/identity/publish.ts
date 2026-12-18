@@ -60,22 +60,20 @@ export async function publishProfile(
 
   // The record as this holon knows it, so the kind 0 carries the WHOLE name
   // (an edit of the first name alone keeps the last name).
+  // The record and the published profile are independent reads: ask for both at once.
+  const [cur, profiles] = await Promise.all([
+    opts.holon ? Promise.resolve().then(() => hs.get(opts.holon!, 'users', me)).catch(() => null) : null,
+    fetchProfiles(hs, [me]),
+  ]);
   let record: Record<string, unknown> = { id: me };
-  if (opts.holon) {
-    try {
-      const cur = await hs.get(opts.holon, 'users', me);
-      if (cur && typeof cur === 'object' && !Array.isArray(cur)) record = { ...(cur as Record<string, unknown>) };
-    } catch {
-      /* no record yet */
-    }
-  }
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) record = { ...(cur as Record<string, unknown>) };
   for (const [k, v] of Object.entries(clean)) {
     if (v === '') delete record[k];
     else record[k] = v;
   }
   record.id = me;
 
-  const existing = (await fetchProfiles(hs, [me])).get(me)?.raw ?? {};
+  const existing = profiles.get(me)?.raw ?? {};
   const content = profileContent(record as never);
   // `name` is the handle: touched only when the handle was edited, or set
   // when the profile has none yet. `display_name` follows a name edit.

@@ -15,7 +15,6 @@ import {
   buildAuthEventTemplate,
   signAuthEvent,
   verifyAuthEvent,
-  holonIdForIdentity,
   NIP98_KIND,
   CHAT_SURFACES,
   chatMemberSubject,
@@ -129,13 +128,6 @@ describe('chat member keys (custody)', () => {
   it('refuses an unknown surface or an empty id', () => {
     expect(() => chatMemberSubject('telegram' as ChatSurface, '42')).toThrow(/surface/);
     expect(() => chatMemberSubject('signal', ' ')).toThrow(/member id/);
-  });
-});
-
-describe('holonIdForIdentity', () => {
-  it('uses the Telegram id for Telegram and the pubkey otherwise', () => {
-    expect(holonIdForIdentity({ provider: 'telegram', pubkey: 'ab', subject: '42' })).toBe('42');
-    expect(holonIdForIdentity({ provider: 'ethereum', pubkey: 'ab', subject: '0x1' })).toBe('ab');
   });
 });
 

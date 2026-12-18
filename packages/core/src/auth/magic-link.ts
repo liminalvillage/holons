@@ -15,8 +15,7 @@
 // conservative (trim + lowercase) — dots and +tags are NOT stripped, because
 // what they mean is provider-specific.
 
-import { hmac } from '@noble/hashes/hmac';
-import { sha256 } from '@noble/hashes/sha256';
+import { NATIVE_CHALLENGE_RE, b64url, domainMac, fromB64url, timingSafeEqual } from './mac.js';
 // Email is the notifications domain's seam: one EmailTransport for magic
 // links, invites and notifications alike.
 import type { EmailMessage, EmailTransport } from '../notifications/email.js';
@@ -61,32 +60,7 @@ export interface MagicLinkPayload {
   chal?: string;
 }
 
-/** A native app's challenge: b64url(sha256(verifier)), 43 characters. */
-const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
-
-function b64url(bytes: Uint8Array): string {
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromB64url(s: string): Uint8Array {
-  const pad = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
-  const bin = atob(pad);
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-}
-
-function sign(secret: string, body: string): Uint8Array {
-  const k = hmac(sha256, enc.encode(secret), enc.encode(DOMAIN));
-  return hmac(sha256, k, enc.encode(`${DOMAIN}.${body}`));
-}
-
-function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
-  return d === 0;
-}
+const sign = (secret: string, body: string): Uint8Array => domainMac(secret, DOMAIN, body);
 
 function randomNonce(): string {
   const b = new Uint8Array(16);
@@ -132,7 +106,7 @@ export function createMagicLinkToken(opts: {
   const rt = safeReturnTo(opts.returnTo);
   if (rt) payload.rt = rt;
   if (opts.nativeChallenge !== undefined) {
-    if (!CHALLENGE_RE.test(opts.nativeChallenge)) throw new Error('createMagicLinkToken: malformed native challenge');
+    if (!NATIVE_CHALLENGE_RE.test(opts.nativeChallenge)) throw new Error('createMagicLinkToken: malformed native challenge');
     payload.chal = opts.nativeChallenge;
   }
   const body = b64url(enc.encode(JSON.stringify(payload)));
@@ -154,7 +128,7 @@ export function verifyMagicLinkToken(token: unknown, opts: { secret: string; now
   } catch {
     return { ok: false, reason: 'malformed' };
   }
-  if (!opts.secret || !equalBytes(mac, sign(opts.secret, parts[0]))) return { ok: false, reason: 'bad-signature' };
+  if (!opts.secret || !timingSafeEqual(mac, sign(opts.secret, parts[0]))) return { ok: false, reason: 'bad-signature' };
   let payload: MagicLinkPayload;
   try {
     payload = JSON.parse(dec.decode(fromB64url(parts[0])));
@@ -166,7 +140,7 @@ export function verifyMagicLinkToken(token: unknown, opts: { secret: string; now
     !normalizeEmail(payload.email) ||
     typeof payload.exp !== 'number' ||
     !payload.nonce ||
-    (payload.chal !== undefined && !(typeof payload.chal === 'string' && CHALLENGE_RE.test(payload.chal)))
+    (payload.chal !== undefined && !(typeof payload.chal === 'string' && NATIVE_CHALLENGE_RE.test(payload.chal)))
   ) {
     return { ok: false, reason: 'malformed' };
   }

@@ -257,15 +257,19 @@ export async function chatKeyFor(
 
 /**
  * Whether `origin` is a safe place to redirect the user back to after login
- * (prevents the return cookie from being used as an open redirect): any
- * hubs.network host over https, or localhost in dev.
+ * (prevents the return cookie from being used as an open redirect): the
+ * callback's own origin (`self` — a deploy on any domain, e.g. app.holons.io,
+ * running its own callback), any hubs.network host over https, or localhost
+ * in dev.
  */
 export function isAllowedReturnOrigin(
   origin: string | undefined | null,
+  self?: string,
 ): boolean {
   if (!origin) return false;
   try {
     const u = new URL(origin);
+    if (self && u.origin === new URL(self).origin) return true;
     const h = u.hostname;
     const isHub = h === "hubs.network" || h.endsWith(".hubs.network");
     const isLocal = h === "localhost" || h === "127.0.0.1";
@@ -281,8 +285,11 @@ export function isAllowedReturnOrigin(
  * survives the round-trip) when its origin is allowed, else this host's root.
  * A bare origin normalises to `origin/`.
  */
-export function returnDestination(returnTo: string | undefined | null): string {
-  if (!isAllowedReturnOrigin(returnTo)) return "/";
+export function returnDestination(
+  returnTo: string | undefined | null,
+  self?: string,
+): string {
+  if (!isAllowedReturnOrigin(returnTo, self)) return "/";
   try {
     return new URL(returnTo as string).href;
   } catch {

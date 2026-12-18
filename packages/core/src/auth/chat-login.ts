@@ -43,6 +43,7 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { generateLinkCode, LINK_CODES_NAMESPACE, normalizeLinkCode, type LinkCodeDB } from '../sandbox/linkCode.js';
 import { CHAT_SURFACES, type ChatSurface, type KeyCustody } from './custody.js';
 import { safeReturnTo } from './magic-link.js';
+import { NATIVE_CHALLENGE_RE, b64url, domainMac, fromB64url, timingSafeEqual } from './mac.js';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -60,8 +61,6 @@ const ID_DOMAIN = 'holons-chat-login';
 const TICKET_DOMAIN = 'holons-chat-login-ticket-v1';
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX = /^[0-9a-f]+$/;
-/** A native app's challenge: b64url(sha256(verifier)), 43 characters. */
-const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** Whether a value names a chat app people can sign in with. */
 export function isChatSurface(v: unknown): v is ChatSurface {
@@ -136,28 +135,7 @@ export interface ChatLoginTicket {
   chal?: string;
 }
 
-function b64url(bytes: Uint8Array): string {
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromB64url(s: string): Uint8Array {
-  const pad = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
-  return Uint8Array.from(atob(pad), (c) => c.charCodeAt(0));
-}
-
-function ticketMac(secret: string, body: string): Uint8Array {
-  const k = hmac(sha256, enc.encode(secret), enc.encode(TICKET_DOMAIN));
-  return hmac(sha256, k, enc.encode(`${TICKET_DOMAIN}.${body}`));
-}
-
-function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
-  return d === 0;
-}
+const ticketMac = (secret: string, body: string): Uint8Array => domainMac(secret, TICKET_DOMAIN, body);
 
 /**
  * Start a chat sign-in: a new code, and the ticket for the browser that
@@ -187,7 +165,7 @@ export function startChatLogin(opts: {
   const rt = safeReturnTo(opts.returnTo);
   if (rt) payload.rt = rt;
   if (opts.nativeChallenge !== undefined) {
-    if (!CHALLENGE_RE.test(opts.nativeChallenge)) throw new Error('startChatLogin: malformed native challenge');
+    if (!NATIVE_CHALLENGE_RE.test(opts.nativeChallenge)) throw new Error('startChatLogin: malformed native challenge');
     payload.chal = opts.nativeChallenge;
   }
   const body = b64url(enc.encode(JSON.stringify(payload)));
@@ -212,7 +190,7 @@ export function verifyChatLoginTicket(
   } catch {
     return { ok: false, reason: 'malformed' };
   }
-  if (!opts.secret || !equalBytes(mac, ticketMac(opts.secret, parts[0]))) return { ok: false, reason: 'bad-signature' };
+  if (!opts.secret || !timingSafeEqual(mac, ticketMac(opts.secret, parts[0]))) return { ok: false, reason: 'bad-signature' };
   let t: ChatLoginTicket;
   try {
     t = JSON.parse(dec.decode(fromB64url(parts[0])));

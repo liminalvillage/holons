@@ -26,6 +26,11 @@ current member (roster cached; one forced refresh before refusing); tools
 pinned to the bound holon; history per group, in memory. Direct messages are
 ignored unless the sender's number or ACI is in `SIGNAL_ADMINS`.
 
+Typed commands (`/task Fix the gate`, `/done <id>`, `/tasks`, any tool by its
+own name with `field=value`) run the tool at once, without the assistant, and
+count as addressed without a mention — see "Typed commands" in
+`@holons/whatsapp-ui`'s README; both bots share them through `ChatSandbox`.
+
 Replies quote the request; text and pictures (max 4) travel in one Signal
 message. Photos attached to a request are hosted on Blossom and handed to the
 agent. Voice notes (AAC) are transcribed with Whisper when `SIGNAL_STT=openai`.

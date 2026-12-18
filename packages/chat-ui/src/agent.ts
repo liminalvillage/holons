@@ -22,8 +22,17 @@ import {
   type LLMProvider,
   type PromptImage,
 } from '@holons/ai-ui';
-import type { ChatReply } from './media/reply.js';
+import { textReply, type ChatReply } from './media/reply.js';
 import { questKind } from '@holons/core/tasks';
+import {
+  commandList,
+  commandUsage,
+  parseToolCommand,
+  resolveCommandTool,
+  sandboxTools,
+} from '@holons/core/sandbox';
+import { formatCommandResult } from './command.js';
+import { boardToolsFor } from './media/boardTools.js';
 import { TurnMedia } from './media/turnMedia.js';
 import { MAX_VISION_IMAGES } from './media/vision.js';
 import { resolveReplyImage, type MediaFetchOptions } from './media/resolve.js';
@@ -162,6 +171,19 @@ export interface ReplyInput {
   linkCode?: (scope: 'person' | 'group') => Promise<string>;
 }
 
+/** A typed command: who, where, and the words (`/task Fix the gate`). */
+export type CommandInput = Pick<
+  ReplyInput,
+  | 'chatId'
+  | 'holonId'
+  | 'holonName'
+  | 'actor'
+  | 'text'
+  | 'pictures'
+  | 'stillMember'
+  | 'linkCode'
+>;
+
 export interface SandboxAgentDeps {
   source: ToolSource;
   histories: GroupHistories;
@@ -264,13 +286,9 @@ export class SandboxAgent {
     return lines.join('\n');
   }
 
-  async reply(input: ReplyInput): Promise<ChatReply> {
-    const media = new TurnMedia({
-      autoAttach: this.deps.autoAttachPictures ?? true,
-    });
-    for (const p of input.pictures ?? [])
-      if ('url' in p) media.addInbound(p.url);
-    const session = createSandboxSession({
+  /** One turn's sandboxed tools, for the model or for a typed command. */
+  private session(input: CommandInput, media: TurnMedia) {
+    return createSandboxSession({
       source: this.deps.source,
       holonId: input.holonId,
       actor: input.actor,
@@ -293,6 +311,97 @@ export class SandboxAgent {
       onToolCall: (name, outcome) =>
         this.deps.log?.debug('tool', { name, outcome }),
     });
+  }
+
+  /** The tools a command may name (denied tools never; admin tools for admins). */
+  private commandTools(isAdmin = true) {
+    const offered = this.deps.source.tools;
+    const tools = sandboxTools(offered, { isAdmin });
+    return (this.deps.boards ?? true)
+      ? [...tools, ...boardToolsFor(offered)]
+      : tools;
+  }
+
+  /** Whether `/<name>` is a tool command here (a tool's name or an alias). */
+  knowsCommand(name: string): boolean {
+    return resolveCommandTool(name, this.commandTools()) !== null;
+  }
+
+  /** The tool commands, one usage line each, for a help text. */
+  commandHelp(isAdmin: boolean): string {
+    const tools = this.commandTools(isAdmin);
+    const lines = commandList(tools).map(({ name, tool }) =>
+      commandUsage(tools.find(t => t.name === tool)!, name)
+    );
+    return (
+      'Typed commands run at once, without the assistant:\n' +
+      lines.join('\n') +
+      '\nAny tool also runs by its own name (/task_update taskId=… status=…); ' +
+      'free text fills the first required field, the rest as field=value.'
+    );
+  }
+
+  /**
+   * A typed command (`/task Fix the gate`): parsed against the sandboxed
+   * tools and dispatched through the same scoped session as the model's
+   * calls — no model involved. Null when the text names no tool here.
+   */
+  async command(input: CommandInput): Promise<ChatReply | null> {
+    const media = new TurnMedia({
+      autoAttach: this.deps.autoAttachPictures ?? true,
+    });
+    const photo = (input.pictures ?? []).find(
+      (p): p is Extract<InboundPicture, { url: string }> => 'url' in p
+    );
+    if (photo) media.addInbound(photo.url);
+    const session = this.session(input, media);
+    const parsed = parseToolCommand(input.text, session.tools);
+    if (!parsed) return null;
+    if (parsed.kind === 'unknown') {
+      if (!input.actor.isAdmin && this.knowsCommand(parsed.name))
+        return textReply(`Only group admins can use /${parsed.name}.`);
+      return null;
+    }
+    if (parsed.kind === 'invalid') return textReply(parsed.message);
+    const tool = session.tools.find(t => t.name === parsed.tool);
+    const props = (tool?.inputSchema.properties ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const callInput = { ...parsed.input };
+    if (photo && 'picture' in props && callInput.picture === undefined)
+      callInput.picture = photo.url;
+    const res = await session.dispatch({
+      id: 'command',
+      name: parsed.tool,
+      input: callInput,
+    });
+    const cardOf =
+      !res.isError && (this.deps.boards ?? true) && !media.hasChosen()
+        ? await this.attachCard(media, session.language)
+        : null;
+    const images = media.images();
+    const text = formatCommandResult(
+      parsed.name,
+      res.content,
+      Boolean(res.isError),
+      images.length > 0
+    );
+    this.deps.histories.record(input.chatId, input.text, text);
+    this.deps.log?.info('Command', {
+      tool: parsed.tool,
+      ok: !res.isError,
+    });
+    return { text, images, ...(cardOf ? { cardOf } : {}) };
+  }
+
+  async reply(input: ReplyInput): Promise<ChatReply> {
+    const media = new TurnMedia({
+      autoAttach: this.deps.autoAttachPictures ?? true,
+    });
+    for (const p of input.pictures ?? [])
+      if ('url' in p) media.addInbound(p.url);
+    const session = this.session(input, media);
     const provider = this.provider();
     const history = this.deps.histories.get(input.chatId);
     const preamble = this.preamble(input);

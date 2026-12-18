@@ -381,6 +381,17 @@ describe('OAuth state at rest', () => {
     expect(() => fileStore(dir, stateKey('the wrong secret entirely'))).toThrow(/HOLONS_MCP_STATE_KEY/);
   });
 
+  it('stores several tokens in one write', () => {
+    let writes = 0;
+    const s = new OAuthStore(() => void writes++);
+    s.putTokens({
+      a: { kind: 'access', grantId: 'g', expiresAt: 10 },
+      r: { kind: 'refresh', grantId: 'g', expiresAt: 10 },
+    });
+    expect(writes).toBe(1);
+    expect([s.getToken('a')?.kind, s.getToken('r')?.kind]).toEqual(['access', 'refresh']);
+  });
+
   it('sweeps expired grants with their tokens', () => {
     const s = new OAuthStore();
     s.putGrant({ id: 'old', clientId: 'c', pubkey: user.pubkey, signerPubkey, relays: RELAYS, clientSecretKey: 'cd'.repeat(32), scopes: ['holons'], createdAt: 1, expiresAt: 10 });

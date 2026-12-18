@@ -396,7 +396,8 @@ describe('private chats', () => {
   it('operator commands are only the console verbs', () => {
     for (const c of [
       'groups',
-      '/help',
+      '/admin',
+      '/groups',
       'create 2',
       'link 2 holon_x',
       'premium 1 30',
@@ -407,6 +408,9 @@ describe('private chats', () => {
       'link the gate to the fence',
       'list my tasks',
       'hi',
+      // Slash commands are tool commands now, except the console verbs.
+      '/help',
+      '/task Fix the gate',
     ])
       expect(isOperatorCommand(c)).toBe(false);
   });

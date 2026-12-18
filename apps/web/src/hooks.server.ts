@@ -17,18 +17,27 @@ import {
   nativeCorsHeaders,
 } from "@holons/auth-server";
 
-/** Add the native apps' CORS headers to a response (none for browsers). */
-function withCors(response: Response, cors: Record<string, string>): Response {
-  if (!cors["Access-Control-Allow-Origin"]) return response;
+/** Set headers on a response, whether or not its own can be changed. */
+function withHeaders(
+  response: Response,
+  headers: Record<string, string>,
+): Response {
   try {
-    for (const [k, v] of Object.entries(cors)) response.headers.set(k, v);
+    for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);
     return response;
   } catch {
     // Immutable headers (a fetched/redirect Response): copy it.
     const copy = new Response(response.body, response);
-    for (const [k, v] of Object.entries(cors)) copy.headers.set(k, v);
+    for (const [k, v] of Object.entries(headers)) copy.headers.set(k, v);
     return copy;
   }
+}
+
+/** Add the native apps' CORS headers to a response (none for browsers). */
+function withCors(response: Response, cors: Record<string, string>): Response {
+  return cors["Access-Control-Allow-Origin"]
+    ? withHeaders(response, cors)
+    : response;
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
@@ -74,17 +83,10 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (path.startsWith("/mcp/")) {
     // Consent pages (/mcp/connect): never inside another site's frame, on
     // any host (netlify.toml covers Netlify; this covers adapter-node).
-    const response = await resolve(event);
-    try {
-      response.headers.set("X-Frame-Options", "DENY");
-      response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
-      return response;
-    } catch {
-      const copy = new Response(response.body, response);
-      copy.headers.set("X-Frame-Options", "DENY");
-      copy.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
-      return copy;
-    }
+    return withHeaders(await resolve(event), {
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "frame-ancestors 'none'",
+    });
   }
   return resolve(event);
 };

@@ -28,8 +28,11 @@ import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { InvalidGrantError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { parseBunkerUrl, SIGNER_DEFAULT_KINDS, type BunkerPointerLike } from '@holons/core/auth';
-import { remoteSignerFromBunker, remoteSignerFromNostrConnect, remoteSignerFromSecretKey } from '@holons/core/holosphere';
-import { OAuthStore, type Grant } from './store.js';
+import { remoteSignerFromBunker, remoteSignerFromNostrConnect } from '@holons/core/holosphere';
+import { pubkeyOf } from '@holons/core/nostr';
+import { escapeHtml as esc } from '@holons/core/notifications';
+import { OAuthStore, type Grant, type TokenRecord } from './store.js';
+import { SIGNER_TIMEOUT_MS, withTimeout } from './timeout.js';
 
 /** The one scope: act as the signed-in user in Holons. */
 export const HOLONS_SCOPE = 'holons';
@@ -117,18 +120,6 @@ const PENDING_TTL_S = 600;
 const MAX_PENDING = 200;
 /** …and how many one client address can hold. */
 const MAX_PENDING_PER_IP = 10;
-/** How long a signer gets to answer the bunker connect or the key proof. */
-const SIGNER_TIMEOUT_MS = 20_000;
-
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let t: ReturnType<typeof setTimeout>;
-  return Promise.race([
-    p.finally(() => clearTimeout(t)),
-    new Promise<never>((_, reject) => {
-      t = setTimeout(() => reject(new Error(`${what} did not answer in time`)), ms);
-    }),
-  ]);
-}
 const CODE_TTL_S = 120;
 const token = () => randomBytes(32).toString('base64url');
 
@@ -311,17 +302,20 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
       throw new InvalidGrantError('Unknown or expired refresh token');
     }
     // Rotate: the old refresh token is spent, and remembered as spent.
-    this.opts.store.putToken(refreshToken, { kind: 'spent', grantId: grant.id, expiresAt: grant.expiresAt });
-    return this.issue(grant);
+    return this.issue(grant, { [refreshToken]: { kind: 'spent', grantId: grant.id, expiresAt: grant.expiresAt } });
   }
 
-  private issue(grant: Grant): OAuthTokens {
+  /** New tokens for a grant, stored with `also` in one write. */
+  private issue(grant: Grant, also: Record<string, TokenRecord> = {}): OAuthTokens {
     const now = this.now();
     const access = token();
     const refresh = token();
     const accessExp = Math.min(now + this.accessTtlS, grant.expiresAt);
-    this.opts.store.putToken(access, { kind: 'access', grantId: grant.id, expiresAt: accessExp });
-    this.opts.store.putToken(refresh, { kind: 'refresh', grantId: grant.id, expiresAt: grant.expiresAt });
+    this.opts.store.putTokens({
+      ...also,
+      [access]: { kind: 'access', grantId: grant.id, expiresAt: accessExp },
+      [refresh]: { kind: 'refresh', grantId: grant.id, expiresAt: grant.expiresAt },
+    });
     return {
       access_token: access,
       token_type: 'bearer',
@@ -424,7 +418,7 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
       res.json({
         clientName: p.client.client_name ?? 'An MCP client',
         redirectHost: new URL(p.params.redirectUri).host,
-        clientPubkey: publicKeyOf(p.clientSecretKey),
+        clientPubkey: pubkeyOf(p.clientSecretKey),
       });
     });
 
@@ -472,12 +466,8 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
   }
 }
 
-const publicKeyOf = (sk: Uint8Array): string => remoteSignerFromSecretKey(sk).pubkey;
 const normRelay = (r: string): string => r.trim().replace(/\/+$/, '').toLowerCase();
 const bytesToHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
-
-const esc = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 function page(title: string, body: string, script = ''): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

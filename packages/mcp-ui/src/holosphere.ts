@@ -39,7 +39,6 @@ export function getSignerSecret(): string | null {
 
 export async function getHoloSphere(): Promise<any> {
   if (hs) return hs;
-  resolvedApp = resolveApp();
   // HOLOSPHERE_NSEC (nsec1… or hex) signs every write; without it a throwaway
   // key is generated here (rather than inside holosphere) so the standard-kind
   // projections are addressed to the same pubkey.
@@ -56,12 +55,11 @@ export async function getHoloSphere(): Promise<any> {
  * projections: those are the server's mirror, signed by the server's key.
  */
 export async function createUserHoloSphere(signer: RemoteSigner): Promise<any> {
-  resolvedApp ??= resolveApp();
   return buildHoloSphere({ signer });
 }
 
 async function buildHoloSphere(identity: { privateKey: string } | { signer: RemoteSigner }): Promise<any> {
-  const app = resolvedApp ?? resolveApp();
+  const app = (resolvedApp ??= resolveApp());
   const dir = 'privateKey' in identity ? (process.env.HOLOSPHERE_STORE_DIR || '').trim() : '';
   let self: any;
   self = await createHoloSphere({

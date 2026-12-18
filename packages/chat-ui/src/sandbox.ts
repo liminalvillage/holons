@@ -31,7 +31,12 @@ import {
   type ToolDispatcher,
   type ToolResult,
 } from '@holons/ai-ui';
-import { BOARD_TOOLS, isBoardTool, runBoardTool } from './media/boardTools.js';
+import {
+  boardToolsFor,
+  isBoardTool,
+  LENS_READER,
+  runBoardTool,
+} from './media/boardTools.js';
 import type { TurnMedia } from './media/turnMedia.js';
 import {
   CHAT_UI_TOOLS,
@@ -65,8 +70,6 @@ export interface BoardOptions {
   /** Image theme (default dark). */
   theme?: 'dark' | 'light';
 }
-
-const LENS_READER = 'lens_get_all';
 
 function parseItems(content: string): unknown[] {
   try {
@@ -222,8 +225,7 @@ export function createSandboxSession(input: {
   }));
   if (media) {
     for (const t of CHAT_UI_TOOLS) if (!byName.has(t.name)) tools.push(t);
-    if (boards)
-      for (const t of BOARD_TOOLS) if (!byName.has(t.name)) tools.push(t);
+    if (boards) tools.push(...boardToolsFor(source.tools));
   }
   if (input.linkCode && !byName.has(LINK_CODE_TOOL.name))
     tools.push(LINK_CODE_TOOL);
