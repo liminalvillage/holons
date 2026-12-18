@@ -18,8 +18,8 @@
 //   WHATSAPP_LOGIN_NUMBER / SIGNAL_LOGIN_NUMBER  the chat bots' numbers
 //                                (set → sign-in with that app, ./chat-login.ts)
 //
-// Mail is the app's business (SMTP lives with its notifications): an app that
-// offers email sign-in passes its transport in.
+// Mail: an app that offers email sign-in passes its transport in
+// (./mail.ts `emailTransportFromEnv` builds it from SMTP_* / EMAIL_*).
 
 import {
   authPolicyFromEnv,

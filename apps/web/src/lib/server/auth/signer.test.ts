@@ -46,6 +46,21 @@ function fakeSigner() {
     rotate: async () => {
       throw new Error("unused");
     },
+    // Holons ID accounts: a tenant server has none.
+    resolveSignIn: async () => null,
+    openAccount: async () => {
+      throw new Error("unused");
+    },
+    linkSignIn: async () => {
+      throw new Error("unused");
+    },
+    unlinkSignIn: async () => {
+      throw new Error("unused");
+    },
+    signIns: async () => [],
+    release: async () => {
+      throw new Error("unused");
+    },
   };
   return { signer, calls };
 }

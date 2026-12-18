@@ -86,3 +86,67 @@ export {
   wellKnownJson,
   type AppLinkComponent,
 } from "./app-links.js";
+
+export {
+  buildOidcAuthorizationUrl,
+  discover,
+  exchangeOidcCode,
+  type OidcDiscovery,
+} from "./oidc.js";
+
+export { createRateLimiter, type RateLimiter } from "./rate-limit.js";
+
+export {
+  APP_CODE_TTL_S,
+  appCorsHeaders,
+  appOffers,
+  appOrigins,
+  appRedirect,
+  appReturnUrl,
+  authorizeRequest,
+  challengeOf,
+  isChallenge,
+  isState,
+  openAppCode,
+  parseAppClients,
+  sealAppCode,
+  type AppClient,
+  type AppCustody,
+  type AuthorizeRequest,
+  type AuthorizeVerdict,
+  type OpenedAppCode,
+} from "./clients.js";
+
+export {
+  redeemEmailCode,
+  EMAIL_CODE_TRIES_PER_DAY,
+  type EmailCodeFailure,
+  type EmailCodeResult,
+} from "./email-code.js";
+
+export {
+  addSignIn,
+  enterAccount,
+  JOIN_PROOF_S,
+  issuerName,
+  provenOfSession,
+  signInView,
+  type AddSignInResult,
+  type EnterRefusal,
+  type EnterResult,
+  type SignInView,
+} from "./accounts.js";
+
+export {
+  createConsoleEmailTransport,
+  createSmtpEmailTransport,
+  createWebhookEmailTransport,
+  emailTransportFromEnv,
+} from "./mail.js";
+
+export {
+  exchangeAppCode,
+  type TokenDeps,
+  type TokenRequest,
+  type TokenResponse,
+} from "./token.js";

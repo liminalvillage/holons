@@ -1,0 +1,334 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors */
+
+/*
+ * Holons ID. A quiet page: lichen paper, forest ink, one violet for the one
+ * thing to do next. No card, no shadow: the form sits on the page. The one
+ * drawn thing is the key's seal (KeySeal.svelte), rings cut from the key
+ * itself, so a person can learn to recognise their own.
+ */
+:root {
+  --paper: #e6ece3;
+  --sheet: #f6f8f3;
+  --ink: #183226;
+  --soft: #50645a;
+  --line: #bccabd;
+  --go: #4b3fd1;
+  --go-ink: #ffffff;
+  --stop: #9c2f1c;
+  --font:
+    "Avenir Next", "Segoe UI Variable Text", "Segoe UI", Seravek, Ubuntu,
+    Calibri, "Helvetica Neue", sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  background: var(--paper);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font: 400 1.0625rem/1.5 var(--font);
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.page {
+  width: min(100%, 27rem);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 9vh, 5.5rem) 1.5rem
+    calc(3rem + env(safe-area-inset-bottom));
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 clamp(2rem, 7vh, 3.5rem);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.75rem, 6.5vw, 2.125rem);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.1875rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 1rem;
+  text-wrap: pretty;
+}
+
+.lead {
+  color: var(--soft);
+  margin-bottom: 1.75rem;
+}
+
+.note {
+  font-size: 0.9375rem;
+  color: var(--soft);
+}
+
+label {
+  display: block;
+  margin: 0 0 0.35rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+input[type="email"],
+input[type="text"],
+input[type="password"] {
+  display: block;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.75rem 0.9rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1.5px solid var(--line);
+  border-radius: 0.6rem;
+}
+
+input.code {
+  font-size: 1.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.32em;
+  padding-left: 1.1rem;
+}
+
+input:focus-visible,
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--go);
+  outline-offset: 2px;
+}
+
+.field {
+  margin: 0 0 0.9rem;
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.75rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: transparent;
+  border: 1.5px solid var(--ink);
+  border-radius: 0.6rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button.go {
+  color: var(--go-ink);
+  background: var(--go);
+  border-color: var(--go);
+}
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.stack {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.others {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1.5px solid var(--line);
+}
+
+.plain {
+  padding: 0.5rem 0;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.plain.stop {
+  color: var(--stop);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin-top: 0.75rem;
+}
+
+.problem {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.9rem;
+  color: var(--stop);
+  font-weight: 600;
+  background: var(--sheet);
+  border-left: 4px solid var(--stop);
+  border-radius: 0.2rem 0.6rem 0.6rem 0.2rem;
+}
+
+.done {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.9rem;
+  font-weight: 600;
+  background: var(--sheet);
+  border-left: 4px solid var(--ink);
+  border-radius: 0.2rem 0.6rem 0.6rem 0.2rem;
+}
+
+section {
+  margin-top: 2.5rem;
+  padding-top: 2rem;
+  border-top: 1.5px solid var(--line);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 1.5rem 0 0;
+}
+
+.who p {
+  margin: 0;
+}
+
+.names {
+  display: grid;
+  gap: 0.9rem;
+  margin: 1.25rem 0 0;
+}
+
+.names dt {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.names dd {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0.15rem 0 0;
+}
+
+.names code {
+  flex: 1;
+  min-width: 0;
+  font:
+    0.875rem/1.45 ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+
+.ways {
+  list-style: none;
+  margin: 1rem 0 1.25rem;
+  padding: 0;
+}
+
+.ways li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.ways li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ways small {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--soft);
+}
+
+.ways form {
+  flex: none;
+}
+
+details > summary {
+  width: fit-content;
+  padding: 0.5rem 0;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+  list-style: none;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details[open] > summary {
+  margin-bottom: 0.75rem;
+}
+
+.secret {
+  margin: 0.75rem 0;
+  padding: 0.8rem 0.9rem;
+  font:
+    0.875rem/1.5 ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  background: var(--sheet);
+  border: 1.5px dashed var(--stop);
+  border-radius: 0.6rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button,
+  input {
+    transition:
+      border-color 120ms,
+      background-color 120ms;
+  }
+}

@@ -21,6 +21,7 @@ import { SignJWT, jwtVerify } from "jose";
 import {
   checkSession,
   newSessionId,
+  normalizeEmail,
   sessionAuthTime,
   sessionExpiry,
   type SessionClaims,
@@ -51,6 +52,14 @@ export type SessionIdentity =
       subject: string;
       /** OIDC provider id (google, microsoft, …) — display/routing only. */
       providerId?: string;
+      /**
+       * Holons ID, OIDC sign-ins: the address that was proved to be this
+       * person's when the session was minted (vouched for by the provider, or
+       * confirmed by an emailed code). It may join or become a way in to
+       * their account; `profile.email` never does — that is only what the
+       * provider reports.
+       */
+      vouchedEmail?: string;
       profile: CustodialProfile;
     }
   | { kind: "key"; pubkey: string; provider: KeyProvider };
@@ -115,6 +124,7 @@ function identityClaims(identity: SessionIdentity): Record<string, unknown> {
         name: identity.profile.name,
         email: identity.profile.email,
         picture: identity.profile.picture,
+        ve: normalizeEmail(identity.vouchedEmail) ?? undefined,
       };
     case "key":
       if (!/^[0-9a-f]{64}$/.test(identity.pubkey))
@@ -179,6 +189,9 @@ function parseIdentity(
         provider,
         subject,
         providerId: (payload.pid as string | undefined) ?? undefined,
+        ...(normalizeEmail(payload.ve)
+          ? { vouchedEmail: normalizeEmail(payload.ve)! }
+          : {}),
         profile: {
           name: payload.name as string | undefined,
           email: payload.email as string | undefined,

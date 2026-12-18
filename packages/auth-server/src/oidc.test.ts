@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { oidcProvidersFromEnv } from "@holons/core/auth";
-import { buildOidcAuthorizationUrl, discover } from "./oidc";
+import { buildOidcAuthorizationUrl, discover } from "./oidc.js";
 
 const [google] = oidcProvidersFromEnv({
   AUTH_OIDC_PROVIDERS: "google",

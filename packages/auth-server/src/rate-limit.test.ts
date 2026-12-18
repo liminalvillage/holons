@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 
 import { describe, it, expect } from "vitest";
-import { createRateLimiter } from "./rateLimit";
+import { createRateLimiter } from "./rate-limit.js";
 
 describe("createRateLimiter", () => {
   it("allows `limit` hits per window per key, then resets", () => {

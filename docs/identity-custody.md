@@ -232,6 +232,78 @@ The web app no longer reads `NOSTR_DERIVATION_SECRET` ad hoc. Everything goes
 through `authContext()`. The kiosk, the Telegram bot and the shift/flow
 server routes still read it directly and should move to `custodyFromEnv` next.
 
+## Holons ID: one account across apps
+
+The custody modes above belong to one deployment: a tenant, a community
+server. Holons ID (`apps/id`) is the sign-in the apps share (KronOS, KairOS
+first). It always uses signer custody, with two additions.
+
+- **An account is one key; sign-ins point at it.** The signer keeps
+  `account:<id>` subjects and a table of the sign-ins that open each
+  (`packages/signer` README, "Accounts"). A new account gets a random key. A
+  Telegram sign-in imports the key the bot derives, so those people keep
+  their identity. A person who already has a key may bring it.
+- **Our own apps receive the key.** After sign-in the signer seals the
+  account's key (NIP-44) to a key made on that device, and the app signs
+  there, offline too. Any other app gets a NIP-46 connection, as on a tenant.
+
+When two sign-ins are the same person is one rule (`@holons/core/auth`
+`joining.ts`): an emailed code proves its address; Google vouches for the
+addresses it runs; Microsoft and Telegram vouch for none. A sign-in that is
+not vouched for proves an address by code before it may open or join an
+account. Accounts are never merged.
+
+Email sign-in there is a six-digit code, not a link (`email-code.ts`): a
+phone app signs in inside an in-app browser tab, and a link from the mail app
+opens in another browser.
+
+How it is deployed (two services, two users, the vault's backup and its
+restore drill) is in [`deploy/id/README.md`](../deploy/id/README.md).
+
+What keeps that safe:
+
+- **Its own secrets and signer.** `ID_JWT_SECRET`, `ID_SIGNER_URL`,
+  `ID_SIGNER_API_SECRET`, `ID_SIGNER_PUBKEY` and `ID_SESSION_STORE_PATH` are
+  read by no other server, and the service signs nobody in while a secret
+  equals the one another server uses, or (in production) while it has no
+  store that survives a restart.
+- **Guessing a code.** A ticket takes five guesses; an address takes 30 tries
+  a day across every code sent to it (`auth-server` `email-code.ts`).
+- **A key in transit** is NIP-44 ciphertext from a throwaway sender to the
+  other end's key (`signer.ts` `sealReleasedKey` / `sealAdoptedKey`), so the
+  account key cannot open what carries it, and the signer refuses to decrypt
+  one for a connected app.
+- **Joining** needs a sign-in made in the last 15 minutes: an address proved
+  in an old session is proved again before it joins an account.
+- **Adding a provider** to an account starts from a form posted on
+  `/account`, never from a link.
+- **An app is who its return address says.** The account is entered, and the
+  key sealed, only when the app redeems its code with the PKCE verifier. For
+  a web app the return address is an https origin the browser enforces. A
+  phone app's own URL scheme (`it.rigenerativa.kronos://`) is NOT enforced:
+  another app on the phone can register it and run a trip of its own as
+  `kronos-app`. So an app that holds the key returns over https only
+  (`clients.ts` leaves out a `custody: "device"` entry with a scheme): on a
+  phone, a link the system verified as that app's. On iOS that is
+  `ASWebAuthenticationSession` with an https callback (iOS 17.4+, Associated
+  Domains `webcredentials`); on Android a verified App Link
+  (`assetlinks.json`, `autoVerify`). `ID_DEV_APP_SCHEMES=1` lifts the rule
+  outside production, for a simulator. This closes the silent route (a copy
+  that opens the system browser, where the person is already signed in). It
+  does not stop an app that shows the sign-in page in a web view of its own
+  and reads what is typed there: no return address can, and that is
+  phishing, not interception.
+
+The person's id is unchanged: the hex pubkey. `did:nostr:<pubkey>`
+(`@holons/core/identity` `did.ts`) is the same key under a standard name,
+computed when something outside Holons asks for it and stored nowhere. The
+method has no rotation, so a rotated key is a new DID; seats still move with
+the rotation proof below.
+
+A key that has been released to a device is out of the signer's control:
+"sign out everywhere" ends sessions and signer connections, and cutting off a
+lost device means rotating the key.
+
 ## Sessions
 
 There is one HS256 cookie (`holons_session`) for every method. Its `sub` is
@@ -360,6 +432,7 @@ user key changes.
 | --- | --- | --- |
 | `NOSTR_DERIVATION_SECRET` leaks | every custodial identity, past and future | nothing, once migrated and the secret is destroyed |
 | Web server compromised | every key it derives on request | it can authorize new client keys for subjects while it is compromised (it holds `SIGNER_API_SECRET`), but it cannot extract keys; every signature lands in the audit log |
+| Holons ID server compromised | n/a | **every account key it can name**: the ID signer releases a key, sealed to a client key, to whoever holds `ID_SIGNER_API_SECRET` (`SIGNER_ALLOW_RELEASE=1`), and whoever holds `ID_JWT_SECRET` can mint a session for any sign-in. This is why Holons ID has its own secrets and its own signer, shared with no other server, and why its releases are audited. A Business tenant's signer never has release on |
 | Browser or device compromised | the user's key, forever | a client key: bounded kinds, rate-limited, revocable, expires with the session |
 | Signer state file or DB leaks | n/a | ciphertext only; useless without the KEK |
 | KEK leaks (env) | n/a | combined with the state file, every key. Use a KMS so the KEK is recomputed in the HSM per row |
