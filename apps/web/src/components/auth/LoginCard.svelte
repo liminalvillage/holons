@@ -19,13 +19,14 @@
 	import ChatSignIn from './ChatSignIn.svelte';
 	import { isPasskeySupported, signInWithPasskey } from '$lib/auth/passkey';
 	import { isWalletAvailable, signInWithEthereum } from '$lib/auth/ethereum';
+	import { holonsIdAvailable, startHolonsId } from '$lib/auth/holonsId';
 	import { AuthUiError, type ProviderLogin } from '$lib/auth/types';
 	import { authConfig, authConfigLoaded, loadAuthConfig, methodOffered } from '$lib/stores/authConfig';
 	import type { LoginMethod } from '@holons/core/auth';
 
 	const dispatch = createEventDispatcher<{ login: ProviderLogin; telegram: void }>();
 
-	type Busy = null | 'passkey' | 'ethereum' | 'nostr' | 'email';
+	type Busy = null | 'passkey' | 'ethereum' | 'nostr' | 'email' | 'holons-id';
 	let busy: Busy = null;
 	let error = '';
 	let errorSoft = false;
@@ -34,7 +35,9 @@
 
 	let passkeyOk = false;
 	let walletOk = false;
+	let holonsId = false;
 	onMount(() => {
+		holonsId = holonsIdAvailable();
 		passkeyOk = isPasskeySupported();
 		walletOk = isWalletAvailable();
 		void loadAuthConfig();
@@ -45,7 +48,21 @@
 	$: tileCount = (['telegram', 'passkey', 'ethereum'] as const).filter((m) => has(m)).length;
 	$: chatApps = (['whatsapp', 'signal'] as const).filter((m) => has(m));
 	$: custodialTop = has('email') || $authConfig.oidcProviders.length > 0 || chatApps.length > 0;
-	$: nothingOffered = $authConfigLoaded && $authConfig.methods.length === 0;
+	$: nothingOffered = $authConfigLoaded && $authConfig.methods.length === 0 && !holonsId;
+
+	// Holons ID: this page leaves, and Splash finishes the trip on return.
+	async function signInWithHolonsId() {
+		if (busy) return;
+		busy = 'holons-id';
+		error = '';
+		try {
+			await startHolonsId({ lang: document.documentElement.lang || undefined });
+		} catch (e) {
+			error = (e as Error)?.message || 'Holons ID could not be reached.';
+			errorSoft = false;
+			busy = null;
+		}
+	}
 
 	function returnTo(): string {
 		return window.location.pathname + window.location.search;
@@ -134,13 +151,23 @@
 			{/if}
 		</p>
 
+		{#if holonsId}
+			<button class="telegram holons-id" type="button" disabled={!!busy} on:click={signInWithHolonsId}>
+				<span>{busy === 'holons-id' ? 'Opening Holons ID…' : 'Continue with Holons ID'}</span>
+			</button>
+			<p class="hint">Email, Google, Telegram or WhatsApp. Your key comes to this device.</p>
+			{#if has('nostr')}
+				<div class="divider" role="separator"><span>or</span></div>
+			{/if}
+		{/if}
+
 		{#if has('nostr')}
 			<button class="telegram nostr" type="button" disabled={!!busy} on:click={() => { sheet = 'nostr'; error = ''; }}>
 				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 					<circle cx="8" cy="15" r="4.5" /><path d="M11.2 11.8 20 3M16 7l2.5 2.5M13.5 9.5 16 12" />
 				</svg>
 				<span>Sign in with your key</span>
-				<span class="pill">Recommended</span>
+				{#if !holonsId}<span class="pill">Recommended</span>{/if}
 			</button>
 		{/if}
 
@@ -276,6 +303,14 @@
 	.subtitle {
 		margin: 0 0 1.25rem;
 		font-size: 0.9375rem;
+		color: var(--color-text-secondary);
+	}
+	.telegram.holons-id {
+		background: var(--color-accent, #0e6b66);
+	}
+	.hint {
+		margin: 0.5rem 0 0;
+		font-size: 0.8125rem;
 		color: var(--color-text-secondary);
 	}
 	.telegram.nostr {

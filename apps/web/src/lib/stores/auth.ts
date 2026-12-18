@@ -149,6 +149,13 @@ function createAuthStore() {
       if (!key.privateKey || key.publicKey !== saved.identity.pubkey)
         return null;
       store.set(saved);
+      // The key is here for good, the server's session is not (Business
+      // sessions are short): start a fresh one in the background.
+      void mintServerSession({
+        privateKey: key.privateKey,
+        publicKey: key.publicKey,
+        identity: saved.identity,
+      });
       return saved.identity;
     },
 

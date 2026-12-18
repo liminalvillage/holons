@@ -10,6 +10,7 @@
 	import type { AuthIdentity } from '@holons/core/auth';
 	import MyHolonsIcon from '../dashboard/sidebar/icons/MyHolonsIcon.svelte';
 	import LoginCard from './auth/LoginCard.svelte';
+	import { finishHolonsId } from '$lib/auth/holonsId';
 
 	// Props
 	export let skipLoading = false; // Skip loading animation (for modal usage)
@@ -104,6 +105,21 @@
 	onMount(async () => {
 		// In modal mode (skipLoading), skip auto-login logic and just show welcome.
 		if (skipLoading) {
+			view = 'welcome';
+			return;
+		}
+
+		// Back from Holons ID: the key it handed over signs in like any key.
+		try {
+			const back = await finishHolonsId();
+			if (back) {
+				await nostrStore.init();
+				await authStore.completeLogin(back);
+				handleKeyIdentity(back.identity);
+				return;
+			}
+		} catch (e) {
+			error = (e as Error)?.message || 'Sign-in failed.';
 			view = 'welcome';
 			return;
 		}

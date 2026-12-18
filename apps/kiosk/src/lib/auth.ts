@@ -67,6 +67,9 @@ export const loginOpen = writable<boolean>(false);
  */
 export const authSettled = writable<boolean>(false);
 
+/** A sign-in failure to show when the login card opens (a Holons ID return). */
+export const loginNotice = writable<string>("");
+
 function normalize(u: any): KioskUser | null {
   if (!u || u.id == null) return null;
   return {
@@ -123,6 +126,18 @@ async function hydrateKeyUser(pubkey: string): Promise<void> {
 export async function initAuth(): Promise<void> {
   if (typeof window === "undefined") return;
   try {
+    // Back from Holons ID: the key it handed over signs in like any key.
+    const back = await import("./login/holonsId")
+      .then((m) => m.finishHolonsId())
+      .catch((e: Error) => {
+        loginNotice.set(e?.message || "Sign-in failed.");
+        loginOpen.set(true);
+        return null;
+      });
+    if (back) {
+      await loginWithKey(back);
+      return;
+    }
     await resolveSession();
   } finally {
     authSettled.set(true);

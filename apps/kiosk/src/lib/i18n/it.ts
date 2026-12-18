@@ -692,6 +692,9 @@ export const it: Record<MessageKey, Msg> = {
   "hub.hereTitleKey": "{@g:Nuovo|Nuova} {@holon}",
   "hub.hereBodyKey":
     "Creat{@g:o|a} con la tua chiave, adesso — senza Telegram.",
+  "login.holonsId": "Continua con Holons ID",
+  "login.holonsIdHint": "Email, Google, Telegram o WhatsApp",
+  "login.holonsIdBusy": "Apertura di Holons ID…",
   "login.nostrLead": "Accedi con la tua chiave",
   "login.orOther": "oppure accedi in un altro modo",
   "login.telegramTile": "Telegram",

@@ -23,6 +23,13 @@ describe("VITE_KIOSK_LOGIN", () => {
     ]);
     expect(keyLoginOffered(parseLoginProviders("ethereum"))).toBe(true);
   });
+  it("names Holons ID, which is not a key login on this device", () => {
+    expect(parseLoginProviders("holons-id,telegram")).toEqual([
+      "holons-id",
+      "telegram",
+    ]);
+    expect(keyLoginOffered(parseLoginProviders("holons-id"))).toBe(false);
+  });
   it("names the chat apps, which are not key logins", () => {
     expect(parseLoginProviders("whatsapp signal")).toEqual([
       "whatsapp",
