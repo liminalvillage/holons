@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+#
+# /etc/systemd/system/holons-id.service — Holons ID (apps/id) at
+# id.holons.io, behind Caddy. A user of its own: it cannot read the signer's
+# files or its master key, only call its control API. See deploy/id/README.md.
+[Unit]
+Description=Holons ID (sign-in for the Holons apps) at id.holons.io
+After=network-online.target holons-id-signer.service
+Wants=network-online.target holons-id-signer.service
+
+[Service]
+User=holons-id
+Group=holons-id
+EnvironmentFile=/etc/holons-id/web.env
+WorkingDirectory=/opt/holons-id/web
+ExecStart=/usr/local/bin/node /opt/holons-id/web/build/index.js
+Restart=on-failure
+RestartSec=5
+MemoryMax=400M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/holons-id
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
