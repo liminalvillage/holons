@@ -50,6 +50,7 @@ import {
   holonNameForChat,
   issueLinkCode,
   makeChatBinding,
+  normalizeLinkCode,
   personOfAccount,
   redeemHolonLink,
   storeLinkCode,
@@ -242,9 +243,26 @@ export const ANSWER_WINDOW_MS = 5 * 60 * 1000;
 /** A group without premium hears the offer at most once per window. */
 const PREMIUM_OFFER_WINDOW_MS = 10 * 60 * 1000;
 
-/** Sign-in attempts per account per window (each one writes to the relays). */
+/** Sign-in attempts per account per window. */
 const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+
+/** How long the bot waits for YES after `login <code>`. */
+export const LOGIN_ANSWER_WINDOW_MS = 3 * 60 * 1000;
+
+/**
+ * The answer to "sign in with this account?": true for yes, false for no,
+ * null for anything else (which is then not an answer at all).
+ */
+export function parseLoginAnswer(text: unknown): boolean | null {
+  const s = String(text ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.!\s]+$/, '');
+  if (/^(yes|y|si|sì|sí|ok|okay)$/.test(s)) return true;
+  if (/^(no|n|nope)$/.test(s)) return false;
+  return null;
+}
 
 function idsOf(p: ChatParticipant): string[] {
   return [p.id, ...(p.aliases ?? [])];
@@ -257,6 +275,11 @@ export class ChatSandbox {
   private readonly toldUnbound = new Set<string>();
   /** Recent sign-in attempts per account (rate limit). */
   private readonly logins = new Map<string, number[]>();
+  /** The sign-in each account was asked to confirm, until it answers. */
+  private readonly loginAsked = new Map<
+    string,
+    { code: string; until: number }
+  >();
   /** When each group was last told about premium (one offer per window). */
   private readonly offered = new Map<string, number>();
   /** What members said without addressing the bot, per group (memory only). */
@@ -917,13 +940,16 @@ export class ChatSandbox {
 
   /**
    * A private message from anyone: only `/linkcode` (a personal code, or
-   * redeeming one: this account joins a Telegram person) and `login <code>`
-   * (sign in on the web) are answered. Null when it is neither (the
-   * transport decides what else a DM may do).
+   * redeeming one: this account joins a Telegram person), `login <code>`
+   * (sign in on the web) and the YES or NO that answers it are answered.
+   * Null when it is none of them (the transport decides what else a DM may
+   * do).
    */
   async directMessage(turn: DirectTurn): Promise<string | null> {
     const login = parseChatLoginCommand(turn.text);
-    if (login !== null) return this.confirmLogin(turn.participant, login);
+    if (login !== null) return this.askLogin(turn.participant, login);
+    if (this.isLoginAnswer(turn.participant, turn.text))
+      return this.answerLogin(turn.participant, turn.text);
     if (!isLinkCodeCommand(turn.text)) return null;
     const arg = turn.text
       .trim()
@@ -956,10 +982,83 @@ export class ChatSandbox {
   }
 
   /**
-   * `login <code>`: vouch that this account sent the code a sign-in page
-   * showed. The confirmation names the account only sealed, and the account
-   * is the one its groups know (the same id its member key derives from).
+   * `login <code>`: this account sent the code a sign-in page showed. The
+   * bot asks before it vouches: only a YES from the same account writes the
+   * confirmation (sealed: it names the account to nobody but the
+   * deployment's servers, and the account is the one its groups know, the
+   * same id its member key derives from).
    */
+  private async askLogin(
+    participant: ChatParticipant,
+    code: string
+  ): Promise<string> {
+    const provider = this.deps.provider;
+    if (
+      !isChatSurface(provider) ||
+      !this.deps.linkCodes ||
+      !this.deps.linkSecret ||
+      !this.deps.loginSealKey
+    )
+      return `Signing in with ${this.deps.surface} is not enabled on this bot.`;
+    if (!code)
+      return 'Send the code your sign-in page shows, like: login K7QM-3XRA';
+    const shown = normalizeLinkCode(code);
+    if (!shown)
+      return 'That is not a sign-in code. Start again on the sign-in page.';
+    const now = this.now();
+    const recent = (this.logins.get(participant.id) ?? []).filter(
+      t => now - t < LOGIN_WINDOW_MS
+    );
+    if (recent.length >= LOGIN_LIMIT)
+      return 'Too many sign-in attempts. Wait a few minutes and start again.';
+    recent.push(now);
+    this.logins.set(participant.id, recent);
+    this.loginAsked.set(participant.id, {
+      code: shown,
+      until: now + LOGIN_ANSWER_WINDOW_MS,
+    });
+    // Asked before anything is confirmed: whoever shows that page gets into
+    // this account, and a code passed on by someone else is how an account
+    // is taken. The person answers with the page in front of them.
+    return (
+      `Sign in with this ${this.deps.surface} account?\n` +
+      `A sign-in page showing the code ${shown} will open your account.\n` +
+      `Reply YES only if that page is on your own screen, in front of you now.\n` +
+      `If someone else gave you this code, reply NO: they are trying to get into your account.`
+    );
+  }
+
+  /**
+   * Is this private message the answer to a sign-in the bot asked this
+   * account to confirm? The transports route it here when it is.
+   */
+  isLoginAnswer(participant: ChatParticipant, text: string): boolean {
+    const asked = this.loginAsked.get(participant.id);
+    if (!asked) return false;
+    if (this.now() >= asked.until) {
+      this.loginAsked.delete(participant.id);
+      return false;
+    }
+    return parseLoginAnswer(text) !== null;
+  }
+
+  private async answerLogin(
+    participant: ChatParticipant,
+    text: string
+  ): Promise<string> {
+    const asked = this.loginAsked.get(participant.id);
+    this.loginAsked.delete(participant.id);
+    if (!asked)
+      return 'There is no sign-in waiting. Start again on the sign-in page.';
+    if (parseLoginAnswer(text) !== true)
+      return (
+        'Cancelled: nobody was signed in.\n' +
+        'Never send a code that someone else gives you.'
+      );
+    return this.confirmLogin(participant, asked.code);
+  }
+
+  /** YES was given: write the sealed confirmation the sign-in page waits for. */
   private async confirmLogin(
     participant: ChatParticipant,
     code: string
@@ -970,16 +1069,7 @@ export class ChatSandbox {
     const sealKey = this.deps.loginSealKey;
     if (!isChatSurface(provider) || !db || !secret || !sealKey)
       return `Signing in with ${this.deps.surface} is not enabled on this bot.`;
-    if (!code)
-      return 'Send the code your sign-in page shows, like: login K7QM-3XRA';
     const now = this.now();
-    const recent = (this.logins.get(participant.id) ?? []).filter(
-      t => now - t < LOGIN_WINDOW_MS
-    );
-    if (recent.length >= LOGIN_LIMIT)
-      return 'Too many sign-in attempts. Wait a few minutes and start again.';
-    recent.push(now);
-    this.logins.set(participant.id, recent);
 
     let person: string | null = null;
     try {
@@ -1016,9 +1106,7 @@ export class ChatSandbox {
       `Done: go back to the sign-in page, it continues by itself` +
       (person
         ? ' (as your Telegram account, which this one is linked to).'
-        : '.') +
-      `\nDidn't start a sign-in yourself? Then someone sent you their code: ` +
-      `don't send codes you get from others. Sign out everywhere from Settings if in doubt.`
+        : '.')
     );
   }
 

@@ -64,6 +64,10 @@ Neither app has a login widget, so the proof is a message
    holds the code's HMAC id (never the code), the app and the expiry, signed
    with `AUTH_JWT_SECRET`, so only the browser that asked can finish.
 2. The person sends `login <code>` to the deployment's bot from their account.
+   The bot says the code back and asks: sign in with this account? Only a
+   **YES** from the same account, within 3 minutes, goes on; NO cancels.
+   Asked before anything is confirmed, so a person who was handed someone
+   else's code reads the warning while it can still stop the sign-in.
 3. The bot writes a confirmation to the relays (namespace `__chatlinks__`,
    lens `chatLogins`), keyed by HMAC(code) under the link-code secret every
    bot shares. The account id is **sealed** (AES-256-GCM under
@@ -71,7 +75,11 @@ Neither app has a login widget, so the proof is a message
    and its tag makes the record unforgeable without the custody. The
    additional data binds it to its id, app and times, so it cannot be replayed
    under another code. The bot limits each account to 5 attempts in 10 minutes.
-4. `POST /api/auth/chat/status {ticket}` polls. Once the confirmation is
+4. `POST /api/auth/chat/status {ticket}` polls. A relay keeps one record per
+   author, and anyone may write one under that key, so the confirmation is
+   the record whose seal opens: a stranger's record beside it neither
+   confirms nor blocks. `CHAT_LOGIN_AUTHORS` (the bots' public keys) keeps
+   strangers' records from being read at all. Once the confirmation is
    there it is opened, burned in the revocation store (single use), and the
    session is minted for `whatsapp:<lid>` / `signal:<aci>`. The key it
    restores is the member key the bot already uses for that account in its
@@ -86,10 +94,19 @@ because the signer would mint another key than the bot's. The bot must share
 the web's custody. Each app needs its bot online: a logged-out WhatsApp linked
 device means nobody can sign in this way.
 
+The server half is one implementation for every server that offers it: the
+web app, the kiosk and Holons ID all call `startChatSignIn` and
+`chatSignInStatus`, read with the same rule (`chatLoginHolosphereReader`
+over a server's own holosphere, `chatLoginRelayReader` over bare relays) and
+keep the same two limits (`createChatLoginLimits`: 12 codes per caller in 10
+minutes, and a poll per sign-in no faster than a page asks). They differ
+only in what they do with the identity once it is proven.
+
 Known limit: the code is phishable like any "send this code" flow. Someone
-who gets a victim to send *their* code signs in as the victim. The bot's
-reply and the sign-in page both warn never to send a code someone else gave
-you.
+who gets a victim to send *their* code, and then to answer YES to the bot's
+question, signs in as the victim. The question names the code, says what a
+YES does and to answer NO to a code that came from someone else; the sign-in
+pages say the same.
 
 ### OIDC
 
@@ -256,6 +273,33 @@ account. Accounts are never merged.
 Email sign-in there is a six-digit code, not a link (`email-code.ts`): a
 phone app signs in inside an in-app browser tab, and a link from the mail app
 opens in another browser.
+
+WhatsApp and Signal sign in there as on a community server ("WhatsApp and
+Signal" above), with two differences. The ID web process never holds
+`NOSTR_DERIVATION_SECRET`: the two keys the chat sign-in needs from it (the
+code ids' MAC key and the seal key) come from the ID signer over its control
+API (`/v1/shared-key`, `@holons/core/auth` `signer-shared.ts`), which answers
+for those two contexts only and only when it holds the secret. And the
+account a chat sign-in opens is the one key the bot derives for that chat
+account, made by the signer's lazy import (`SIGNER_LAZY_IMPORT=…,whatsapp`).
+Like Telegram, a chat account vouches for no address and joins nothing by
+itself; one linked to a Telegram person arrives as that person. The wait is
+held by an httpOnly cookie, not by the page, so a person who leaves for the
+app and comes back carries on.
+
+A passkey can be one more sign-in of an account (`passkey:<pubkey>`,
+`@holons/core/auth` `passkey-signin.ts`). The passkey derives a key of its
+own on the device (WebAuthn PRF), and that key only ever proves the passkey
+is there: the account's key stays the one in the vault. Adding it takes two
+signatures, the account's and the passkey's, each naming the other
+(`POST /passkey/link`); signing in takes one by the passkey, naming the key
+of the device the account's key is sealed to (`POST /passkey/open`). Each
+proof is good for a minute and for one use. Only our own device-custody apps
+may ask. A passkey that is somebody's whole identity already (a key the
+vault holds as an account) cannot be linked to another, and a passkey opens
+one account only. Changing the account's key removes its passkeys: one is
+added on the key's word alone, so whoever else held the old key must not
+keep a way in to the new one.
 
 How it is deployed (two services, two users, the vault's backup and its
 restore drill) is in [`deploy/id/README.md`](../deploy/id/README.md).

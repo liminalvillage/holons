@@ -60,9 +60,8 @@ export interface AppClient {
   firstParty: boolean;
   /**
    * The sign-in methods this app shows (`email`, `telegram`, an OIDC
-   * provider id such as `google`); null = every one the server offers. The
-   * iPhone app lists `["email"]` until Sign in with Apple is offered beside
-   * the others.
+   * provider id such as `google`); null = every one the server offers. A
+   * list is how one app is held to fewer ways than the rest.
    */
   methods: string[] | null;
 }
@@ -76,7 +75,7 @@ const METHOD = /^[a-z0-9][a-z0-9-]{0,31}$/;
  *              "custody":"device","firstParty":true},
  *    "kronos-app":{"name":"KronOS","native":true,
  *              "redirects":["https://kronos.example.org/app/auth"],
- *              "custody":"device","firstParty":true,"methods":["email"]}}
+ *              "custody":"device","firstParty":true}}
  * An entry that does not parse is left out (and logged), never guessed at —
  * and so is one that asks for the key (`custody: device`) without being ours,
  * or that would have the key sent to an app nobody can tell from another:

@@ -73,7 +73,7 @@ deploy/id/deploy.sh dev        # a branch or commit
 
 Both services restart; sessions, accounts and connections survive.
 
-## Turning on Google, Microsoft, Telegram
+## Turning on Google, Microsoft, Telegram, WhatsApp
 
 Email works from the first start. Each of the others needs a client made at
 the provider, then its lines in `/etc/holons-id/web.env` (the template names
@@ -85,14 +85,58 @@ them) and `systemctl restart holons-id`:
 | Microsoft | Entra admin center → App registrations → Web redirect URI | `https://id.holons.io/oidc/microsoft/callback` |
 | Telegram | BotFather → the bot → Login | `https://id.holons.io/telegram/callback` |
 
-Telegram also needs `SIGNER_LAZY_IMPORT=telegram` and the bot's
-`NOSTR_DERIVATION_SECRET` in `signer.env`, so a Telegram sign-in opens the
-key the bot already derives for that person. That puts the bot's master
-secret on this host: do it knowingly.
+Telegram also needs the bot's `NOSTR_DERIVATION_SECRET` in the signer, so a
+Telegram sign-in opens the key the bot already derives for that person
+(without it the person would be given a new key). That is the bots' master
+secret: it goes in encrypted, never into `signer.env` (next section), with
+`SIGNER_LAZY_IMPORT=telegram` beside it in `signer.env`.
 
-An app shows only the methods its `HOLONS_APP_CLIENTS` entry lists
-(`"methods":["email"]` for the iPhone app, until Sign in with Apple is
-offered beside the others).
+**WhatsApp** (and Signal) need no client at a provider: the person sends
+`login <code>` to the deployment's bot, which vouches for the account
+(`@holons/core/auth` chat-login.ts). In `web.env` name the bot's number,
+`WHATSAPP_LOGIN_NUMBER=+39…`; in `signer.env` list it,
+`SIGNER_LAZY_IMPORT=telegram,whatsapp`, so the account opens the key the bot
+derives for that chat account. The web gets the two keys it needs to read the
+bot's confirmation from the signer, never the secret itself. Leave the relay
+and app-name settings unset on both sides, as the bots do, or set them alike.
+A confirmation is told apart by its seal, so a stranger's record under the
+same code changes nothing; `CHAT_LOGIN_AUTHORS` (the bots' public keys) also
+keeps strangers' records from being fetched at all.
+
+An app shows only the methods its `HOLONS_APP_CLIENTS` entry lists; with no
+`methods` it shows every one the server offers.
+
+### Secrets kept encrypted
+
+A setting that must not sit in a file in the clear is stored with
+`secret.sh`, which encrypts it with `systemd-creds` and tells the service to
+load it. systemd decrypts it when the service starts, into a memory-only
+directory only that service can read, and `with-credentials.sh` (the
+services' `ExecStart`) hands it to the program under its own name:
+
+```sh
+# on the server, as root; the value comes on standard input
+printf %s "$VALUE" | /opt/holons-id/ops/secret.sh set holons-id-signer NOSTR_DERIVATION_SECRET
+systemctl restart holons-id-signer
+/opt/holons-id/ops/secret.sh list
+```
+
+From another machine, pipe it through ssh so it is never typed or shown:
+`sed -n 's/^NOSTR_DERIVATION_SECRET=//p' .env | tr -d '\r\n' | ssh do-relay /opt/holons-id/ops/secret.sh set holons-id-signer NOSTR_DERIVATION_SECRET`.
+
+What this protects: the file on disk, a copy of it, a backup. What it does
+not: root on the server can decrypt it, because the server's own key
+(`/var/lib/systemd/credential.secret`; its TPM where it has one) is what
+opens it. Any setting of either service can be kept this way.
+
+## Passkeys
+
+An app that holds the key on the device can add a passkey to the account
+signed in, and from then on sign in with the passkey alone
+(`@holons/core/auth` passkey-signin.ts; `POST /passkey/link` and
+`/passkey/open`). Nothing is set up here: the passkey lives in the person's
+keychain, and the account lists it under "Ways to sign in", where it can be
+removed.
 
 ## Phone apps
 

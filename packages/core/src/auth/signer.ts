@@ -373,6 +373,8 @@ export interface SignerControlClient {
   rotate(subject: string): Promise<SignerRotateResponse>;
   /** The account `signIn` opens, or null when it opens none yet. */
   resolveSignIn(signIn: string): Promise<SignerAccount | null>;
+  /** The account whose own key is `pubkey`, if any (never a sign-in's). */
+  accountOfKey(pubkey: string): Promise<SignerAccount | null>;
   /**
    * Open the account of `signIn`, creating it when there is none: with the
    * key the person brings (`sealAdoptedKey`), else a new one.
@@ -442,6 +444,10 @@ export function createSignerControlClient(opts: {
     rotate: (subject) => call('/v1/subjects/rotate', { subject }),
     async resolveSignIn(signIn) {
       const out = await call<{ account: SignerAccount | null }>('/v1/accounts/resolve', { signIn });
+      return out.account ?? null;
+    },
+    async accountOfKey(pubkey) {
+      const out = await call<{ account: SignerAccount | null }>('/v1/accounts/of', { key: pubkey });
       return out.account ?? null;
     },
     openAccount: (req) => call('/v1/accounts/open', req),

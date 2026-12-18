@@ -14,6 +14,7 @@ import {
   deriveTelegramNostrKey,
   isAccountSubjectId,
   openReleasedKey,
+  passkeySignIn,
   parseBunkerUrl,
   sealAdoptedKey,
   withRotation,
@@ -156,6 +157,72 @@ describe('accounts', () => {
     expect(verifyEvent(ev)).toBe(true);
     await expect(service.authorize({ subject: 'account:' + 'f'.repeat(32), clientPubkey: getPublicKey(client) })).rejects.toThrow(/unknown account/);
     await expect(service.ensureSubject('account:' + 'f'.repeat(32))).rejects.toThrow(/unknown account/);
+  });
+});
+
+describe('a passkey as a sign-in', () => {
+  const passkey = () => passkeySignIn(getPublicKey(generateSecretKey()));
+
+  it('is linked to an account that exists, resolves to it, and can be removed', async () => {
+    const { service, store } = setup();
+    const ann = await opened(service, 'email:ann@example.org');
+    const pk = passkey();
+    expect(await service.linkSignIn(ann.account, pk)).toEqual({ ok: true });
+    expect(await service.resolveSignIn(pk)).toMatchObject({ account: ann.account, pubkey: ann.pubkey });
+    expect((await service.signIns(ann.account)).map((s) => s.signIn)).toContain(pk);
+    // Named as a passkey in the log, never by its key.
+    const audit = await store.readAudit({ subject: ann.account });
+    expect(audit.at(-1)).toMatchObject({ method: 'link', reason: 'passkey' });
+    expect(await service.unlinkSignIn(ann.account, pk)).toEqual({ ok: true });
+    expect(await service.resolveSignIn(pk)).toBeNull();
+  });
+
+  it('never opens an account of its own', async () => {
+    const { service } = setup({ importFrom: createSecretCustody({ secret: DERIVATION_SECRET }) });
+    await expect(service.openAccount({ signIn: passkey() })).rejects.toThrow(/does not open one/);
+  });
+
+  it('opens one account only', async () => {
+    const { service } = setup();
+    const ann = await opened(service, 'email:ann@example.org');
+    const bob = await opened(service, 'email:bob@example.org');
+    const pk = passkey();
+    await service.linkSignIn(ann.account, pk);
+    expect(await service.linkSignIn(bob.account, pk)).toEqual({ ok: false, reason: 'taken' });
+  });
+
+  it('an account is found by its own key, and by nothing else', async () => {
+    const { service } = setup();
+    const ann = await opened(service, 'email:ann@example.org');
+    expect(await service.accountOfKey(ann.pubkey)).toEqual({ account: ann.account, pubkey: ann.pubkey, status: 'active' });
+    expect(await service.accountOfKey(getPublicKey(generateSecretKey()))).toBeNull();
+    expect(await service.accountOfKey('not a key')).toBeNull();
+    // A tenant row (keyed by its sign-in) is no account.
+    const tenant = await service.ensureSubject('email:tenant@example.org');
+    expect(await service.accountOfKey(tenant.pubkey)).toBeNull();
+  });
+
+  it('does not outlive a change of key: whoever added one on the old key\'s word is out', async () => {
+    const { service, store } = setup();
+    const ann = await opened(service, 'email:ann@example.org');
+    const pk = passkey();
+    expect(await service.linkSignIn(ann.account, pk)).toEqual({ ok: true });
+    const turned = await service.rotate(ann.account);
+    expect(turned.to).not.toBe(ann.pubkey);
+    expect(await service.resolveSignIn(pk)).toBeNull();
+    // The other ways in still open the account, with its new key.
+    expect(await service.resolveSignIn('email:ann@example.org')).toMatchObject({ account: ann.account, pubkey: turned.to });
+    const audit = await store.readAudit({ subject: ann.account });
+    expect(audit.some((a) => a.method === 'unlink' && /passkey/.test(a.reason ?? ''))).toBe(true);
+  });
+
+  it('its key cannot be brought as another account\'s key', async () => {
+    const { service, bunkerSecretKey } = setup();
+    const ann = await opened(service, 'email:ann@example.org');
+    const own = generateSecretKey();
+    expect(await service.linkSignIn(ann.account, passkeySignIn(getPublicKey(own)))).toEqual({ ok: true });
+    const key = sealAdoptedKey(own, getPublicKey(bunkerSecretKey));
+    expect(await service.openAccount({ signIn: 'email:bob@example.org', key })).toEqual({ ok: false, reason: 'key-taken' });
   });
 });
 

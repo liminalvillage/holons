@@ -14,7 +14,8 @@ User=holons-id
 Group=holons-id
 EnvironmentFile=/etc/holons-id/web.env
 WorkingDirectory=/opt/holons-id/web
-ExecStart=/usr/local/bin/node /opt/holons-id/web/build/index.js
+# Settings stored encrypted (secret.sh) reach the program through this.
+ExecStart=/opt/holons-id/ops/with-credentials.sh /usr/local/bin/node /opt/holons-id/web/build/index.js
 Restart=on-failure
 RestartSec=5
 MemoryMax=400M

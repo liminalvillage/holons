@@ -13,7 +13,13 @@ import {
   parseChatLoginCommand,
 } from "@holons/core/auth";
 import { LINK_CODES_NAMESPACE } from "@holons/core/sandbox";
-import { chatSignInStatus, startChatSignIn } from "./chat-login.js";
+import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
+import {
+  chatSignInStatus,
+  createChatLoginLimits,
+  startChatSignIn,
+} from "./chat-login.js";
+import { chatLoginHolosphereReader } from "./chat-reader.js";
 import { buildAuthContext, publicConfigOf } from "./context.js";
 import { buildSessionResponse } from "./session-response.js";
 
@@ -98,6 +104,7 @@ describe("chat sign-in", () => {
     expect(await chatSignInStatus(ctx, { ticket: s.ticket, reader })).toMatchObject({
       ok: false,
       status: 410,
+      reason: "used",
     });
   });
 
@@ -126,7 +133,7 @@ describe("chat sign-in", () => {
     expect(await startChatSignIn(off, { provider: "whatsapp" })).toMatchObject({ ok: false, status: 404 });
     expect(
       await chatSignInStatus(ctx, { ticket: "x.y", reader: readerOf(new Map()) }),
-    ).toMatchObject({ ok: false, status: 400 });
+    ).toMatchObject({ ok: false, status: 400, reason: "invalid" });
   });
 
   it("a record a different deployment sealed is not a sign-in", async () => {
@@ -144,6 +151,116 @@ describe("chat sign-in", () => {
     relay.set(`${LINK_CODES_NAMESPACE}/${CHAT_LOGIN_LENS}/${rec.id}`, rec);
     expect(
       await chatSignInStatus(ctx, { ticket: s.ticket, reader: readerOf(relay) }),
-    ).toMatchObject({ ok: false, status: 410 });
+    ).toMatchObject({ ok: false, status: 410, reason: "gone" });
+  });
+
+  it("where a relay keeps one record per author, a stranger's newer record does not block the bot's", async () => {
+    const ctx = build();
+    const s = await startChatSignIn(ctx, { provider: "whatsapp" });
+    if (!s.ok) throw new Error(s.error);
+    const relay = new Map<string, unknown>();
+    await botConfirms(relay, s.text, {
+      provider: "whatsapp",
+      subject: "ann@lid",
+    });
+    const [key, mine] = [...relay.entries()][0];
+    const junk = { ...(mine as object), sealed: "00".repeat(40) };
+    const reader = (found: unknown[]) => ({
+      get: async () => found[0] ?? null,
+      all: async (h: string, l: string, k: string) =>
+        `${h}/${l}/${k}` === key ? found : [],
+    });
+    // Before the bot has written: junk alone is not a refusal.
+    expect(
+      await chatSignInStatus(ctx, { ticket: s.ticket, reader: reader([junk]) }),
+    ).toMatchObject({ ok: true, state: "pending" });
+    // The stranger's is newest; the bot's is still found.
+    expect(
+      await chatSignInStatus(ctx, {
+        ticket: s.ticket,
+        reader: reader([junk, mine]),
+      }),
+    ).toMatchObject({ ok: true, state: "done" });
+  });
+  it("keeps the same two limits on every server: codes per caller, polls per sign-in", async () => {
+    const ctx = build();
+    const limits = createChatLoginLimits();
+    let s = await startChatSignIn(ctx, {
+      provider: "whatsapp",
+      client: "9.9.9.9",
+      limits,
+    });
+    for (let i = 1; i < 12; i++)
+      s = await startChatSignIn(ctx, {
+        provider: "whatsapp",
+        client: "9.9.9.9",
+        limits,
+      });
+    if (!s.ok) throw new Error(s.error);
+    expect(
+      await startChatSignIn(ctx, {
+        provider: "whatsapp",
+        client: "9.9.9.9",
+        limits,
+      }),
+    ).toMatchObject({ ok: false, status: 429, reason: "rate" });
+    // Another caller is not held back by that one.
+    expect(
+      (
+        await startChatSignIn(ctx, {
+          provider: "whatsapp",
+          client: "8.8.8.8",
+          limits,
+        })
+      ).ok,
+    ).toBe(true);
+
+    // A poll that comes faster than a page asks is answered without a read.
+    let asked = 0;
+    const reader = { get: async () => (asked++, null) };
+    for (let i = 0; i < 5; i++)
+      expect(
+        await chatSignInStatus(ctx, { ticket: s.ticket, reader, limits }),
+      ).toMatchObject({ ok: true, state: "pending" });
+    expect(asked).toBe(2);
+  });
+
+  it("reads through a server's own holosphere as it does off bare relays: the one whose seal opens", async () => {
+    const ctx = build();
+    const s = await startChatSignIn(ctx, { provider: "whatsapp" });
+    if (!s.ok) throw new Error(s.error);
+    const relay = new Map<string, unknown>();
+    await botConfirms(relay, s.text, {
+      provider: "whatsapp",
+      subject: "ann@lid",
+    });
+    const [key, mine] = [...relay.entries()][0];
+    const event = (item: object, at: number) =>
+      finalizeEvent(
+        {
+          kind: 30078,
+          created_at: at,
+          tags: [
+            ["d", key],
+            ["n", "Holons"],
+          ],
+          content: JSON.stringify(item),
+        },
+        generateSecretKey(),
+      );
+    const junk = { ...(mine as object), sealed: "00".repeat(40) };
+    // The holosphere's own read gives the newest record, a stranger's.
+    const hs = {
+      get: async () => junk,
+      queryNostr: async () => [event(junk, 200), event(mine as object, 100)],
+    };
+    expect(
+      await chatSignInStatus(ctx, {
+        ticket: s.ticket,
+        reader: chatLoginHolosphereReader(hs),
+      }),
+    ).toMatchObject({ ok: true, state: "done" });
+    // One without a raw query reads as before.
+    expect(chatLoginHolosphereReader({ get: hs.get }).all).toBeUndefined();
   });
 });

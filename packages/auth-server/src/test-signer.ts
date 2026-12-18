@@ -21,6 +21,7 @@ export function fakeSigner(opts: { allowRelease?: boolean } = {}) {
   const signer: Pick<
     SignerControlClient,
     | "resolveSignIn"
+    | "accountOfKey"
     | "openAccount"
     | "linkSignIn"
     | "unlinkSignIn"
@@ -31,6 +32,9 @@ export function fakeSigner(opts: { allowRelease?: boolean } = {}) {
     async resolveSignIn(signIn) {
       const row = signIns.get(signIn);
       return row ? (accounts.get(row.account) ?? null) : null;
+    },
+    async accountOfKey(pubkey) {
+      return [...accounts.values()].find((a) => a.pubkey === pubkey) ?? null;
     },
     async openAccount({ signIn, key }) {
       calls.push(`open ${signIn}`);

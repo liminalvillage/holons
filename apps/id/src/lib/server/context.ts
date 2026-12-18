@@ -23,6 +23,12 @@
 //   - ID_RELAYS               relays named in a key's DID document
 //                             (default: HOLOSPHERE_RELAYS)
 //   - ID_NAME                 what the service calls itself (default "Holons ID")
+//   - WHATSAPP_LOGIN_NUMBER / SIGNAL_LOGIN_NUMBER   the bots' numbers: sign in
+//                             with that app (./chat.ts). The bots' confirmations
+//                             are read where they write them: HOLOSPHERE_RELAYS
+//                             and HOLONS_APP, as the bots read them.
+//   - CHAT_LOGIN_AUTHORS      optional: the bots' public keys (hex, commas).
+//                             Then only their records are read at all.
 //
 // Lives under $lib/server, so it is never bundled into the client.
 
@@ -30,7 +36,9 @@ import { env } from "$env/dynamic/private";
 import {
   appOrigins,
   buildAuthContext,
+  createChatLoginLimits,
   createRateLimiter,
+  type ChatLoginLimits,
   custodyReady,
   emailTransportFromEnv,
   parseAppClients,
@@ -39,7 +47,14 @@ import {
   type AuthContext,
   type RateLimiter,
 } from "@holons/auth-server";
-import type { EnvLike, SignerControlClient } from "@holons/core/auth";
+import {
+  chatRelaysFromEnv,
+  signerSharedCustody,
+  withRotation,
+  type EnvLike,
+  type RotatingCustody,
+  type SignerControlClient,
+} from "@holons/core/auth";
 
 export const SESSION_COOKIE = "holons_id";
 
@@ -52,6 +67,16 @@ export interface IdContext {
   relays: string[];
   /** Why nobody may sign in yet (a secret shared or missing, no store). */
   problems: string[];
+  /** Sign-in with a chat app (./chat.ts). */
+  chat: {
+    /** The two chat sign-in keys, asked of the signer; null when no bot number is set. */
+    custody: RotatingCustody | null;
+    /** Where the bots write their confirmations. */
+    relays: string[];
+    appName: string;
+    /** The bots' public keys, when pinned (CHAT_LOGIN_AUTHORS); else any. */
+    authors: string[];
+  };
   limits: {
     /** Codes mailed, per caller and per address. */
     sendByIp: RateLimiter;
@@ -60,6 +85,10 @@ export interface IdContext {
     tryByIp: RateLimiter;
     tokenByIp: RateLimiter;
     keyByIp: RateLimiter;
+    /** Passkey links and sign-ins, per caller. */
+    passkeyByIp: RateLimiter;
+    /** Chat sign-in: codes per caller, polls per sign-in (auth-server). */
+    chat: ChatLoginLimits;
   };
 }
 
@@ -120,8 +149,29 @@ export function buildIdContext(
     .split(",")
     .map((r) => r.trim())
     .filter(Boolean);
+  // The chat sign-in keys come from the bots' master secret, which only the
+  // signer holds: this custody asks the signer for those two keys and can
+  // derive nothing (@holons/core/auth signer-shared.ts).
+  const chatNumbers = !!(auth.chatLogin.whatsapp || auth.chatLogin.signal);
+  let chatCustody: RotatingCustody | null = null;
+  if (sound && chatNumbers) {
+    try {
+      chatCustody = withRotation(
+        signerSharedCustody({
+          url: own("ID_SIGNER_URL"),
+          secret: signerSecret,
+        }),
+      );
+    } catch (err) {
+      auth.warnings.push(
+        `chat sign-in is off: ${(err as Error)?.message ?? err}`,
+      );
+    }
+  }
+  const where = chatRelaysFromEnv(e);
   return {
     auth,
+    chat: { custody: chatCustody, ...where },
     name: (e.ID_NAME || "").trim() || "Holons ID",
     clients,
     origins: appOrigins(clients),
@@ -133,6 +183,8 @@ export function buildIdContext(
       tryByIp: createRateLimiter({ limit: 40, windowMs: TEN_MIN }),
       tokenByIp: createRateLimiter({ limit: 60, windowMs: TEN_MIN }),
       keyByIp: createRateLimiter({ limit: 10, windowMs: TEN_MIN }),
+      passkeyByIp: createRateLimiter({ limit: 30, windowMs: TEN_MIN }),
+      chat: createChatLoginLimits(),
     },
   };
 }

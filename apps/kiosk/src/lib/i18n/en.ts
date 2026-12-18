@@ -707,7 +707,7 @@ export const en = {
   "login.chatOpenSignal": "Open Signal",
   "login.chatScan": "Or scan with your phone.",
   "login.chatNumber":
-    "The bot's number: +{number}. This page continues by itself once the message arrives. Never send a code someone else gave you.",
+    "The bot's number: +{number}. The bot asks you to confirm: reply YES, and this page continues by itself. Never send a code someone else gave you.",
   "login.chatWaiting": "Waiting for your message…",
   "login.chatDone": "Signed in. One moment…",
   "login.chatStarting": "Starting…",

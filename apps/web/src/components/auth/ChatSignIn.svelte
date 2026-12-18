@@ -133,8 +133,8 @@
 			<p class="hint small">Or scan with your phone.</p>
 		{/if}
 		<p class="hint small">
-			The bot's number: <strong>+{started.number}</strong>. This page continues by itself once the
-			message arrives. Never send a code someone else gave you.
+			The bot's number: <strong>+{started.number}</strong>. The bot asks you to confirm: reply YES,
+			and this page continues by itself. Never send a code someone else gave you.
 		</p>
 		<p class="waiting"><span class="dot" aria-hidden="true"></span> Waiting for your message…</p>
 	{:else if error}

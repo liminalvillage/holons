@@ -358,12 +358,54 @@ export async function openChatLogin(
   return { ok: true, grant: out };
 }
 
+/**
+ * Open the confirmation among several records found under a ticket's id
+ * (a relay holds one per author, and anyone may write one): the first this
+ * deployment sealed. A record that is not ours is nobody's confirmation, so
+ * beside none of ours the answer is still `pending`, never `invalid`.
+ */
+export async function openChatLoginAmong(
+  raws: readonly unknown[],
+  opts: { id: string; provider: ChatSurface; sealKey: Uint8Array; now?: number },
+): Promise<ChatLoginOpenVerdict> {
+  let expired = false;
+  for (const raw of raws) {
+    if (raw == null) continue;
+    const v = await openChatLogin(raw, opts);
+    if (v.ok) return v;
+    // Only a record we can tell is ours may say the confirmation ran out.
+    if (v.reason === 'expired' && (await openChatLogin(raw, { ...opts, now: 0 })).ok) expired = true;
+  }
+  return { ok: false, reason: expired ? 'expired' : 'pending' };
+}
+
 // ── Storage ──────────────────────────────────────────────────────────────
 
 /** Write a confirmation where every server of the deployment reads it. */
 export async function storeChatLogin(db: Pick<LinkCodeDB, 'put'>, record: ChatLoginRecord): Promise<void> {
   if (!isChatLoginRecord(record)) throw new Error('invalid chat login record');
   await db.put(LINK_CODES_NAMESPACE, CHAT_LOGIN_LENS, record);
+}
+
+/**
+ * Every record stored under an id, newest first (raw, for
+ * `openChatLoginAmong`), from a reader that can list them; else the one
+ * `readChatLogin` gives.
+ */
+export async function readChatLogins(
+  db: Pick<LinkCodeDB, 'get'> & { all?: (holon: string, lens: string, key: string) => Promise<unknown[]> },
+  id: string,
+): Promise<unknown[]> {
+  if (!HEX64.test(String(id))) return [];
+  if (typeof db.all !== 'function') {
+    const one = await readChatLogin(db, id);
+    return one == null ? [] : [one];
+  }
+  try {
+    return (await db.all(LINK_CODES_NAMESPACE, CHAT_LOGIN_LENS, id)) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 /** The stored confirmation for an id (raw, for `openChatLogin`), or null. */

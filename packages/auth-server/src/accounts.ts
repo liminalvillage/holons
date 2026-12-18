@@ -13,6 +13,8 @@
 import {
   planAddSignIn,
   planSignIn,
+  isChatSurface,
+  provenByChat,
   provenByEmailCode,
   provenByTelegram,
   signerSubjectId,
@@ -54,6 +56,9 @@ export function provenOfSession(identity: SessionIdentity): ProvenSignIn | null 
     return provenByTelegram(identity.profile.id);
   if (identity.kind !== "custodial") return null;
   if (identity.provider === "email") return provenByEmailCode(identity.subject);
+  // A chat account the bot vouched for: like Telegram, no address.
+  if (isChatSurface(identity.provider))
+    return provenByChat(identity.provider, identity.subject);
   const signIn = signerSubjectId({
     provider: identity.provider,
     subject: identity.subject,
@@ -176,7 +181,7 @@ export async function addSignIn(
 /** How a sign-in is shown on the account page: what kind, and a few words. */
 export interface SignInView {
   signIn: string;
-  kind: "email" | "telegram" | "oidc" | "other";
+  kind: "email" | "telegram" | "oidc" | "passkey" | "other";
   /** An address for email; for the rest the page names the provider. */
   label: string;
   /** For OIDC: the issuer, to name the provider by. */
@@ -193,10 +198,20 @@ export function signInView(s: SignInSignInLike): SignInView {
     return { signIn: s.signIn, kind: "email", label: subject, linkedAt: s.linkedAt };
   if (provider === "telegram")
     return { signIn: s.signIn, kind: "telegram", label: "Telegram", linkedAt: s.linkedAt };
+  // A passkey an app added (core passkey-signin.ts): named, its key never shown.
+  if (provider === "passkey")
+    return { signIn: s.signIn, kind: "passkey", label: "Passkey", linkedAt: s.linkedAt };
   if (provider === "oidc") {
     const issuer = subject.slice(0, subject.lastIndexOf("|"));
     return { signIn: s.signIn, kind: "oidc", label: issuerName(issuer), issuer, linkedAt: s.linkedAt };
   }
+  if (provider === "whatsapp" || provider === "signal")
+    return {
+      signIn: s.signIn,
+      kind: "other",
+      label: provider === "whatsapp" ? "WhatsApp" : "Signal",
+      linkedAt: s.linkedAt,
+    };
   return { signIn: s.signIn, kind: "other", label: provider, linkedAt: s.linkedAt };
 }
 

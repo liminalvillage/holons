@@ -22,6 +22,10 @@
 // Dev-only secrets and the vault live in ID_STATE_DIR (default .id-dev/,
 // gitignored), so accounts survive a restart; ID_RESET=1 wipes them.
 //
+// - WhatsApp sign-in is off, as it needs a bot. ID_DEV_WHATSAPP=+39… turns
+//   the page on with a stand-in master secret kept in ID_STATE_DIR; a script
+//   then plays the bot by writing the confirmation to the relay below.
+//
 // Ports: ID_PORT (5180), ID_SIGNER_PORT (7791), ID_RELAY_PORT (7792).
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -68,6 +72,10 @@ const hex32 = () => randomBytes(32).toString('hex');
 let secrets = {};
 try { secrets = JSON.parse(readFileSync(secretsFile, 'utf8')); } catch { /* first run */ }
 for (const k of ['SIGNER_NSEC', 'SIGNER_API_SECRET', 'SIGNER_KEK_SECRET', 'AUTH_JWT_SECRET']) secrets[k] ||= hex32();
+// A stand-in for the bots' master secret, so the chat sign-in can be tried
+// here (ID_DEV_WHATSAPP below). Never a real deployment's.
+const chatNumber = (process.env.ID_DEV_WHATSAPP || '').trim();
+if (chatNumber) secrets.DEV_DERIVATION_SECRET ||= hex32();
 writeFileSync(secretsFile, JSON.stringify(secrets, null, 2), { mode: 0o600 });
 
 // The signer runs from its build, and reads core's: rebuild both when asked
@@ -92,6 +100,7 @@ const signer = await startSigner(
     SIGNER_HTTP_PORT: String(signerPort),
     SIGNER_ALLOW_RELEASE: '1',
     HOLONS_TENANT_RELAY: 'shared',
+    ...(chatNumber ? { SIGNER_LAZY_IMPORT: 'telegram,whatsapp', NOSTR_DERIVATION_SECRET: secrets.DEV_DERIVATION_SECRET } : {}),
   }),
   { log: (m) => console.log(`[id] signer: ${m}`) },
 );
@@ -103,8 +112,8 @@ const clients =
     kairos: { name: 'KairOS', redirects: ['http://localhost:5374/'], custody: 'device', firstParty: true },
     // The phone shells: their verified https return (as deployed), and their
     // own scheme for a simulator build without one (ID_DEV_APP_SCHEMES below).
-    'kronos-app': { name: 'KronOS', native: true, redirects: ['https://rigenerativa.it/app/kronos/auth', 'it.rigenerativa.kronos://auth'], custody: 'device', firstParty: true, methods: ['email'] },
-    'kairos-app': { name: 'KairOS', native: true, redirects: ['https://rigenerativa.it/app/kairos/auth', 'it.rigenerativa.kairos://auth'], custody: 'device', firstParty: true, methods: ['email'] },
+    'kronos-app': { name: 'KronOS', native: true, redirects: ['https://rigenerativa.it/app/kronos/auth', 'it.rigenerativa.kronos://auth'], custody: 'device', firstParty: true },
+    'kairos-app': { name: 'KairOS', native: true, redirects: ['https://rigenerativa.it/app/kairos/auth', 'it.rigenerativa.kairos://auth'], custody: 'device', firstParty: true },
   });
 
 const env = {
@@ -120,6 +129,9 @@ const env = {
   // that for an app that holds the key (auth-server clients.ts).
   ID_DEV_APP_SCHEMES: '1',
   ID_RELAYS: process.env.ID_RELAYS || relayUrl,
+  // WhatsApp sign-in against a stand-in bot: confirmations are read from
+  // the relay above, never from the deployment's.
+  ...(chatNumber ? { WHATSAPP_LOGIN_NUMBER: chatNumber, HOLOSPHERE_RELAYS: relayUrl } : {}),
 };
 // Keys live in the signer: nothing is derived here.
 delete env.NOSTR_DERIVATION_SECRET;

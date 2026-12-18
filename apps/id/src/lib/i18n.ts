@@ -118,6 +118,26 @@ const en = {
   "save.warn":
     "Whoever has this key is you. Keep it offline, and never paste it into a site you do not trust.",
   "save.failed": "The key could not be fetched. Sign in again and retry.",
+  "chat.title": "Sign in with {name}",
+  "chat.lead":
+    "Send this code to the Holons bot on {name}, from your own account. The bot asks you to confirm: reply YES, and this page goes on by itself.",
+  "chat.code": "Your code",
+  "chat.open": "Open {name}",
+  "chat.other": "On another device? Send {text} to {number} on {name}.",
+  "chat.waiting": "Waiting for your message…",
+  "chat.notYet":
+    "Not yet. Reply YES to the bot's question; then it can take a few seconds.",
+  "chat.check": "I sent it",
+  "chat.warn": "Send only the code you see here, never one someone gave you.",
+  "chat.expired": "This code has expired. Start again for a new one.",
+  "chat.used": "This code was already used. Start again for a new one.",
+  "chat.gone": "This code can no longer be used. Start again for a new one.",
+  "chat.off": "This sign-in is not available right now.",
+  "chat.rate": "Too many attempts. Wait a while and try again.",
+  "chat.again": "Start again",
+  "chat.none":
+    "No sign-in with {name} is waiting in this browser. Start again for a code.",
+  "chat.cancel": "Another way in",
   out: "Sign out",
   outAll: "Sign out everywhere",
   "outAll.help":
@@ -225,6 +245,29 @@ const it: Record<Key, string> = {
     "Chi ha questa chiave è te. Tienila offline, e non incollarla mai in un sito di cui non ti fidi.",
   "save.failed":
     "Non è stato possibile prendere la chiave. Accedi di nuovo e riprova.",
+  "chat.title": "Accedi con {name}",
+  "chat.lead":
+    "Manda questo codice al bot di Holons su {name}, dal tuo account. Il bot ti chiede conferma: rispondi SÌ, e questa pagina va avanti da sola.",
+  "chat.code": "Il tuo codice",
+  "chat.open": "Apri {name}",
+  "chat.other":
+    "Su un altro dispositivo? Manda {text} al numero {number} su {name}.",
+  "chat.waiting": "In attesa del tuo messaggio…",
+  "chat.notYet":
+    "Non ancora. Rispondi SÌ alla domanda del bot; poi può volerci qualche secondo.",
+  "chat.check": "L'ho mandato",
+  "chat.warn":
+    "Manda solo il codice che vedi qui, mai uno che ti ha dato qualcun altro.",
+  "chat.expired": "Il codice è scaduto. Ricomincia per averne uno nuovo.",
+  "chat.used": "Il codice è già stato usato. Ricomincia per averne uno nuovo.",
+  "chat.gone":
+    "Questo codice non si può più usare. Ricomincia per averne uno nuovo.",
+  "chat.off": "Questo accesso non è disponibile in questo momento.",
+  "chat.rate": "Troppi tentativi. Aspetta un po' e riprova.",
+  "chat.again": "Ricomincia",
+  "chat.none":
+    "In questo browser non c'è nessun accesso con {name} in attesa. Ricomincia per avere un codice.",
+  "chat.cancel": "Un altro modo per entrare",
   out: "Esci",
   outAll: "Esci ovunque",
   "outAll.help":
@@ -333,6 +376,29 @@ const es: Record<Key, string> = {
     "Quien tiene esta clave eres tú. Guárdala sin conexión, y no la pegues nunca en un sitio en el que no confíes.",
   "save.failed":
     "No se pudo obtener la clave. Accede de nuevo y vuelve a probar.",
+  "chat.title": "Acceder con {name}",
+  "chat.lead":
+    "Envía este código al bot de Holons en {name}, desde tu propia cuenta. El bot te pide que confirmes: responde SÍ, y esta página sigue sola.",
+  "chat.code": "Tu código",
+  "chat.open": "Abrir {name}",
+  "chat.other":
+    "¿En otro dispositivo? Envía {text} al número {number} en {name}.",
+  "chat.waiting": "Esperando tu mensaje…",
+  "chat.notYet":
+    "Todavía no. Responde SÍ a la pregunta del bot; después puede tardar unos segundos.",
+  "chat.check": "Ya lo envié",
+  "chat.warn":
+    "Envía solo el código que ves aquí, nunca uno que te haya dado otra persona.",
+  "chat.expired": "Este código ha caducado. Empieza de nuevo para tener otro.",
+  "chat.used": "Este código ya se usó. Empieza de nuevo para tener otro.",
+  "chat.gone":
+    "Este código ya no se puede usar. Empieza de nuevo para tener otro.",
+  "chat.off": "Este acceso no está disponible ahora.",
+  "chat.rate": "Demasiados intentos. Espera un rato y vuelve a probar.",
+  "chat.again": "Empezar de nuevo",
+  "chat.none":
+    "En este navegador no hay ningún acceso con {name} esperando. Empieza de nuevo para tener un código.",
+  "chat.cancel": "Otra forma de entrar",
   out: "Salir",
   outAll: "Salir en todas partes",
   "outAll.help":

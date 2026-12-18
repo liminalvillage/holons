@@ -10,7 +10,7 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { chatSignInStatus, nativeMagicHandoff } from "@holons/auth-server";
 import { authContext } from "$lib/server/auth/context";
-import { chatLoginReader } from "$lib/server/auth/chatLogin";
+import { chatLoginLimits, chatLoginReader } from "$lib/server/auth/chatLogin";
 import { NATIVE_SCHEME } from "$lib/server/auth/native";
 import {
   mintSession,
@@ -29,6 +29,7 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
   const out = await chatSignInStatus(ctx, {
     ticket: body.ticket,
     reader: chatLoginReader(),
+    limits: chatLoginLimits,
   });
   if (!out.ok) return json({ error: out.error }, { status: out.status });
   if (out.state === "pending")

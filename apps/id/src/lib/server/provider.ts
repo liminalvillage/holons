@@ -43,17 +43,36 @@ export async function rememberTrip(
   else cookies.delete(LINK, { path: "/" });
 }
 
-/** Back from the provider with `identity` proven: never returns. */
+/** Where a trip goes back to, and whether it links. */
+export interface Trip {
+  returnTo: string | null;
+  link: boolean;
+}
+
+/** The trip `rememberTrip` left in the cookies (and forget it there). */
+function takeTrip(cookies: Cookies): Trip {
+  const trip = {
+    returnTo: cookies.get(RETURN) ?? null,
+    link: cookies.get(LINK) === "1",
+  };
+  cookies.delete(RETURN, { path: "/" });
+  cookies.delete(LINK, { path: "/" });
+  return trip;
+}
+
+/**
+ * Back from the provider with `identity` proven: never returns. `trip` is
+ * given by a sign-in that keeps its own (a chat app's, ./chat.ts).
+ */
 export async function arrive(
   cookies: Cookies,
   url: URL,
   ctx: IdContext,
   identity: SessionIdentity,
+  trip: Trip = takeTrip(cookies),
 ): Promise<never> {
-  const returnTo = safeReturnTo(cookies.get(RETURN)) ?? "/account";
-  const link = cookies.get(LINK) === "1";
-  cookies.delete(RETURN, { path: "/" });
-  cookies.delete(LINK, { path: "/" });
+  const returnTo = safeReturnTo(trip.returnTo) ?? "/account";
+  const link = trip.link;
   if (link) {
     const session = await currentSession(cookies, ctx);
     const mine = session ? provenOfSession(session.identity) : null;

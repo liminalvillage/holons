@@ -23,6 +23,7 @@ import {
   isDirectCommand,
   isLinkCodeCommand,
   type GroupTurn,
+  LOGIN_ANSWER_WINDOW_MS,
 } from './chatSandbox.js';
 import { GroupHistories } from './history.js';
 import { MembershipSync, type MembershipOps } from './membership.js';
@@ -43,6 +44,7 @@ function setup(
     sendPrivate?: (p: ChatParticipant, text: string) => Promise<boolean>;
     linkCodes?: boolean;
     login?: boolean;
+    now?: () => number;
     /** Seats in the Telegram person's holon (the bot is admin there by default). */
     personSeats?: Map<string, 'admin' | 'member'>;
   } = {}
@@ -103,7 +105,7 @@ function setup(
     ...(over.login === false ? {} : { loginSealKey: SEAL }),
     telegramBot: '@HolonsBot',
     sendPrivate,
-    now: () => NOW,
+    now: over.now ?? (() => NOW),
   });
   return { sandbox, store, sent, replies, ops, personSeats };
 }
@@ -371,12 +373,54 @@ describe('login <code> in a private chat (sign in on the web)', () => {
     expect(isDirectCommand('logins')).toBe(false);
   });
 
-  it('confirms the code for this account, sealed: no phone number on the relays', async () => {
+  it('asks first, and confirms nothing until the same account says YES', async () => {
     const t = setup();
-    const out = await t.sandbox.directMessage({
+    const asked = await t.sandbox.directMessage({
       participant: BO,
       text: 'login k7qm-3xra',
     });
+    // The code is said back, so the person can hold it against their page.
+    expect(asked).toMatch(/K7QM-3XRA/);
+    expect(asked).toMatch(/Reply YES only if/);
+    expect(logins(t.store)).toHaveLength(0);
+    // Somebody else's YES is not an answer to this account's question.
+    expect(t.sandbox.isLoginAnswer({ id: 'someone-else@lid' }, 'yes')).toBe(
+      false
+    );
+    expect(t.sandbox.isLoginAnswer(BO, 'yes please do it')).toBe(false);
+    expect(t.sandbox.isLoginAnswer(BO, ' Sì! ')).toBe(true);
+    expect(logins(t.store)).toHaveLength(0);
+  });
+
+  it('NO cancels, and a YES after that confirms nothing', async () => {
+    const t = setup();
+    await t.sandbox.directMessage({ participant: BO, text: 'login K7QM-3XRA' });
+    expect(
+      await t.sandbox.directMessage({ participant: BO, text: 'No' })
+    ).toMatch(/nobody was signed in/);
+    expect(t.sandbox.isLoginAnswer(BO, 'yes')).toBe(false);
+    expect(
+      await t.sandbox.directMessage({ participant: BO, text: 'yes' })
+    ).toBeNull();
+    expect(logins(t.store)).toHaveLength(0);
+  });
+
+  it('a YES that comes too late is no answer', async () => {
+    let now = NOW;
+    const t = setup({ now: () => now });
+    await t.sandbox.directMessage({ participant: BO, text: 'login K7QM-3XRA' });
+    now += LOGIN_ANSWER_WINDOW_MS;
+    expect(t.sandbox.isLoginAnswer(BO, 'yes')).toBe(false);
+    expect(logins(t.store)).toHaveLength(0);
+  });
+
+  it('confirms the code for this account, sealed: no phone number on the relays', async () => {
+    const t = setup();
+    await t.sandbox.directMessage({
+      participant: BO,
+      text: 'login k7qm-3xra',
+    });
+    const out = await t.sandbox.directMessage({ participant: BO, text: 'YES' });
     expect(out).toMatch(/go back to the sign-in page/);
     const stored = logins(t.store);
     expect(stored).toHaveLength(1);
@@ -403,6 +447,7 @@ describe('login <code> in a private chat (sign in on the web)', () => {
       text: `/linkcode ${code}`,
     });
     await t.sandbox.directMessage({ participant: BO, text: 'login K7QM-3XRA' });
+    await t.sandbox.directMessage({ participant: BO, text: 'yes' });
     const v = await open(logins(t.store)[0], 'K7QM-3XRA');
     expect(v.ok && v.grant.person).toBe(TG_ID);
   });
@@ -412,11 +457,13 @@ describe('login <code> in a private chat (sign in on the web)', () => {
     expect(
       await t.sandbox.directMessage({ participant: BO, text: 'login' })
     ).toMatch(/Send the code/);
-    for (let i = 0; i < 5; i++)
+    for (let i = 0; i < 5; i++) {
       await t.sandbox.directMessage({
         participant: BO,
         text: 'login K7QM-3XRA',
       });
+      await t.sandbox.directMessage({ participant: BO, text: 'yes' });
+    }
     expect(
       await t.sandbox.directMessage({
         participant: BO,

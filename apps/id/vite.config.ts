@@ -11,5 +11,15 @@ export default defineConfig({
   resolve: { dedupe: ["svelte"] },
   build: { target: "es2022" },
   server: { fs: { strict: false, allow: [".."] } },
-  test: { include: ["src/**/*.test.ts"], environment: "node" },
+  test: {
+    include: ["src/**/*.test.ts"],
+    environment: "node",
+    // The ID signer, from its source: the sign-in tests run against it.
+    alias: {
+      "@holons/signer": resolve(
+        __dirname,
+        "../../packages/signer/src/index.ts",
+      ),
+    },
+  },
 });

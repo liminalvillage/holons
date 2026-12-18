@@ -23,12 +23,15 @@ import { v2 as nip44 } from 'nostr-tools/nip44';
 import {
   bunkerUrl,
   isAccountSubjectId,
+  isPasskeySignIn,
+  passkeySignIn,
   isSignerSubjectId,
   keyRotationTemplate,
   newAccountSubjectId,
   openAdoptedKey,
   parseSignerSubjectId,
   isSignerRole,
+  isSignerSharedContext,
   sealReleasedKey,
   SEALED_KEY_PLAINTEXT,
   type AdoptedKey,
@@ -116,6 +119,8 @@ export interface SignerService {
   rotate(subject: string): Promise<{ from: string; to: string; proof: Event }>;
   /** The account a sign-in opens, or null. */
   resolveSignIn(signIn: string): Promise<SignerAccount | null>;
+  /** The account whose own key is `pubkey`, if any. */
+  accountOfKey(pubkey: string): Promise<SignerAccount | null>;
   /** Open the account of a sign-in, creating it (with the key brought, an imported one, or a new one). */
   openAccount(req: { signIn: string; key?: AdoptedKey }): Promise<SignerOpenResponse>;
   linkSignIn(account: string, signIn: string): Promise<SignerLinkResponse>;
@@ -125,6 +130,11 @@ export interface SignerService {
   release(req: { subject: string; clientPubkey: string }): Promise<SignerReleaseResponse>;
   handle(clientPubkey: string, req: unknown): Promise<Nip46Response | null>;
   readAudit(opts?: { subject?: string; limit?: number }): Promise<AuditEntry[]>;
+  /**
+   * A key the web may hold (`SIGNER_SHARED_CONTEXTS`: the chat sign-in
+   * secrets), from the derivation secret. Refused without the secret.
+   */
+  sharedKey(context: string): Promise<string>;
 }
 
 const sha256hex = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -139,10 +149,13 @@ function assertSubject(subject: string): void {
   if (!isSignerSubjectId(subject)) throw new Error(`signer: not a subject id: ${String(subject).slice(0, 80)}`);
 }
 
-/** A sign-in names what a provider vouched for; an account id is never one. */
+/**
+ * A sign-in names what a provider vouched for, or the key a passkey derives
+ * (`passkey:<pubkey>`, core passkey-signin.ts); an account id is never one.
+ */
 function assertSignIn(signIn: string): void {
-  if (typeof signIn !== 'string' || signIn.length > 512 || !parseSignerSubjectId(signIn)) {
-    throw new Error('signer: not a sign-in id (telegram:/email:/oidc:)');
+  if (typeof signIn !== 'string' || signIn.length > 512 || !(parseSignerSubjectId(signIn) || isPasskeySignIn(signIn))) {
+    throw new Error('signer: not a sign-in id (telegram:/email:/oidc:/passkey:)');
   }
 }
 
@@ -338,6 +351,16 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
       forget(subject);
       // Sessions were authorized for the old pubkey: they sign in again.
       await revoke({ subject, all: true });
+      // So do passkeys. One was added on the old key's word alone, and a key
+      // is changed because someone else may hold it: a passkey they added
+      // must not go on opening the new one. The person adds theirs again.
+      if (isAccountSubjectId(subject)) {
+        for (const s of await store.listSignIns(subject)) {
+          if (!isPasskeySignIn(s.signIn)) continue;
+          await store.deleteSignIn(s.signIn);
+          await audit({ subject, client: '', method: 'unlink', outcome: 'ok', reason: 'passkey (key changed)' });
+        }
+      }
       await audit({ subject, client: '', method: 'rotate', outcome: 'ok', eventId: proof.id });
       return { from: rec.pubkey, to, proof };
     } finally {
@@ -354,9 +377,21 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     return rec ? { account: rec.subject, pubkey: rec.pubkey, status: rec.status } : null;
   }
 
+  async function accountOfKey(pubkey: string): Promise<SignerAccount | null> {
+    const key = String(pubkey ?? '').toLowerCase();
+    if (!HEX64.test(key)) return null;
+    const rec = await store.getSubjectByPubkey(key);
+    return rec && isAccountSubjectId(rec.subject) ? { account: rec.subject, pubkey: rec.pubkey, status: rec.status } : null;
+  }
+
   async function openAccount(req: { signIn: string; key?: AdoptedKey }): Promise<SignerOpenResponse> {
     const signIn = String(req?.signIn ?? '');
     assertSignIn(signIn);
+    // A passkey is added to an account that exists; it never starts one
+    // (its own key would then be a second identity of the same passkey).
+    if (isPasskeySignIn(signIn) && !(await store.getSignIn(signIn))) {
+      throw new Error('signer: a passkey is linked to an account, it does not open one');
+    }
     return serially(async (): Promise<SignerOpenResponse> => {
       const have = await resolveSignIn(signIn);
       if (have) {
@@ -381,6 +416,8 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
         if (pubkey === bunkerPubkey) return { ok: false, reason: 'bad-key' };
         // One key, one row: a key another row holds is that row's alone.
         if (await store.getSubjectByPubkey(pubkey)) return { ok: false, reason: 'key-taken' };
+        // Nor a key that is a passkey of some account: it would open two.
+        if (await store.getSignIn(passkeySignIn(pubkey))) return { ok: false, reason: 'key-taken' };
         let account = newAccountSubjectId();
         while (await store.getSubject(account)) account = newAccountSubjectId();
         const sealed = await sealSecret(custody, account, sk);
@@ -396,7 +433,7 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
   }
 
   /** What an audit line says of a sign-in: its provider, never the address or id. */
-  const signInKind = (signIn: string) => parseSignerSubjectId(signIn)?.provider ?? 'unknown';
+  const signInKind = (signIn: string) => parseSignerSubjectId(signIn)?.provider ?? (isPasskeySignIn(signIn) ? 'passkey' : 'unknown');
 
   async function linkSignIn(account: string, signIn: string): Promise<SignerLinkResponse> {
     assertSignIn(signIn);
@@ -560,6 +597,7 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     setStatus,
     rotate,
     resolveSignIn,
+    accountOfKey,
     openAccount,
     linkSignIn,
     unlinkSignIn,
@@ -567,6 +605,11 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     release,
     handle,
     readAudit: (o) => store.readAudit(o),
+    async sharedKey(context) {
+      if (!isSignerSharedContext(context)) throw new Error('signer: that key is not shared');
+      if (!opts.importFrom) throw new Error('signer: no derivation secret here (SIGNER_LAZY_IMPORT is off)');
+      return bytesToHex(await opts.importFrom.wrappingKey(context));
+    },
   };
 }
 

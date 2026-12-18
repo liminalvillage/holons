@@ -15,7 +15,8 @@ User=holons-id-signer
 Group=holons-id-signer
 EnvironmentFile=/etc/holons-id/signer.env
 WorkingDirectory=/var/lib/holons-id-signer
-ExecStart=/usr/local/bin/node /opt/holons-id/signer/dist/main.js serve
+# Settings stored encrypted (secret.sh) reach the program through this.
+ExecStart=/opt/holons-id/ops/with-credentials.sh /usr/local/bin/node /opt/holons-id/signer/dist/main.js serve
 Restart=on-failure
 RestartSec=5
 MemoryMax=400M

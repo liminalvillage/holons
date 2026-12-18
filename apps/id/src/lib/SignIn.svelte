@@ -13,6 +13,7 @@ script loads, which is when an in-app browser tab is most often used.
     email: boolean;
     telegram: boolean;
     providers: { id: string; label: string }[];
+    chats: { id: string; label: string }[];
   }
 
   let {
@@ -105,7 +106,7 @@ script loads, which is when an in-app browser tab is most often used.
       {#if step === "signin"}<p id="email-help" class="note" style="margin-top:0.6rem">{t(lang, "email.help")}</p>{/if}
     </form>
   {/if}
-  {#if step === "signin" && (methods.providers.length || methods.telegram)}
+  {#if step === "signin" && (methods.providers.length || methods.telegram || methods.chats.length)}
     <div class="stack" class:others={methods.email}>
       {#each methods.providers as p}
         <a class="button" href="/oidc/{p.id}/login?returnTo={back}" rel="nofollow">{t(lang, "provider.go", { name: p.label })}</a>
@@ -113,9 +114,12 @@ script loads, which is when an in-app browser tab is most often used.
       {#if methods.telegram}
         <a class="button" href="/telegram/login?returnTo={back}" rel="nofollow">{t(lang, "provider.go", { name: "Telegram" })}</a>
       {/if}
+      {#each methods.chats as c}
+        <a class="button" href="/chat/{c.id}/start?returnTo={back}" rel="nofollow">{t(lang, "provider.go", { name: c.label })}</a>
+      {/each}
     </div>
   {/if}
-  {#if !methods.email && !methods.providers.length && !methods.telegram}
+  {#if !methods.email && !methods.providers.length && !methods.telegram && !methods.chats.length}
     <p class="problem">{t(lang, "unavailable.title")}</p>
   {/if}
 {/if}

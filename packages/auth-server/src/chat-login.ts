@@ -14,6 +14,7 @@
 //
 // The relay read is a port (`reader`): the app owns its holosphere.
 
+import { createRateLimiter, type RateLimiter } from "./rate-limit.js";
 import {
   chatLinkSecret,
   chatLoginSealKey,
@@ -22,7 +23,9 @@ import {
   isChatSurface,
   isMethodAllowed,
   openChatLogin,
+  openChatLoginAmong,
   readChatLogin,
+  readChatLogins,
   startChatLogin,
   verifyChatLoginTicket,
   type ChatSurface,
@@ -34,9 +37,39 @@ import type { SessionIdentity } from "./session.js";
 /** Reads the shared link-code namespace (a holosphere's `get`). */
 export interface ChatLoginReader {
   get(holon: string, lens: string, key: string): Promise<unknown>;
+  /**
+   * Every record under that key, newest first, where the store keeps one
+   * per author (relays): the confirmation is then the one whose seal opens,
+   * and a stranger's record beside it changes nothing.
+   */
+  all?(holon: string, lens: string, key: string): Promise<unknown[]>;
 }
 
-export type ChatLoginFailure = { ok: false; status: number; error: string };
+export type ChatLoginFailure = {
+  ok: false;
+  status: number;
+  error: string;
+  /** Why, for a page that words it itself. */
+  reason?: "unavailable" | "invalid" | "expired" | "used" | "gone" | "rate";
+};
+
+/**
+ * The two limits every server that offers chat sign-in keeps (one object
+ * per process, handed to both calls): codes made per caller, and status
+ * polls per sign-in, since each poll is a question to the relays.
+ */
+export interface ChatLoginLimits {
+  start: RateLimiter;
+  poll: RateLimiter;
+}
+
+export function createChatLoginLimits(): ChatLoginLimits {
+  return {
+    start: createRateLimiter({ limit: 12, windowMs: 10 * 60_000 }),
+    // The waiting pages ask every 2.5 s.
+    poll: createRateLimiter({ limit: 2, windowMs: 2000 }),
+  };
+}
 
 const NAMES: Record<ChatSurface, string> = {
   whatsapp: "WhatsApp",
@@ -66,13 +99,21 @@ function unavailable(app: string): ChatLoginFailure {
     ok: false,
     status: 404,
     error: `${app} sign-in is not available on this server.`,
+    reason: "unavailable",
   };
 }
 
 /** Start a chat sign-in for the browser (or native app) that asked. */
 export async function startChatSignIn(
   ctx: AuthContext,
-  input: { provider: unknown; returnTo?: unknown; nativeChallenge?: string },
+  input: {
+    provider: unknown;
+    returnTo?: unknown;
+    nativeChallenge?: string;
+    /** Who asks (an address), for `limits.start`. */
+    client?: string;
+    limits?: ChatLoginLimits;
+  },
 ): Promise<
   | {
       ok: true;
@@ -98,6 +139,13 @@ export async function startChatSignIn(
     !chatLoginReady(ctx, provider)
   )
     return unavailable(NAMES[provider]);
+  if (input.limits && !input.limits.start.hit(input.client || "unknown"))
+    return {
+      ok: false,
+      status: 429,
+      error: "Too many sign-in attempts. Wait a few minutes and try again.",
+      reason: "rate",
+    };
   const number = ctx.chatLogin[provider]!;
   const { idSecret } = await secretsOf(ctx.custody!);
   const { code, ticket, expiresAt } = startChatLogin({
@@ -126,7 +174,7 @@ export async function startChatSignIn(
  */
 export async function chatSignInStatus(
   ctx: AuthContext,
-  input: { ticket: unknown; reader: ChatLoginReader },
+  input: { ticket: unknown; reader: ChatLoginReader; limits?: ChatLoginLimits },
 ): Promise<
   | { ok: true; state: "pending"; expiresAt: number }
   | {
@@ -145,8 +193,14 @@ export async function chatSignInStatus(
           ok: false,
           status: 410,
           error: "This sign-in code has expired. Start again.",
+          reason: "expired",
         }
-      : { ok: false, status: 400, error: "This sign-in is not valid." };
+      : {
+          ok: false,
+          status: 400,
+          error: "This sign-in is not valid.",
+          reason: "invalid",
+        };
   }
   const t = v.ticket;
   if (
@@ -154,12 +208,14 @@ export async function chatSignInStatus(
     !chatLoginReady(ctx, t.provider)
   )
     return unavailable(NAMES[t.provider]);
+  // Asked faster than a page asks: still waiting, and the relays are spared.
+  if (input.limits && !input.limits.poll.hit(t.id))
+    return { ok: true, state: "pending", expiresAt: t.exp };
   const { sealKey } = await secretsOf(ctx.custody!);
-  const opened = await openChatLogin(await readChatLogin(input.reader, t.id), {
-    id: t.id,
-    provider: t.provider,
-    sealKey,
-  });
+  const sealed = { id: t.id, provider: t.provider, sealKey };
+  const opened = input.reader.all
+    ? await openChatLoginAmong(await readChatLogins(input.reader, t.id), sealed)
+    : await openChatLogin(await readChatLogin(input.reader, t.id), sealed);
   if (!opened.ok) {
     if (opened.reason === "pending")
       return { ok: true, state: "pending", expiresAt: t.exp };
@@ -167,6 +223,7 @@ export async function chatSignInStatus(
       ok: false,
       status: 410,
       error: "This sign-in code can no longer be used. Start again.",
+      reason: opened.reason === "expired" ? "expired" : "gone",
     };
   }
   // Single use. Remembered until the ticket expires: no status call with
@@ -176,6 +233,7 @@ export async function chatSignInStatus(
       ok: false,
       status: 410,
       error: "This sign-in code was already used. Start again.",
+      reason: "used",
     };
   const { grant } = opened;
   const identity: SessionIdentity =

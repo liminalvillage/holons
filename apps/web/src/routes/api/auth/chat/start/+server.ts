@@ -11,10 +11,7 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 import { isNativeChallenge, startChatSignIn } from "@holons/auth-server";
 import { authContext } from "$lib/server/auth/context";
-import { createRateLimiter } from "$lib/server/auth/rateLimit";
-
-// Codes cost nothing until a bot confirms one, but keep a client from minting thousands.
-const perClient = createRateLimiter({ limit: 30, windowMs: 3_600_000 });
+import { chatLoginLimits } from "$lib/server/auth/chatLogin";
 
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
   let body: { provider?: unknown; returnTo?: unknown; native?: unknown };
@@ -32,16 +29,14 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
   } catch {
     /* adapter without client address */
   }
-  if (!perClient.hit(client)) {
-    return json(
-      { error: "Too many sign-in attempts. Wait a while and try again." },
-      { status: 429 },
-    );
-  }
   const out = await startChatSignIn(authContext(), {
     provider: body.provider,
     returnTo: body.returnTo,
     nativeChallenge: body.native as string | undefined,
+    // Codes cost nothing until a bot confirms one, but a caller is kept
+    // from minting thousands: the same limit on every server.
+    client,
+    limits: chatLoginLimits,
   });
   if (!out.ok) return json({ error: out.error }, { status: out.status });
   const { ok: _ok, ...reply } = out;

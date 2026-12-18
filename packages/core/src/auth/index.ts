@@ -127,15 +127,36 @@ export {
   chatLoginSealKey,
   confirmChatLogin,
   openChatLogin,
+  openChatLoginAmong,
   isChatLoginRecord,
   storeChatLogin,
   readChatLogin,
+  readChatLogins,
   type ChatLoginTicket,
   type ChatLoginTicketVerdict,
   type ChatLoginGrant,
   type ChatLoginRecord,
   type ChatLoginOpenVerdict,
 } from './chat-login.js';
+
+export {
+  HOLOSPHERE_RECORD_KIND,
+  DEFAULT_HOLONS_APP,
+  holosphereRecordFilter,
+  chatLoginFilter,
+  recordOfEvents,
+  recordsOfEvents,
+  RECORD_READ_LIMIT,
+  relayRecordReader,
+  chatRelaysFromEnv,
+} from './chat-login-wire.js';
+
+export {
+  SIGNER_SHARED_CONTEXTS,
+  SIGNER_SHARED_KEY_PATH,
+  isSignerSharedContext,
+  signerSharedCustody,
+} from './signer-shared.js';
 
 export {
   COMMUNITY_SESSION_POLICY,
@@ -208,6 +229,20 @@ export {
   type KeyCustodyMode,
   type PublicAuthConfig,
 } from './policy.js';
+
+export {
+  passkeySignIn,
+  parsePasskeySignIn,
+  isPasskeySignIn,
+  passkeyLinkTemplates,
+  signPasskeyLink,
+  verifyPasskeyLink,
+  passkeyOpenTemplate,
+  signPasskeyOpen,
+  verifyPasskeyOpen,
+  type PasskeyLinkVerdict,
+  type PasskeyOpenVerdict,
+} from './passkey-signin.js';
 
 export {
   NIP46_KIND,
@@ -289,6 +324,7 @@ export {
   provenByEmailCode,
   provenByOidc,
   provenByTelegram,
+  provenByChat,
   withProvenEmail,
   planSignIn,
   planAddSignIn,

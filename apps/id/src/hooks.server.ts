@@ -4,8 +4,15 @@
 // Every page here is a sign-in or consent page: never inside another site's
 // frame, never cached, never leaking its URL (which may carry a code).
 
-import type { Handle } from "@sveltejs/kit";
+import type { Handle, ServerInit } from "@sveltejs/kit";
 import { pickLang } from "$lib/i18n";
+import { idContext } from "$lib/server/context";
+import { checkChat } from "$lib/server/chat";
+
+/** At start: does the signer give the chat sign-in keys? (Logged if not.) */
+export const init: ServerInit = () => {
+  void checkChat(idContext());
+};
 
 export const handle: Handle = async ({ event, resolve }) => {
   event.locals.lang = pickLang(

@@ -73,6 +73,8 @@ export {
   privateChatId,
   isLinkCodeCommand,
   isLoginCommand,
+  parseLoginAnswer,
+  LOGIN_ANSWER_WINDOW_MS,
   leavers,
   type DirectTurn,
   type PrivateTurn,

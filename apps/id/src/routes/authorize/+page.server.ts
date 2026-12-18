@@ -89,6 +89,8 @@ export const load: PageServerLoad = async (event) => {
         redirect(303, `/telegram/login?returnTo=${returnTo}`);
       if (methods.providers.some((p) => p.id === req.method))
         redirect(303, `/oidc/${req.method}/login?returnTo=${returnTo}`);
+      if (methods.chats.some((c) => c.id === req.method))
+        redirect(303, `/chat/${req.method}/start?returnTo=${returnTo}`);
     }
     return {
       ...base,

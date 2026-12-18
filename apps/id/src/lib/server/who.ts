@@ -18,6 +18,7 @@ import {
 } from "@holons/auth-server";
 import { isMethodAllowed, sessionAuthTime } from "@holons/core/auth";
 import { SESSION_COOKIE, type IdContext } from "./context";
+import { CHAT_APPS, CHAT_NAMES, chatOffered, isChatApp } from "./chat";
 
 export async function currentSession(
   cookies: Cookies,
@@ -114,6 +115,9 @@ export function whoOf(identity: SessionIdentity, ctx: IdContext): Who {
   if (identity.kind === "custodial") {
     if (identity.provider === "email")
       return { label: identity.subject, name: identity.profile.name };
+    // A chat account is named by its app: its id is phone-number-grade.
+    if (isChatApp(identity.provider))
+      return { label: CHAT_NAMES[identity.provider] };
     const provider =
       ctx.auth.oidcProviders.find((p) => p.id === identity.providerId)?.label ??
       issuerName(identity.subject.slice(0, identity.subject.lastIndexOf("|")));
@@ -130,6 +134,8 @@ export interface Methods {
   email: boolean;
   telegram: boolean;
   providers: { id: string; label: string }[];
+  /** Chat apps (./chat.ts): WhatsApp, Signal. */
+  chats: { id: string; label: string }[];
 }
 
 /** The sign-in methods this server can finish, narrowed to what an app shows. */
@@ -155,5 +161,11 @@ export function methodsFor(
             .filter((p) => shows(p.id))
             .map((p) => ({ id: p.id, label: p.label }))
         : [],
+    chats: up
+      ? CHAT_APPS.filter((c) => chatOffered(ctx, c) && shows(c)).map((c) => ({
+          id: c,
+          label: CHAT_NAMES[c],
+        }))
+      : [],
   };
 }

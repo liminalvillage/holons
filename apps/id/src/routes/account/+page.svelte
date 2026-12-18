@@ -250,6 +250,9 @@ key" fetches it sealed to a key made in this tab, and opens it here.
         {#if data.methods.telegram}
           <form method="POST" action="/telegram/login"><button class="plain">{t(lang, "ways.add", { name: "Telegram" })}</button></form>
         {/if}
+        {#each data.methods.chats as c}
+          <form method="POST" action="/chat/{c.id}/start"><button class="plain">{t(lang, "ways.add", { name: c.label })}</button></form>
+        {/each}
       </div>
     {/if}
   </section>

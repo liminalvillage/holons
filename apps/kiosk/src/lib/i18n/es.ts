@@ -711,7 +711,7 @@ export const es: Record<MessageKey, Msg> = {
   "login.chatOpenSignal": "Abrir Signal",
   "login.chatScan": "O escanéalo con tu teléfono.",
   "login.chatNumber":
-    "El número del bot: +{number}. Esta página sigue sola cuando llega el mensaje. Nunca envíes un código que te haya dado otra persona.",
+    "El número del bot: +{number}. El bot te pide que confirmes: responde SÍ, y esta página sigue sola. Nunca envíes un código que te haya dado otra persona.",
   "login.chatWaiting": "Esperando tu mensaje…",
   "login.chatDone": "Sesión iniciada. Un momento…",
   "login.chatStarting": "Iniciando…",

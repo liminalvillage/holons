@@ -71,10 +71,18 @@ export {
 
 export {
   chatSignInStatus,
+  createChatLoginLimits,
   startChatSignIn,
   type ChatLoginFailure,
+  type ChatLoginLimits,
   type ChatLoginReader,
 } from "./chat-login.js";
+export {
+  chatLoginHolosphereReader,
+  chatLoginRelayReader,
+  type ChatLoginHolosphere,
+  type ChatRelayReaderOptions,
+} from "./chat-reader.js";
 
 export { isMediaRoute, mediaGrantFor, mediaUrlAuthorized } from "./media.js";
 
@@ -143,6 +151,13 @@ export {
   createWebhookEmailTransport,
   emailTransportFromEnv,
 } from "./mail.js";
+
+export {
+  linkPasskey,
+  openWithPasskey,
+  type PasskeyDeps,
+  type PasskeyResponse,
+} from "./passkey.js";
 
 export {
   exchangeAppCode,

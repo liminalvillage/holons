@@ -17,20 +17,22 @@
 //     account is merely CLAIMING it (verified once, perhaps long ago);
 //   - Microsoft never does: its `email` claim is set by the tenant and need
 //     not be an address the person receives mail at;
-//   - Telegram has no address at all.
+//   - Telegram has no address at all, nor has WhatsApp or Signal.
 //
 // A sign-in that is not vouched for and opens no account yet either starts
-// its own account (Telegram: the key the bot already uses for that person)
+// its own account (Telegram, WhatsApp, Signal: the key the bot already uses
+// for that person)
 // or first proves an address by code (Microsoft, a claimed Google address),
 // which then joins or starts an account like any vouched one.
 
 import { emailDomain, normalizeEmail } from './magic-link.js';
 import type { OidcIdentity } from './oidc.js';
 import { signerSubjectId } from './signer.js';
+import { chatMemberSubject, type ChatSurface } from './custody.js';
 
 /** What a provider proved about the person at the door. */
 export interface ProvenSignIn {
-  /** `email:<addr>` | `oidc:<iss|sub>` | `telegram:<id>` (the signer's spelling). */
+  /** `email:<addr>` | `oidc:<iss|sub>` | `telegram:<id>` | `whatsapp:<id>` | `signal:<id>` (the signer's spelling). */
   signIn: string;
   /** An address proved to be this person's: it joins the account that address opens. */
   vouchedEmail?: string;
@@ -62,6 +64,15 @@ export function provenByTelegram(telegramId: string | number): ProvenSignIn {
   const id = String(telegramId ?? '').trim();
   if (!/^\d{1,20}$/.test(id)) throw new Error('provenByTelegram: expected a Telegram user id');
   return { signIn: signerSubjectId({ provider: 'telegram', subject: id }), needsEmail: false };
+}
+
+/**
+ * A chat account the bot vouched for (`login <code>`, chat-login.ts): like
+ * Telegram, no address, and never joined to anything by itself.
+ */
+export function provenByChat(provider: ChatSurface, subject: string): ProvenSignIn {
+  const s = chatMemberSubject(provider, subject);
+  return { signIn: signerSubjectId(s), needsEmail: false };
 }
 
 const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];

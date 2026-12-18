@@ -16,6 +16,7 @@
   "dependencies": {
     "@holons/core": "workspace:*",
     "jose": "^6.2.3",
+    "nostr-tools": "^2.23.5",
     "nodemailer": "^6.10.1"
   },
   "devDependencies": {

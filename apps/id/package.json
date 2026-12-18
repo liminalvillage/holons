@@ -21,6 +21,7 @@
     "lint": "prettier --check ."
   },
   "devDependencies": {
+    "@holons/signer": "workspace:*",
     "@sveltejs/adapter-node": "^5.5.8",
     "@sveltejs/kit": "^2.59.1",
     "@sveltejs/vite-plugin-svelte": "^5.0.1",

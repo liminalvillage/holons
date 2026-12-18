@@ -9,6 +9,7 @@ import {
   provenByEmailCode,
   provenByOidc,
   provenByTelegram,
+  provenByChat,
   withProvenEmail,
   type KnownAccount,
 } from './joining.js';
@@ -127,5 +128,14 @@ describe('adding a way in while signed in', () => {
     expect(await planAddSignIn(a.account, 'telegram:4242', rows)).toEqual({ step: 'link', signIn: 'telegram:4242' });
     expect(await planAddSignIn(a.account, 'email:ann@example.org', rows)).toEqual({ step: 'already' });
     expect(await planAddSignIn(a.account, 'telegram:7', rows)).toEqual({ step: 'taken' });
+  });
+
+  it('a chat account is like Telegram: no address, and it opens its own account', async () => {
+    const wa = provenByChat('whatsapp', ' 12345@lid ');
+    expect(wa).toEqual({ signIn: 'whatsapp:12345@lid', needsEmail: false });
+    expect(provenByChat('signal', 'ABC-DEF').signIn).toBe('signal:abc-def');
+    expect(() => provenByChat('whatsapp', ' ')).toThrow();
+    const rows = world({ 'email:ann@example.org': acct('a') });
+    expect(await planSignIn(wa, rows)).toEqual({ step: 'open', signIn: 'whatsapp:12345@lid', also: [] });
   });
 });

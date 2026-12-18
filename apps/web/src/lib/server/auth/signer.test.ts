@@ -48,6 +48,7 @@ function fakeSigner() {
     },
     // Holons ID accounts: a tenant server has none.
     resolveSignIn: async () => null,
+    accountOfKey: async () => null,
     openAccount: async () => {
       throw new Error("unused");
     },

@@ -14,6 +14,7 @@ import {
   custodyFromEnv,
   normalizeChatNumber,
   openChatLogin,
+  openChatLoginAmong,
   parseChatLoginCommand,
   parseSignerSubjectId,
   readChatLogin,
@@ -145,6 +146,22 @@ describe('chat login confirmation', () => {
     }))!;
     const v = await openChatLogin(rec, { id: rec.id, provider: 'whatsapp', sealKey, now: T0 });
     expect(v.ok && v.grant.person).toBe('235114395');
+  });
+
+  it('among several records takes the one it sealed; a stranger\'s neither confirms nor spoils', async () => {
+    const { idSecret, sealKey } = await keys();
+    const rec = (await confirmChatLogin({ code: 'K7QM-3XRA', idSecret, sealKey, grant, now: T0 }))!;
+    const opts = { id: rec.id, provider: 'whatsapp' as const, sealKey, now: T0 };
+    const junk = { ...rec, sealed: '00'.repeat(40) };
+    const elsewhere = (await confirmChatLogin({ code: 'K7QM-3XRA', idSecret, sealKey: new Uint8Array(32).fill(9), grant: { ...grant, subject: 'victim@lid' }, now: T0 }))!;
+    const v = await openChatLoginAmong([junk, { not: 'a record' }, elsewhere, rec], opts);
+    expect(v.ok && v.grant.subject).toBe(grant.subject);
+    // Only strangers' records: still waiting for ours, not refused.
+    expect(await openChatLoginAmong([junk, elsewhere], opts)).toEqual({ ok: false, reason: 'pending' });
+    expect(await openChatLoginAmong([], opts)).toEqual({ ok: false, reason: 'pending' });
+    // Ours, run out: says so. A stranger's with a past date says nothing.
+    expect(await openChatLoginAmong([junk, rec], { ...opts, now: rec.expiresAt })).toEqual({ ok: false, reason: 'expired' });
+    expect(await openChatLoginAmong([{ ...junk, expiresAt: T0 - 1 }], opts)).toEqual({ ok: false, reason: 'pending' });
   });
 
   it('is pending before the message, expires after its window', async () => {

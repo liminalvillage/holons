@@ -285,6 +285,20 @@ describe("what a session proves", () => {
     });
   });
 
+  it("a chat session proves its account, like Telegram: no address", () => {
+    expect(
+      provenOfSession({
+        kind: "custodial",
+        provider: "whatsapp",
+        subject: "555@lid",
+        profile: {},
+      }),
+    ).toEqual({ signIn: "whatsapp:555@lid", needsEmail: false });
+    expect(signInView({ signIn: "whatsapp:555@lid", linkedAt: 1 }).label).toBe(
+      "WhatsApp",
+    );
+  });
+
   it("a session by key proves no sign-in", () => {
     expect(
       provenOfSession({

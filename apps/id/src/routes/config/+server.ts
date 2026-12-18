@@ -30,10 +30,15 @@ export const GET: RequestHandler = ({ url }) => {
         ...(m.email ? ["email"] : []),
         ...m.providers.map((p) => p.id),
         ...(m.telegram ? ["telegram"] : []),
+        ...m.chats.map((c) => c.id),
       ],
-      providers: m.providers,
+      // Every method but email and Telegram, named: an app draws a button for each.
+      providers: [...m.providers, ...m.chats],
       // Device-custody apps only: a person may bring their key, sealed to this.
       vault_pubkey: app.custody === "device" ? ctx.auth.signerPubkey : null,
+      // Our own device-custody apps: a passkey may be added to the account
+      // and then sign in by itself (/passkey/link, /passkey/open).
+      passkey: app.custody === "device" && app.firstParty === true,
     },
     { headers: OPEN },
   );
