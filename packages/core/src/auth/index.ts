@@ -333,3 +333,23 @@ export {
   type JoinPlan,
   type AddPlan,
 } from './joining.js';
+
+// ── Holons ID: the client half, for apps that keep the key on the device ──
+export {
+  holonsIdOrigin,
+  beginHolonsIdTrip,
+  readHolonsIdReturn,
+  tripFor,
+  readHolonsIdToken,
+  holonsIdTokenRequest,
+  finishHolonsIdTrip,
+  readHolonsIdConfig,
+  pkceChallenge,
+  HolonsIdError,
+  HOLONS_ID_TRIP_TTL_MS,
+  type HolonsIdTrip,
+  type HolonsIdStart,
+  type HolonsIdProblem,
+  type HolonsIdKey,
+  type HolonsIdConfig,
+} from './holons-id.js';

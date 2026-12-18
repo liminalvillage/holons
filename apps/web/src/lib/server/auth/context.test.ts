@@ -29,20 +29,21 @@ describe("buildAuthContext / publicConfigOf", () => {
     for (const edition of [undefined, "community", "org"]) {
       const ctx = build(edition ? { ...BASE, HOLONS_EDITION: edition } : BASE);
       expect(ctx.policy.edition).toBe("org");
-      expect(ctx.policy.custodialOnly).toBe(true);
+      expect(ctx.policy.custodialOnly).toBe(false);
       expect(ctx.policy.keyCustody).toBe("signer");
-      // No Telegram or self-custody sign-in by default; no signer, so nothing.
+      // No Telegram by default; no signer, so no custodial sign-in. The key
+      // ways in (Holons ID hands the key over, passkey, own key) stay.
       expect(publicConfigOf(ctx)).toEqual({
         edition: "org",
-        custodialOnly: true,
-        methods: [],
+        custodialOnly: false,
+        methods: ["passkey", "nostr"],
         oidcProviders: [],
-        allowKeyExport: false,
+        allowKeyExport: true,
       });
     }
   });
 
-  it("offers email + OIDC only, no key export", () => {
+  it("offers email + OIDC beside the key ways in", () => {
     const ctx = build({
       ...BASE,
       ...SIGNER,
@@ -53,9 +54,9 @@ describe("buildAuthContext / publicConfigOf", () => {
       AUTH_OIDC_GOOGLE_CLIENT_SECRET: "gsecret",
     });
     const pub = publicConfigOf(ctx);
-    expect(pub.methods).toEqual(["email", "oidc"]);
+    expect(pub.methods).toEqual(["email", "oidc", "passkey", "nostr"]);
     expect(pub.oidcProviders).toEqual([{ id: "google", label: "Google" }]);
-    expect(pub.allowKeyExport).toBe(false);
+    expect(pub.allowKeyExport).toBe(true);
     expect(JSON.stringify(pub)).not.toContain("gsecret");
     expect(JSON.stringify(pub)).not.toContain("gid");
     // Keys live in the signer: no derived custody is built at all.
@@ -72,7 +73,7 @@ describe("buildAuthContext / publicConfigOf", () => {
     expect(ctx.signer).toBeNull();
     expect(ctx.custody).toBeNull();
     expect(ctx.custodyError).toMatch(/SIGNER_URL/);
-    expect(publicConfigOf(ctx).methods).toEqual([]);
+    expect(publicConfigOf(ctx).methods).toEqual(["passkey", "nostr"]);
     expect(
       build({ ...BASE, ...SIGNER, SIGNER_PUBKEY: "x" }).custodyError,
     ).toMatch(/SIGNER_PUBKEY/);
