@@ -14,7 +14,10 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
-[ -f "${BACKUP_ENV_FILE:-/etc/holons/backup.env}" ] && . "${BACKUP_ENV_FILE:-/etc/holons/backup.env}"
+# Exported as it is read: restic takes its repository and credentials from
+# the environment.
+# shellcheck disable=SC1090
+[ -f "${BACKUP_ENV_FILE:-/etc/holons/backup.env}" ] && { set -a; . "${BACKUP_ENV_FILE:-/etc/holons/backup.env}"; set +a; }
 
 : "${DRILL_MAX_AGE_HOURS:=36}"   # newest snapshot must be younger than this
 : "${DRILL_MIN_EVENTS:=1}"       # restored export must contain at least this many events

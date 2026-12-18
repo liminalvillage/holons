@@ -129,8 +129,12 @@ systemctl start holons-id-backup && /opt/holons-id/ops/restore-drill.sh
 - The backup holds the keys as ciphertext. The key that opens them
   (`SIGNER_KEK_SECRET`) is deliberately not in it.
 - `restore-drill.sh` restores the latest copy to a throwaway folder and has
-  the signer's own code read it. Run it after the first backup and after any
-  change here; a backup that was never restored is a hope.
+  the signer's own code read it. Run it after the first sign-in and after
+  any change here; a backup that was never restored is a hope. (Before the
+  first account there is no vault file, and it says so.)
+- The rest of the host (the relay's events, other services' state) is the
+  relay backup's job: [`deploy/backup`](../backup), nightly, into the same
+  repository under its own tags.
 
 ### Restore
 

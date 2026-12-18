@@ -14,6 +14,7 @@ set -euo pipefail
 : "${STRFRY_BIN:=strfry}"                 # native mode: strfry binary
 : "${STRFRY_CONFIG:=/etc/strfry.conf}"    # native mode: --config path
 : "${BLOSSOM_DIR:=}"                      # host directory holding Blossom blobs ("" = skip)
+: "${BACKUP_EXTRA_PATHS:=}"                 # other files and folders of state, space-separated ("" = none)
 : "${BACKUP_TAG_PREFIX:=holons}"          # restic tag prefix (per environment, e.g. holons-prod)
 : "${KEEP_DAILY:=14}" "${KEEP_WEEKLY:=8}" "${KEEP_MONTHLY:=12}"
 

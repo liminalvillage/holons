@@ -25,7 +25,12 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 log "restoring the latest ${BACKUP_TAG_PREFIX}-vault copy to a throwaway folder"
 restic restore latest --tag "${BACKUP_TAG_PREFIX}-vault" --target "$OUT" >/dev/null
-[ -f "$OUT/vault/signer-state.json" ] || die "the copy holds no vault state"
+if [ ! -f "$OUT/vault/signer-state.json" ]; then
+  # Before the first account the vault has no file to copy.
+  [ -f "$ID_VAULT_DIR/signer-state.json" ] && die "the copy holds no vault state, but the live vault has one"
+  log "drill passed as far as it can: the copy opens and restores, and there are no accounts yet. Run it again after the first sign-in."
+  exit 0
+fi
 
 count() { "$NODE" -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(s.subjects||{}).length)' "$1"; }
 RESTORED="$(count "$OUT/vault/signer-state.json")"
@@ -33,7 +38,7 @@ LIVE="$( [ -f "$ID_VAULT_DIR/signer-state.json" ] && count "$ID_VAULT_DIR/signer
 
 # The signer's own check of its audit log, with the real settings but the
 # restored folder: the same code that would refuse to start on a bad one.
-( set -a; . /etc/holons-id/signer.env; set +a
+( set -a; . "${ID_SIGNER_ENV_FILE:-/etc/holons-id/signer.env}"; set +a
   SIGNER_STORE_DIR="$OUT/vault" "$NODE" "$SIGNER_JS" verify-audit ) || die "the restored audit log does not verify"
 
 log "drill passed: $RESTORED accounts in the copy, $LIVE live now"
