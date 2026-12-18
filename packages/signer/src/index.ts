@@ -17,6 +17,7 @@ export {
   type SignerStore,
   type SubjectRecord,
   type SubjectStatus,
+  type SignInRecord,
   type ClientGrant,
   type AuditEntry,
   type AuditInput,

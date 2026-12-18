@@ -13,6 +13,11 @@
 //   - key rotation proof   the old key's signed word that names the new key,
 //                          which `@holons/core/org` `reseatRotatedKey` turns
 //                          into `_members` seats
+//   - accounts             (Holons ID) one key that several sign-ins open:
+//                          `account:<id>` subjects, the sign-ins linked to
+//                          them, and the two sealed forms a key travels in —
+//                          out to a person's own device (release) and in
+//                          from a person who already has one (adopt)
 //
 // In the org edition the browser never receives a user's secret key: it
 // generates a throwaway client key, the web server asks the signer to
@@ -21,8 +26,9 @@
 
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex, randomBytes } from '@noble/hashes/utils';
-import { verifyEvent, type Event } from 'nostr-tools/pure';
+import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils';
+import { generateSecretKey, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure';
+import { v2 as nip44 } from 'nostr-tools/nip44';
 import type { CustodialProvider, CustodialSubject } from './custody.js';
 
 const enc = new TextEncoder();
@@ -45,6 +51,120 @@ export function signerSubjectId(s: CustodialSubject): string {
 export function parseSignerSubjectId(id: string): CustodialSubject | null {
   const m = /^(telegram|email|oidc|whatsapp|signal):(.+)$/.exec(String(id ?? ''));
   return m ? { provider: m[1] as CustodialProvider, subject: m[2] } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Accounts (Holons ID)
+// ---------------------------------------------------------------------------
+//
+// A tenant signer keys its rows by sign-in (`email:<addr>`): one sign-in, one
+// key. Holons ID keys them by ACCOUNT: a row `account:<id>` holds the key,
+// and any number of sign-ins point at it, so a person who comes in by email
+// today and with Google tomorrow lands on the same key. The id is random and
+// says nothing about the person; a sign-in can be unlinked or replaced
+// without the row moving.
+
+export const ACCOUNT_SUBJECT_PREFIX = 'account:';
+const ACCOUNT_ID = /^account:[0-9a-f]{32}$/;
+
+/** Is `id` an account's row id (`account:<32 hex>`)? */
+export function isAccountSubjectId(id: unknown): id is string {
+  return typeof id === 'string' && ACCOUNT_ID.test(id);
+}
+
+/** A fresh account row id. */
+export function newAccountSubjectId(random: (n: number) => Uint8Array = randomBytes): string {
+  return `${ACCOUNT_SUBJECT_PREFIX}${bytesToHex(random(16))}`;
+}
+
+/** Anything a signer row may be keyed by: a custodial sign-in or an account. */
+export function isSignerSubjectId(id: unknown): id is string {
+  return isAccountSubjectId(id) || (typeof id === 'string' && parseSignerSubjectId(id) !== null);
+}
+
+// A key leaves the signer for a person's own device, or enters it from one,
+// only as NIP-44 ciphertext to the other end's key, from a THROWAWAY sender
+// key made for that one message: `<sender pubkey>.<ciphertext>`. The two
+// directions say which they are, so one can never be replayed as the other.
+//
+// The sender is not the key being carried, on purpose. Were it, the pair
+// (the key, the other end) would be a NIP-44 conversation the signer itself
+// can open for anyone it signs for: an app holding only a signer connection
+// could ask `nip44_decrypt(peer, blob)` and read the key out of a blob it
+// came across. What authenticates the message is its content: it must hold
+// the very key it claims to be.
+const RELEASE_PREFIX = 'holons-key-release-v2:';
+const ADOPT_PREFIX = 'holons-key-adopt-v2:';
+/** What every sealed key's plaintext starts with: a signer never hands this back from a decrypt. */
+export const SEALED_KEY_PLAINTEXT = 'holons-key-';
+
+function sealKeyTo(secretKey: Uint8Array, peerPubkey: string, prefix: string): string {
+  const peer = String(peerPubkey ?? '').toLowerCase();
+  if (!HEX64.test(peer)) throw new Error('sealed key: the other end must be a 64-hex pubkey');
+  if (!(secretKey instanceof Uint8Array) || secretKey.length !== 32) throw new Error('sealed key: expected a 32-byte secret key');
+  const sender = generateSecretKey();
+  try {
+    const ciphertext = nip44.encrypt(`${prefix}${bytesToHex(secretKey)}`, nip44.utils.getConversationKey(sender, peer));
+    return `${getPublicKey(sender)}.${ciphertext}`;
+  } finally {
+    sender.fill(0);
+  }
+}
+
+/**
+ * Open a sealed key with OUR secret key, given the pubkey it claims to be.
+ * The answer is the 64-hex secret, or null: it must open with our key, say
+ * the right direction, and be the key it says.
+ */
+function openKeyFrom(sealed: unknown, claimedPubkey: unknown, ourSecretKey: Uint8Array, prefix: string): string | null {
+  const pubkey = String(claimedPubkey ?? '').toLowerCase();
+  if (typeof sealed !== 'string' || !sealed || sealed.length > 2048 || !HEX64.test(pubkey)) return null;
+  const dot = sealed.indexOf('.');
+  const sender = sealed.slice(0, dot);
+  if (dot !== 64 || !HEX64.test(sender)) return null;
+  try {
+    const plain = nip44.decrypt(sealed.slice(dot + 1), nip44.utils.getConversationKey(ourSecretKey, sender));
+    if (!plain.startsWith(prefix)) return null;
+    const hex = plain.slice(prefix.length);
+    if (!HEX64.test(hex)) return null;
+    return getPublicKey(hexToBytes(hex)) === pubkey ? hex : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Signer side: an account's key, sealed to the client key a device made. */
+export function sealReleasedKey(secretKey: Uint8Array, clientPubkey: string): string {
+  return sealKeyTo(secretKey, clientPubkey, RELEASE_PREFIX);
+}
+
+/**
+ * Device side: open a released key with the client key only this device
+ * holds. Null unless it opens AND is the key of `pubkey`.
+ */
+export function openReleasedKey(opts: { sealed: unknown; pubkey: unknown; clientSecretKey: Uint8Array }): string | null {
+  return openKeyFrom(opts.sealed, opts.pubkey, opts.clientSecretKey, RELEASE_PREFIX);
+}
+
+/** A key a person brings to their account, as it travels to the signer. */
+export interface AdoptedKey {
+  pubkey: string;
+  /** NIP-44 from a throwaway key to the signer's own key (SIGNER_PUBKEY). */
+  sealed: string;
+}
+
+/**
+ * Device side: seal a key the person already holds to the signer
+ * (`vaultPubkey` = SIGNER_PUBKEY). The servers in between carry ciphertext;
+ * that what opens IS the key of `pubkey` proves the sender held it.
+ */
+export function sealAdoptedKey(secretKey: Uint8Array, vaultPubkey: string): AdoptedKey {
+  return { pubkey: getPublicKey(secretKey), sealed: sealKeyTo(secretKey, vaultPubkey, ADOPT_PREFIX) };
+}
+
+/** Signer side: the 64-hex secret of an adopted key, or null. */
+export function openAdoptedKey(key: Partial<AdoptedKey> | null | undefined, vaultSecretKey: Uint8Array): string | null {
+  return openKeyFrom(key?.sealed, key?.pubkey, vaultSecretKey, ADOPT_PREFIX);
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +316,50 @@ export interface SignerRotateResponse {
   proof: Event;
 }
 
+/** POST /v1/accounts/resolve — the account a sign-in opens, if any. */
+export interface SignerAccount {
+  /** `account:<id>`. */
+  account: string;
+  pubkey: string;
+  status: 'active' | 'suspended';
+}
+
+/** Why an account could not be opened for a sign-in. */
+export type SignerOpenRefusal =
+  /** The sign-in already opens an account, and it holds another key than the one brought. */
+  | 'exists'
+  /** The key brought (or derived) already belongs to another account. */
+  | 'key-taken'
+  /** The key brought does not open: it was not sealed by its holder to this signer. */
+  | 'bad-key';
+
+export type SignerOpenResponse =
+  | { ok: true; account: string; pubkey: string; created: boolean }
+  | { ok: false; reason: SignerOpenRefusal };
+
+export type SignerLinkResponse =
+  | { ok: true }
+  /** `taken`: the sign-in opens another account. */
+  | { ok: false; reason: 'taken' | 'unknown-account' };
+
+export type SignerUnlinkResponse =
+  | { ok: true }
+  /** `last`: an account keeps at least one way in. */
+  | { ok: false; reason: 'last' | 'not-linked' };
+
+export interface SignerSignIn {
+  /** `email:<addr>` | `oidc:<iss|sub>` | `telegram:<id>` … */
+  signIn: string;
+  /** Unix seconds. */
+  linkedAt: number;
+}
+
+/** POST /v1/release — the subject's key, sealed to `clientPubkey` (`openReleasedKey`). */
+export interface SignerReleaseResponse {
+  pubkey: string;
+  sealed: string;
+}
+
 /** A typed client for the control API (the web server's side of the channel). */
 export interface SignerControlClient {
   readonly signerPubkey: string | null;
@@ -207,6 +371,22 @@ export interface SignerControlClient {
   suspendPubkey(pubkey: string): Promise<{ ok: boolean; revoked: number }>;
   resume(subject: string): Promise<{ ok: boolean; revoked: number }>;
   rotate(subject: string): Promise<SignerRotateResponse>;
+  /** The account `signIn` opens, or null when it opens none yet. */
+  resolveSignIn(signIn: string): Promise<SignerAccount | null>;
+  /**
+   * Open the account of `signIn`, creating it when there is none: with the
+   * key the person brings (`sealAdoptedKey`), else a new one.
+   */
+  openAccount(req: { signIn: string; key?: AdoptedKey }): Promise<SignerOpenResponse>;
+  linkSignIn(account: string, signIn: string): Promise<SignerLinkResponse>;
+  unlinkSignIn(account: string, signIn: string): Promise<SignerUnlinkResponse>;
+  signIns(account: string): Promise<SignerSignIn[]>;
+  /**
+   * Hand the subject's key to a person's own device, sealed to the client
+   * key that device made. Only a signer that allows it answers
+   * (SIGNER_ALLOW_RELEASE); a tenant signer refuses.
+   */
+  release(req: { subject: string; clientPubkey: string }): Promise<SignerReleaseResponse>;
 }
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{
@@ -260,6 +440,17 @@ export function createSignerControlClient(opts: {
     suspendPubkey: (pubkey) => call('/v1/subjects/suspend', { pubkey }),
     resume: (subject) => call('/v1/subjects/resume', { subject }),
     rotate: (subject) => call('/v1/subjects/rotate', { subject }),
+    async resolveSignIn(signIn) {
+      const out = await call<{ account: SignerAccount | null }>('/v1/accounts/resolve', { signIn });
+      return out.account ?? null;
+    },
+    openAccount: (req) => call('/v1/accounts/open', req),
+    linkSignIn: (account, signIn) => call('/v1/accounts/link', { account, signIn }),
+    unlinkSignIn: (account, signIn) => call('/v1/accounts/unlink', { account, signIn }),
+    async signIns(account) {
+      return (await call<{ signIns: SignerSignIn[] }>('/v1/accounts/signins', { account })).signIns;
+    },
+    release: (req) => call('/v1/release', req),
   };
 }
 

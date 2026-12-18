@@ -88,6 +88,18 @@ export function createControlHandler(opts: ControlServerOptions) {
       if (!subject && typeof input.pubkey === 'string') subject = (await service.subjectOf(input.pubkey)) ?? '';
       if (!subject && path.startsWith('/v1/subjects/')) return send(res, 404, { error: 'unknown subject' });
       switch (path) {
+        case '/v1/accounts/resolve':
+          return send(res, 200, { account: await service.resolveSignIn(String(input.signIn ?? '')) });
+        case '/v1/accounts/open':
+          return send(res, 200, await service.openAccount(input as never));
+        case '/v1/accounts/link':
+          return send(res, 200, await service.linkSignIn(String(input.account ?? ''), String(input.signIn ?? '')));
+        case '/v1/accounts/unlink':
+          return send(res, 200, await service.unlinkSignIn(String(input.account ?? ''), String(input.signIn ?? '')));
+        case '/v1/accounts/signins':
+          return send(res, 200, { signIns: await service.signIns(String(input.account ?? '')) });
+        case '/v1/release':
+          return send(res, 200, await service.release(input as never));
         case '/v1/authorize':
           return send(res, 200, await service.authorize(input as never));
         case '/v1/revoke':

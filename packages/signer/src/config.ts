@@ -21,10 +21,16 @@
 //                              is OFF and offboarding is the control API (`suspend` by pubkey,
 //                              called by the web admin flow). Default `private`.
 //   SIGNER_LAZY_IMPORT=1       transitional: derive unknown subjects from NOSTR_DERIVATION_SECRET
+//   SIGNER_LAZY_IMPORT=telegram   the same for the listed sign-in providers only (comma-separated).
+//                              Holons ID keeps this on: a Telegram sign-in opens the key the
+//                              bot already uses for that person; every other account is new.
+//   SIGNER_ALLOW_RELEASE=1     Holons ID only: a key may leave for the person's own device,
+//                              sealed to that device's client key. A tenant signer leaves it off.
 
 import { decode as nip19decode } from 'nostr-tools/nip19';
 import { hexToBytes } from '@noble/hashes/utils';
 import {
+  CUSTODIAL_PROVIDERS,
   createSecretCustody,
   signerCustodyFromEnv,
   type CustodyClients,
@@ -45,6 +51,10 @@ export interface SignerConfig {
   policy: SignerPolicy;
   keyCacheTtlMs: number;
   importFrom: KeyCustody | null;
+  /** Sign-in providers `importFrom` answers for; null = all. */
+  importProviders: string[] | null;
+  /** May keys leave for a person's own device (Holons ID)? */
+  allowRelease: boolean;
   /** NIP-43 offboarding source: undefined = discover (NIP-11), null = off. */
   relayPubkey?: string | null;
 }
@@ -58,6 +68,9 @@ export function parseSecretKey(input: string): Uint8Array {
   }
   throw new Error('SIGNER_NSEC must be a 64-hex secret key or an nsec');
 }
+
+const TRUTHY = ['1', 'true', 'on', 'yes'];
+const FALSY = ['0', 'false', 'off', 'no'];
 
 const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
 
@@ -90,7 +103,16 @@ export function signerConfigFromEnv(env: EnvLike, clients: CustodyClients = {}):
     }
   }
   let importFrom: KeyCustody | null = null;
-  if (['1', 'true', 'on', 'yes'].includes(String(env.SIGNER_LAZY_IMPORT || '').toLowerCase())) {
+  let importProviders: string[] | null = null;
+  const lazy = String(env.SIGNER_LAZY_IMPORT || '').trim().toLowerCase();
+  if (lazy && !FALSY.includes(lazy)) {
+    if (!TRUTHY.includes(lazy)) {
+      importProviders = lazy.split(',').map((s) => s.trim()).filter(Boolean);
+      const unknown = importProviders.filter((p) => !(CUSTODIAL_PROVIDERS as readonly string[]).includes(p));
+      if (unknown.length || !importProviders.length) {
+        throw new Error(`SIGNER_LAZY_IMPORT: expected 1, or sign-in providers (${CUSTODIAL_PROVIDERS.join(', ')}); got "${lazy}"`);
+      }
+    }
     if (!env.NOSTR_DERIVATION_SECRET) throw new Error('SIGNER_LAZY_IMPORT needs NOSTR_DERIVATION_SECRET');
     importFrom = createSecretCustody({ secret: env.NOSTR_DERIVATION_SECRET });
   }
@@ -110,6 +132,8 @@ export function signerConfigFromEnv(env: EnvLike, clients: CustodyClients = {}):
     },
     keyCacheTtlMs: num(env.SIGNER_KEY_CACHE_TTL_S, 300) * 1000,
     importFrom,
+    importProviders,
+    allowRelease: TRUTHY.includes(String(env.SIGNER_ALLOW_RELEASE || '').trim().toLowerCase()),
     relayPubkey: isSharedTier(env) ? null : relayPubkeyFrom(env.SIGNER_RELAY_PUBKEY),
   };
 }

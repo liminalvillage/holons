@@ -143,6 +143,29 @@ The control API is HMAC-signed with `SIGNER_API_SECRET` (see
 
 The web server uses `createSignerControlClient` from `@holons/core/auth`.
 
+## Accounts (Holons ID)
+
+Holons ID (`apps/id`) keeps one key per person and lets several sign-ins open
+it. The signer holds both halves: `account:<id>` subjects, and a sign-ins
+table that points each `email:…`, `oidc:…` or `telegram:…` at one account.
+A tenant signer has no rows there and behaves as before.
+
+| Call | Does |
+| --- | --- |
+| `POST /v1/accounts/resolve` | the account a sign-in opens, or none |
+| `POST /v1/accounts/open` | open it, creating it when there is none: with a new key, with the key the Telegram bot derives (`SIGNER_LAZY_IMPORT=telegram`), or with a key the person brings, sealed to the bunker key (`sealAdoptedKey`) |
+| `POST /v1/accounts/link`, `/unlink` | add or remove a way in; never the last, never one that opens another account |
+| `POST /v1/accounts/signins` | the ways in to an account |
+| `POST /v1/release` | the subject's key, NIP-44 sealed to a client key (`openReleasedKey`). Refused unless `SIGNER_ALLOW_RELEASE=1`; rate-limited and audited |
+
+When two sign-ins are one person is not decided here: that rule is
+`@holons/core/auth` `joining.ts`, applied by `@holons/auth-server`.
+
+A released key is out: revoking a device means rotating the key. Back up the
+store and the KEK off the server and test the restore before anyone depends
+on it; without them every account that did not bring or save its own key is
+lost.
+
 ## Relay contract (gateway workstream)
 
 The tenant relay must carry NIP-46 traffic for keys that are not seated

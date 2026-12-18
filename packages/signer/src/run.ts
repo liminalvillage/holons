@@ -30,9 +30,13 @@ export async function startSigner(cfg: SignerConfig, opts: { store?: SignerStore
     relays: cfg.relays,
     policy: cfg.policy,
     importFrom: cfg.importFrom,
+    importProviders: cfg.importProviders,
+    allowRelease: cfg.allowRelease,
     keyCacheTtlMs: cfg.keyCacheTtlMs,
   });
-  if (cfg.importFrom) log('SIGNER_LAZY_IMPORT is on: unknown subjects get their derived (legacy) key — turn it off after the import');
+  if (cfg.importFrom && cfg.importProviders) log(`SIGNER_LAZY_IMPORT: ${cfg.importProviders.join(', ')} sign-ins open their derived (legacy) key`);
+  else if (cfg.importFrom) log('SIGNER_LAZY_IMPORT is on: unknown subjects get their derived (legacy) key — turn it off after the import');
+  if (cfg.allowRelease) log('SIGNER_ALLOW_RELEASE is on: keys may leave for a person\'s own device (Holons ID)');
   const bunker = await startBunker({ service, bunkerSecretKey: cfg.bunkerSecretKey, relays: cfg.relays, relayPubkey: cfg.relayPubkey, log });
   const http = await startControlServer({ service, secret: cfg.apiSecret, port: cfg.httpPort, host: cfg.httpHost, log });
   const addr = http.address();

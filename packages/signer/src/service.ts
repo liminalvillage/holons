@@ -9,6 +9,12 @@
 // authorized for exactly one subject by the web server (after it verified
 // the person's sign-in), must connect once with its single-use secret, and
 // stops working when revoked, expired, or its subject is suspended.
+//
+// Holons ID adds ACCOUNTS: a row `account:<id>` holds the key and any number
+// of sign-ins open it (`openAccount`, `linkSignIn`). An account's key may
+// also leave for the person's own device, sealed to a client key that device
+// made (`release`) — only where the deployment allows it; a tenant signer
+// never hands a key out.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
@@ -16,14 +22,27 @@ import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nost
 import { v2 as nip44 } from 'nostr-tools/nip44';
 import {
   bunkerUrl,
+  isAccountSubjectId,
+  isSignerSubjectId,
   keyRotationTemplate,
+  newAccountSubjectId,
+  openAdoptedKey,
   parseSignerSubjectId,
   isSignerRole,
+  sealReleasedKey,
+  SEALED_KEY_PLAINTEXT,
+  type AdoptedKey,
   type KeyCustody,
   type RotatingCustody,
+  type SignerAccount,
   type SignerAuthorizeRequest,
   type SignerAuthorizeResponse,
+  type SignerLinkResponse,
+  type SignerOpenResponse,
+  type SignerReleaseResponse,
   type SignerRevokeRequest,
+  type SignerSignIn,
+  type SignerUnlinkResponse,
 } from '@holons/core/auth';
 import { openSecret, rewrap, sealSecret } from './envelope.js';
 import { createRateLimiter, DEFAULT_POLICY, kindAllowed, type SignerPolicy } from './policy.js';
@@ -66,6 +85,17 @@ export interface SignerServiceOptions {
    * once `holons-signer import` has run: the secret is then not needed.
    */
   importFrom?: KeyCustody | null;
+  /**
+   * Which sign-in providers `importFrom` answers for (`['telegram']`);
+   * unset = every provider. Holons ID imports only the keys other Holons
+   * surfaces already use for a person (the bot's Telegram key).
+   */
+  importProviders?: readonly string[] | null;
+  /**
+   * May a subject's key leave, sealed to a device's client key (`release`)?
+   * Default false: a tenant signer never hands a key out.
+   */
+  allowRelease?: boolean;
   /** Milliseconds. */
   now?: () => number;
   /** How long an opened key stays in memory, ms (0 = open on every use). Default 5 min. */
@@ -84,6 +114,15 @@ export interface SignerService {
   revoke(req: SignerRevokeRequest): Promise<{ revoked: number }>;
   setStatus(subject: string, status: SubjectStatus): Promise<{ ok: boolean; revoked: number }>;
   rotate(subject: string): Promise<{ from: string; to: string; proof: Event }>;
+  /** The account a sign-in opens, or null. */
+  resolveSignIn(signIn: string): Promise<SignerAccount | null>;
+  /** Open the account of a sign-in, creating it (with the key brought, an imported one, or a new one). */
+  openAccount(req: { signIn: string; key?: AdoptedKey }): Promise<SignerOpenResponse>;
+  linkSignIn(account: string, signIn: string): Promise<SignerLinkResponse>;
+  unlinkSignIn(account: string, signIn: string): Promise<SignerUnlinkResponse>;
+  signIns(account: string): Promise<SignerSignIn[]>;
+  /** The subject's key, sealed to a device's client key. Refused unless `allowRelease`. */
+  release(req: { subject: string; clientPubkey: string }): Promise<SignerReleaseResponse>;
   handle(clientPubkey: string, req: unknown): Promise<Nip46Response | null>;
   readAudit(opts?: { subject?: string; limit?: number }): Promise<AuditEntry[]>;
 }
@@ -97,7 +136,14 @@ function sameHash(a: string, b: string): boolean {
 }
 
 function assertSubject(subject: string): void {
-  if (!parseSignerSubjectId(subject)) throw new Error(`signer: not a custodial subject id: ${subject}`);
+  if (!isSignerSubjectId(subject)) throw new Error(`signer: not a subject id: ${String(subject).slice(0, 80)}`);
+}
+
+/** A sign-in names what a provider vouched for; an account id is never one. */
+function assertSignIn(signIn: string): void {
+  if (typeof signIn !== 'string' || signIn.length > 512 || !parseSignerSubjectId(signIn)) {
+    throw new Error('signer: not a sign-in id (telegram:/email:/oidc:)');
+  }
 }
 
 export function createSignerService(opts: SignerServiceOptions): SignerService {
@@ -116,6 +162,22 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
   const strangerAudits = createRateLimiter(STRANGER_AUDITS_PER_MINUTE, now);
   const denialAudits = createRateLimiter(DENIAL_AUDITS_PER_MINUTE, now);
   const creating = new Map<string, Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }>>();
+  // Opening an account and (un)linking its sign-ins read, decide and write:
+  // one at a time, so two first sign-ins cannot both create.
+  let accountsQueue: Promise<unknown> = Promise.resolve();
+  const serially = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = accountsQueue.then(fn, fn);
+    accountsQueue = run.catch(() => {});
+    return run;
+  };
+  const importProviders = opts.importProviders?.length ? new Set(opts.importProviders) : null;
+  /** The derived (legacy) key of a sign-in, when this deployment imports its provider. */
+  async function importedKey(signIn: string): Promise<Uint8Array | null> {
+    const parsed = parseSignerSubjectId(signIn);
+    if (!opts.importFrom || !parsed) return null;
+    if (importProviders && !importProviders.has(parsed.provider)) return null;
+    return hexToBytes((await opts.importFrom.deriveKey(parsed)).privateKey);
+  }
 
   const audit = (e: Omit<Parameters<SignerStore['appendAudit']>[0], 'at'>) => store.appendAudit({ at: nowS(), ...e });
 
@@ -150,14 +212,12 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
   async function create(subject: string): Promise<{ pubkey: string; created: boolean; origin: SubjectRecord['origin'] }> {
     const existing = await store.getSubject(subject);
     if (existing) return { pubkey: existing.pubkey, created: false, origin: existing.origin };
-    let sk: Uint8Array;
+    // An account is born of a sign-in (`openAccount`), never of its own id.
+    if (isAccountSubjectId(subject)) throw new Error('signer: unknown account');
     let origin: SubjectRecord['origin'] = 'random';
-    if (opts.importFrom) {
-      sk = hexToBytes((await opts.importFrom.deriveKey(parseSignerSubjectId(subject)!)).privateKey);
-      origin = 'imported';
-    } else {
-      sk = generateSecretKey();
-    }
+    let sk = await importedKey(subject);
+    if (sk) origin = 'imported';
+    else sk = generateSecretKey();
     try {
       const pubkey = getPublicKey(sk);
       const sealed = await sealSecret(custody, subject, sk);
@@ -285,6 +345,108 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     }
   }
 
+  // ── Accounts ────────────────────────────────────────────────────────────
+
+  async function resolveSignIn(signIn: string): Promise<SignerAccount | null> {
+    assertSignIn(signIn);
+    const link = await store.getSignIn(signIn);
+    const rec = link ? await store.getSubject(link.account) : null;
+    return rec ? { account: rec.subject, pubkey: rec.pubkey, status: rec.status } : null;
+  }
+
+  async function openAccount(req: { signIn: string; key?: AdoptedKey }): Promise<SignerOpenResponse> {
+    const signIn = String(req?.signIn ?? '');
+    assertSignIn(signIn);
+    return serially(async (): Promise<SignerOpenResponse> => {
+      const have = await resolveSignIn(signIn);
+      if (have) {
+        // The person brought a key, but this sign-in already opens another.
+        if (req.key && String(req.key.pubkey ?? '').toLowerCase() !== have.pubkey) return { ok: false, reason: 'exists' };
+        return { ok: true, account: have.account, pubkey: have.pubkey, created: false };
+      }
+      let sk: Uint8Array | null = null;
+      let origin: SubjectRecord['origin'] = 'random';
+      try {
+        if (req.key) {
+          const hex = openAdoptedKey(req.key, opts.bunkerSecretKey);
+          if (!hex) return { ok: false, reason: 'bad-key' };
+          sk = hexToBytes(hex);
+          origin = 'adopted';
+        } else {
+          sk = await importedKey(signIn);
+          if (sk) origin = 'imported';
+          else sk = generateSecretKey();
+        }
+        const pubkey = getPublicKey(sk);
+        if (pubkey === bunkerPubkey) return { ok: false, reason: 'bad-key' };
+        // One key, one row: a key another row holds is that row's alone.
+        if (await store.getSubjectByPubkey(pubkey)) return { ok: false, reason: 'key-taken' };
+        let account = newAccountSubjectId();
+        while (await store.getSubject(account)) account = newAccountSubjectId();
+        const sealed = await sealSecret(custody, account, sk);
+        await store.putSubject({ subject: account, pubkey, sealed, origin, status: 'active', createdAt: nowS() });
+        await store.putSignIn({ signIn, account, linkedAt: nowS() });
+        await audit({ subject: account, client: '', method: 'create', outcome: 'ok', reason: origin });
+        await audit({ subject: account, client: '', method: 'link', outcome: 'ok', reason: signInKind(signIn) });
+        return { ok: true, account, pubkey, created: true };
+      } finally {
+        sk?.fill(0);
+      }
+    });
+  }
+
+  /** What an audit line says of a sign-in: its provider, never the address or id. */
+  const signInKind = (signIn: string) => parseSignerSubjectId(signIn)?.provider ?? 'unknown';
+
+  async function linkSignIn(account: string, signIn: string): Promise<SignerLinkResponse> {
+    assertSignIn(signIn);
+    return serially(async (): Promise<SignerLinkResponse> => {
+      if (!isAccountSubjectId(account) || !(await store.getSubject(account))) return { ok: false, reason: 'unknown-account' };
+      const have = await store.getSignIn(signIn);
+      if (have) return have.account === account ? { ok: true } : { ok: false, reason: 'taken' };
+      await store.putSignIn({ signIn, account, linkedAt: nowS() });
+      await audit({ subject: account, client: '', method: 'link', outcome: 'ok', reason: signInKind(signIn) });
+      return { ok: true };
+    });
+  }
+
+  async function unlinkSignIn(account: string, signIn: string): Promise<SignerUnlinkResponse> {
+    assertSignIn(signIn);
+    return serially(async (): Promise<SignerUnlinkResponse> => {
+      const all = isAccountSubjectId(account) ? await store.listSignIns(account) : [];
+      if (!all.some((s) => s.signIn === signIn)) return { ok: false, reason: 'not-linked' };
+      if (all.length <= 1) return { ok: false, reason: 'last' };
+      await store.deleteSignIn(signIn);
+      await audit({ subject: account, client: '', method: 'unlink', outcome: 'ok', reason: signInKind(signIn) });
+      return { ok: true };
+    });
+  }
+
+  async function signIns(account: string): Promise<SignerSignIn[]> {
+    if (!isAccountSubjectId(account)) return [];
+    return (await store.listSignIns(account)).map((s) => ({ signIn: s.signIn, linkedAt: s.linkedAt }));
+  }
+
+  async function release(req: { subject: string; clientPubkey: string }): Promise<SignerReleaseResponse> {
+    const subject = String(req?.subject ?? '');
+    assertSubject(subject);
+    const client = String(req?.clientPubkey ?? '').toLowerCase();
+    const refuse = async (why: string): Promise<never> => {
+      await audit({ subject, client: HEX64.test(client) ? client : '', method: 'release', outcome: 'denied', reason: why });
+      throw new Error(`signer: ${why}`);
+    };
+    if (!opts.allowRelease) return refuse('this signer does not release keys');
+    if (!HEX64.test(client)) throw new Error('signer: clientPubkey must be 64-hex');
+    const rec = await store.getSubject(subject);
+    if (!rec) throw new Error('signer: unknown subject');
+    if (rec.status !== 'active') return refuse('this subject is suspended');
+    if (client === bunkerPubkey || client === rec.pubkey) return refuse('a key is released to a device key, not to itself or the signer');
+    if (!perSubject.take(subject)) return refuse('rate limited');
+    const sealed = await withSecret(rec, (sk) => sealReleasedKey(sk, client));
+    await audit({ subject, client, method: 'release', outcome: 'ok' });
+    return { pubkey: rec.pubkey, sealed };
+  }
+
   function parseRequest(raw: unknown): Nip46Request | null {
     const r = raw as Partial<Nip46Request> | null;
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || r.id.length > 128) return null;
@@ -367,6 +529,13 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
             const conv = nip44.utils.getConversationKey(sk, peer);
             return req.method === 'nip44_encrypt' ? nip44.encrypt(req.params[1], conv) : nip44.decrypt(req.params[1], conv);
           });
+          // A key in transit is never an answer. Sealed keys are not
+          // addressed from the key they carry, so this should not open one;
+          // if anything ever does decrypt to one, it stays here.
+          if (req.method === 'nip44_decrypt' && out.startsWith(SEALED_KEY_PLAINTEXT)) {
+            await audit({ subject, client, method: req.method, outcome: 'denied', reason: 'sealed key' });
+            return { id: req.id, error: `${req.method} failed` };
+          }
           await audit({ subject, client, method: req.method, outcome: 'ok' });
           return { id: req.id, result: out };
         } catch {
@@ -390,6 +559,12 @@ export function createSignerService(opts: SignerServiceOptions): SignerService {
     revoke,
     setStatus,
     rotate,
+    resolveSignIn,
+    openAccount,
+    linkSignIn,
+    unlinkSignIn,
+    signIns,
+    release,
     handle,
     readAudit: (o) => store.readAudit(o),
   };

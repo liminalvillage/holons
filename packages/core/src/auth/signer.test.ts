@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 
 import { describe, it, expect } from 'vitest';
+import { v2 as nip44 } from 'nostr-tools/nip44';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import {
   bunkerUrl,
@@ -14,6 +15,13 @@ import {
   verifyControlRequest,
   verifyKeyRotationProof,
   SIGNER_DEFAULT_KINDS,
+  isAccountSubjectId,
+  isSignerSubjectId,
+  newAccountSubjectId,
+  openAdoptedKey,
+  openReleasedKey,
+  sealAdoptedKey,
+  sealReleasedKey,
 } from './signer.js';
 import { createSecretCustody, signerCustodyFromEnv, withRotation, KEK_DERIVATION_PREFIX } from './custody.js';
 
@@ -105,5 +113,77 @@ describe('wrapping keys (signer KEK)', () => {
     expect(c.previous.map((p) => p.keyId)).toEqual(['signer-env:previous-1']);
     expect(() => signerCustodyFromEnv({ SIGNER_KEY_CUSTODY: 'aws-kms' })).toThrow(/SIGNER_KMS_KEY_ID/);
     expect(() => signerCustodyFromEnv({ SIGNER_KEY_CUSTODY: 'aws-kms', SIGNER_KMS_KEY_ID: 'k' })).toThrow(/SIGNER_KEY_CUSTODY=aws-kms/);
+  });
+});
+
+describe('Holons ID: accounts and the key in transit', () => {
+  it('account ids are random, and a signer subject is an account or a sign-in', () => {
+    const a = newAccountSubjectId();
+    expect(a).toMatch(/^account:[0-9a-f]{32}$/);
+    expect(newAccountSubjectId()).not.toBe(a);
+    expect(isAccountSubjectId(a)).toBe(true);
+    expect(isAccountSubjectId('account:xyz')).toBe(false);
+    expect(isAccountSubjectId('email:a@b.co')).toBe(false);
+    expect(isSignerSubjectId(a)).toBe(true);
+    expect(isSignerSubjectId('email:a@b.co')).toBe(true);
+    expect(isSignerSubjectId('nostr:abc')).toBe(false);
+  });
+
+  it('a released key opens only on the device it was sealed to', () => {
+    const account = generateSecretKey();
+    const device = generateSecretKey();
+    const other = generateSecretKey();
+    const pubkey = getPublicKey(account);
+    const sealed = sealReleasedKey(account, getPublicKey(device));
+    expect(sealed).not.toContain(Buffer.from(account).toString('hex'));
+    expect(openReleasedKey({ sealed, pubkey, clientSecretKey: device })).toBe(Buffer.from(account).toString('hex'));
+    expect(openReleasedKey({ sealed, pubkey, clientSecretKey: other })).toBeNull();
+    // Claimed to be another account's key: refused, whatever it decrypts to.
+    expect(openReleasedKey({ sealed, pubkey: getPublicKey(other), clientSecretKey: device })).toBeNull();
+    expect(openReleasedKey({ sealed: 'junk', pubkey, clientSecretKey: device })).toBeNull();
+  });
+
+  it('a key brought to the vault opens only there, and only as the key it says it is', () => {
+    const mine = generateSecretKey();
+    const vault = generateSecretKey();
+    const adopted = sealAdoptedKey(mine, getPublicKey(vault));
+    expect(adopted.pubkey).toBe(getPublicKey(mine));
+    expect(openAdoptedKey(adopted, vault)).toBe(Buffer.from(mine).toString('hex'));
+    expect(openAdoptedKey(adopted, generateSecretKey())).toBeNull();
+    expect(openAdoptedKey({ ...adopted, pubkey: getPublicKey(generateSecretKey()) }, vault)).toBeNull();
+  });
+
+  it('the key itself cannot open what carries it, with either end as the peer', () => {
+    // What an app holding only a signer connection could ask the signer to
+    // do: nip44_decrypt as the account, with the other end as the peer.
+    const account = generateSecretKey();
+    const device = generateSecretKey();
+    const vault = generateSecretKey();
+    const asAccount = (peer: Uint8Array, blob: string) => {
+      const body = blob.slice(blob.indexOf('.') + 1);
+      try {
+        return nip44.decrypt(body, nip44.utils.getConversationKey(account, getPublicKey(peer)));
+      } catch {
+        return null;
+      }
+    };
+    const released = sealReleasedKey(account, getPublicKey(device));
+    expect(asAccount(device, released)).toBeNull();
+    expect(asAccount(device, released.slice(0, 64))).toBeNull();
+    const adopted = sealAdoptedKey(account, getPublicKey(vault));
+    expect(asAccount(vault, adopted.sealed)).toBeNull();
+    // Each message has its own sender: the same key sealed twice differs.
+    expect(sealReleasedKey(account, getPublicKey(device)).slice(0, 64)).not.toBe(released.slice(0, 64));
+  });
+
+  it('a release and an adoption never open as each other', () => {
+    const account = generateSecretKey();
+    const peer = generateSecretKey();
+    const pubkey = getPublicKey(account);
+    // The same two keys, the other direction and purpose.
+    const released = sealReleasedKey(account, getPublicKey(peer));
+    expect(openAdoptedKey({ pubkey, sealed: released }, peer)).toBeNull();
+    const adopted = sealAdoptedKey(account, getPublicKey(peer));
+    expect(openReleasedKey({ sealed: adopted.sealed, pubkey, clientSecretKey: peer })).toBeNull();
   });
 });

@@ -29,3 +29,30 @@ describe('signer config: relay tier', () => {
     expect(() => signerConfigFromEnv({ ...BASE, SIGNER_TENANT_RELAY: 'hybrid' })).toThrow(/unknown relay mode/);
   });
 });
+
+describe('signer config: Holons ID', () => {
+  it('releases no key and imports nothing unless told to', () => {
+    const cfg = signerConfigFromEnv(BASE);
+    expect(cfg.allowRelease).toBe(false);
+    expect(cfg.importFrom).toBeNull();
+    expect(cfg.importProviders).toBeNull();
+  });
+
+  it('SIGNER_LAZY_IMPORT=1 imports every provider; a list only those named', () => {
+    const env = { ...BASE, NOSTR_DERIVATION_SECRET: 'd'.repeat(40) };
+    const all = signerConfigFromEnv({ ...env, SIGNER_LAZY_IMPORT: '1' });
+    expect(all.importFrom).not.toBeNull();
+    expect(all.importProviders).toBeNull();
+    const tg = signerConfigFromEnv({ ...env, SIGNER_LAZY_IMPORT: 'telegram' });
+    expect(tg.importFrom).not.toBeNull();
+    expect(tg.importProviders).toEqual(['telegram']);
+    expect(signerConfigFromEnv({ ...env, SIGNER_LAZY_IMPORT: 'off' }).importFrom).toBeNull();
+    expect(() => signerConfigFromEnv({ ...env, SIGNER_LAZY_IMPORT: 'telegrm' })).toThrow(/SIGNER_LAZY_IMPORT/);
+    expect(() => signerConfigFromEnv({ ...BASE, SIGNER_LAZY_IMPORT: 'telegram' })).toThrow(/NOSTR_DERIVATION_SECRET/);
+  });
+
+  it('SIGNER_ALLOW_RELEASE turns key release on', () => {
+    expect(signerConfigFromEnv({ ...BASE, SIGNER_ALLOW_RELEASE: '1' }).allowRelease).toBe(true);
+    expect(signerConfigFromEnv({ ...BASE, SIGNER_ALLOW_RELEASE: 'no' }).allowRelease).toBe(false);
+  });
+});
