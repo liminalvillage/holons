@@ -90,6 +90,7 @@ Signed logs (fund claims, mints, votes) and private lenses are not brought over;
 - `/fork` - Unbinds federated chats
 - `/federate` - Federates with another holon
 - `/dna` - In a group: what the holon stands for (its DNA, one button per part) and the way to ask to join it. In a private chat: `/dna <holon id>`
+- `/website` - In a group: the holon's public website. Admins publish it and set `/website address <url>`, `/website chat <link|off>`, `/website meeting <name|off>`
 - `/apply <holon id>` - Private chat: walk the holon's DNA (one part per message) and ask to join
 
 ## Content Management

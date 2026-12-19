@@ -123,6 +123,9 @@ importers:
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@holons/site-ui':
+        specifier: workspace:*
+        version: link:../../packages/site-ui
       '@noble/curves':
         specifier: ^1.9.7
         version: 1.9.7
@@ -250,6 +253,9 @@ importers:
       '@holons/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@holons/site-ui':
+        specifier: workspace:*
+        version: link:../../packages/site-ui
       '@mapbox/search-js-web':
         specifier: ^1.0.0-beta.21
         version: 1.5.1(mapbox-gl@3.23.1)
@@ -808,6 +814,22 @@ importers:
         specifier: ^4.0.18
         version: 4.1.5(@opentelemetry/api@1.10.0)(@types/node@22.19.17)(vite@6.4.2(@types/node@22.19.17)(jiti@2.7.0)(sass@1.99.0)(terser@5.46.2)(tsx@4.21.0)(yaml@2.8.4))
 
+  packages/notes-ui:
+    dependencies:
+      '@holons/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.17
+        version: 22.19.17
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.5(@opentelemetry/api@1.10.0)(@types/node@22.19.17)(vite@6.4.2(@types/node@22.19.17)(jiti@2.7.0)(sass@1.99.0)(terser@5.46.2)(tsx@4.21.0)(yaml@2.8.4))
+
   packages/signal-ui:
     dependencies:
       '@holons/chat-ui':
@@ -884,6 +906,31 @@ importers:
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.5(@opentelemetry/api@1.10.0)(@types/node@22.19.17)(vite@6.4.2(@types/node@22.19.17)(jiti@2.7.0)(sass@1.99.0)(terser@5.46.2)(tsx@4.21.0)(yaml@2.8.4))
+
+  packages/site-ui:
+    dependencies:
+      '@holons/core':
+        specifier: workspace:*
+        version: link:../core
+      '@holons/notes-ui':
+        specifier: workspace:*
+        version: link:../notes-ui
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.17
+        version: 22.19.17
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+      holosphere:
+        specifier: workspace:*
+        version: link:../holosphere
       typescript:
         specifier: ^5.7.3
         version: 5.9.3

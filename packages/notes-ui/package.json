@@ -1,0 +1,43 @@
+{
+  "name": "@holons/notes-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The second-brain bridge: a local daemon beside a Markdown/Obsidian vault that proposes needs and offers from your notes and publishes the ones you approve. Calls into @holons/core/notes.",
+  "license": "AGPL-3.0-or-later",
+  "bin": {
+    "holons-notes": "./dist/cli.js"
+  },
+  "exports": {
+    "./holosphere": {
+      "types": "./src/holosphere.ts",
+      "import": "./dist/holosphere.js"
+    },
+    "./negotiate": {
+      "types": "./src/negotiate.ts",
+      "import": "./dist/negotiate.js"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./dist/server.js"
+    },
+    "./state": {
+      "types": "./src/state.ts",
+      "import": "./dist/state.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "node ./dist/cli.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@holons/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.17",
+    "typescript": "^5.7.3",
+    "vitest": "^4.0.18"
+  }
+}

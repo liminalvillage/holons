@@ -1,0 +1,10 @@
+
+# Meeting place for websites (packages/site-ui holons-meeting): systemd holons-meeting on 127.0.0.1:4400
+meet.holons.io {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:4400
+    log {
+        output file /var/snap/caddy/common/meet-holons.io.log
+        format json
+    }
+}

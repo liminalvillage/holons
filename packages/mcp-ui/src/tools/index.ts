@@ -53,6 +53,7 @@ const DOMAINS = [
   'appreciation',
   'lunation',
   'shifts',
+  'site',
 ];
 
 /** A domain file that is there but did not load: its tools are missing. */

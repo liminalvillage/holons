@@ -44,6 +44,23 @@ export function pubkeyOfSecret(secretHex: string): string {
   return getPublicKey(hexToBytes(secretHex.toLowerCase()));
 }
 
+/**
+ * A pasted secret key — `nsec1…` or 64-hex, whitespace and a `nostr:` prefix
+ * tolerated — as lowercase 64-hex, or null when it is neither.
+ */
+export function secretHexOf(input: string | null | undefined): string | null {
+  const raw = String(input ?? '').trim().replace(/^nostr:/i, '');
+  if (HEX64.test(raw)) return raw.toLowerCase();
+  if (!/^nsec1[02-9ac-hj-np-z]+$/i.test(raw)) return null;
+  try {
+    const d = nip19.decode(raw.toLowerCase());
+    if (d.type !== 'nsec') return null;
+    return Array.from(d.data, (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
 /** Why a backup password pair is refused, or null when it is usable. */
 export type BackupPasswordProblem = 'short' | 'mismatch';
 

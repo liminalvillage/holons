@@ -796,6 +796,44 @@ export const en = {
   "settings.groupScreen": "This screen",
   "settings.groupLook": "Look",
   "settings.groupHub": "This {@holon}",
+  // Settings → Website (WebsiteSettings): the holon as a public website
+  "website.title": "Website",
+  "website.publicSite": "Public site",
+  "website.publishedSub":
+    "Anyone can see this {@holon}'s events, needs and offers on its page. Tasks and who takes part stay hidden.",
+  "website.unpublishedSub":
+    "Give this {@holon} a public page with its events, needs and offers, and let other websites show them.",
+  "website.publish": "Publish the site",
+  "website.unpublish": "Stop publishing",
+  "website.published": "The site is published",
+  "website.unpublished": "The site is no longer published",
+  "website.onlyAmbassadors":
+    "Only the {@holon}'s ambassadors can change its website.",
+  "website.address": "Website address",
+  "website.addressSub":
+    "The page above, or your own website once it shows these sections.",
+  "website.urlRule":
+    "The address must be an http or https URL, like https://example.org",
+  "website.embed": "Show it on your website",
+  "website.embedSub":
+    "Paste this into your page. It stays up to date by itself.",
+  "website.copy": "Copy",
+  "website.copied": "Copied",
+  "website.copyFailed": "Could not copy. Select the text and copy it.",
+  "website.chat": "Group chat",
+  "website.chatSub":
+    "Where people can talk with you: a Telegram invite link where admins approve each request.",
+  "website.chatRule":
+    "Use a group's invite link, like https://t.me/+AbCd…, or a public chat address.",
+  "website.meeting": "Meeting place",
+  "website.meetingSub":
+    "Show this {@holon} to the other websites at an event, and see theirs. Leave empty to leave.",
+  "website.meetingRule":
+    "A meeting place has 3 to 64 lowercase letters, digits and dashes.",
+  "website.answers": "Messages from other websites",
+  "website.answeredBy": "Answered by {name}.",
+  "website.nobodyAnswers": "Nobody answers them yet.",
+  "website.saveFailed": "Not saved. Only an ambassador can change the website.",
   "settings.holonName": "Name",
   "settings.holonId": "{@Holon} id",
   "settings.holonNameInvalid": "That is not a name — nothing changed",

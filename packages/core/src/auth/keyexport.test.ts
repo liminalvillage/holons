@@ -14,6 +14,7 @@ import {
   openKeyBackup,
   pubkeyOfSecret,
   sealKeyBackup,
+  secretHexOf,
 } from './keyexport.js';
 
 const fresh = () => {
@@ -67,5 +68,22 @@ describe('exporting your own key', () => {
     expect(sealKeyBackup(sk, short, short, { logn: 8 })).toEqual({ ok: false, problem: 'short' });
     const ok = 'x'.repeat(BACKUP_PASSWORD_MIN);
     expect(backupPasswordProblem(ok, ok)).toBeNull();
+  });
+});
+
+describe('reading a pasted secret key', () => {
+  it('takes an nsec or hex and gives hex back', () => {
+    const { sk } = fresh();
+    expect(secretHexOf(nsecOf(sk))).toBe(sk);
+    expect(secretHexOf(`  nostr:${nsecOf(sk)} `)).toBe(sk);
+    expect(secretHexOf(sk.toUpperCase())).toBe(sk);
+  });
+
+  it('refuses anything else, an npub included', () => {
+    const { pk } = fresh();
+    expect(secretHexOf(npubOf(pk))).toBeNull();
+    expect(secretHexOf('nsec1notreal')).toBeNull();
+    expect(secretHexOf('')).toBeNull();
+    expect(secretHexOf(undefined)).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { nn, words } from '$lib/vocabulary';
   import { readHolonSettings } from '@holons/core/settings';
+  import { hostedSiteUrl, normalizeSiteSettings, saveSiteSettings, siteEmbed, type SiteSettings } from '@holons/core/site';
+  import { publicOrigin } from '$lib/native/api';
   import { onMount, onDestroy, getContext } from 'svelte';
   import { get } from 'svelte/store';
   import { page } from '$app/stores';
@@ -288,6 +290,61 @@
   }
 
   const reasonOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+  // ── Website (@holons/core/site) ────────────────────────────────────────────
+  // Publishing sets `settings.site.url`: this deploy then serves the holon's
+  // page at /s/<holon>, and the address may become the organization's own
+  // website once it embeds it. A guarded field: only an ambassador's word counts.
+  $: site = normalizeSiteSettings(settings) as SiteSettings;
+  $: siteEmbedNow = holonId ? siteEmbed(hostedSiteUrl(publicOrigin(), holonId)) : null;
+  let siteBusy = false;
+  let siteDraft = { url: '', chat: '', meeting: '' };
+  let siteDraftFor = '';
+  $: if (holonId && !loading && siteDraftFor !== `${holonId}|${site.url}|${site.chat}|${site.meeting}`) {
+    siteDraftFor = `${holonId}|${site.url}|${site.chat}|${site.meeting}`;
+    siteDraft = { url: site.url ?? '', chat: site.chat ?? '', meeting: site.meeting ?? '' };
+  }
+  let snippetCopied = false;
+
+  async function saveSite(patch: SiteSettings, done: string) {
+    if (!holosphere || !holonId || siteBusy) return;
+    siteBusy = true;
+    try {
+      const next = await saveSiteSettings(holosphere, holonId, patch, await readHolonSettings(holosphere, holonId));
+      // Keep the form's copy in step, or the next general save writes the old site back.
+      settings = { ...settings, site: next } as typeof settings;
+      settingsStore.update((cur) => ({ ...cur, site: next }));
+      showNotification(done, 'success');
+    } catch (err) {
+      showNotification(`Not saved — ${reasonOf(err)}`, 'error');
+    } finally {
+      siteBusy = false;
+    }
+  }
+  const SITE_SAVED = {
+    url: ['Website address saved', ''],
+    chat: ['Group chat saved', 'Group chat removed'],
+    meeting: ['Meeting place saved', 'Left the meeting place'],
+  } as const;
+  /** Save a field's draft; core says why a value is refused. The address is cleared by Stop publishing, never by emptying it. */
+  function commitSite(field: keyof typeof siteDraft) {
+    const v = siteDraft[field].trim();
+    if (v === (site[field] ?? '') || (!v && field === 'url')) {
+      siteDraft[field] = site[field] ?? '';
+      return;
+    }
+    void saveSite({ [field]: v }, SITE_SAVED[field][v ? 0 : 1]);
+  }
+  async function copySiteSnippet() {
+    if (!siteEmbedNow) return;
+    try {
+      await navigator.clipboard.writeText(siteEmbedNow.snippet);
+      snippetCopied = true;
+      setTimeout(() => (snippetCopied = false), 2000);
+    } catch {
+      showNotification('Could not copy. Select the text and copy it.', 'error');
+    }
+  }
 
   // ── Members by key (NIP-29 join requests) and a linked Telegram chat ──────
   // Both belong to holons founded from a screen (@holons/core/holons,
@@ -1055,6 +1112,59 @@
               {/if}
             </section>
           {/if}
+
+          <!-- The holon as a public website: page, embed, chat, meeting place. -->
+          <section class="settings-section" aria-labelledby="website-title">
+            <h3 id="website-title" class="settings-section__title">Website</h3>
+            {#if site.url}
+              <p class="hub-key__note">Anyone can see this {words.holon}'s events, needs and offers on its page. Tasks and who takes part stay hidden.</p>
+              {#if siteEmbedNow}
+                <a class="site-open" href={siteEmbedNow.page} target="_blank" rel="noopener">{siteEmbedNow.page}</a>
+              {/if}
+            {:else}
+              <p class="hub-key__note">Give this {words.holon} a public page with its events, needs and offers, and let other websites show them.</p>
+            {/if}
+            {#if hubRole === 'admin'}
+              <div class="hub-key__actions">
+                {#if site.url}
+                  <button type="button" class="btn btn--ghost btn--sm" disabled={siteBusy} on:click={() => saveSite({ url: '' }, 'The site is no longer published')}>Stop publishing</button>
+                {:else if siteEmbedNow}
+                  <button type="button" class="btn btn--primary btn--sm" disabled={siteBusy} on:click={() => saveSite({ url: siteEmbedNow.page }, 'The site is published')}>Publish the site</button>
+                {/if}
+              </div>
+            {:else}
+              <p class="hub-key__note">Only the {words.holon}'s ambassadors can change its website.</p>
+            {/if}
+
+            {#if site.url}
+              <div class="settings-field">
+                <label for="site-url" class="settings-field__label">Website address <span class="settings-field__hint">the page above, or your own website once it shows these sections</span></label>
+                <input id="site-url" type="url" class="input" bind:value={siteDraft.url} disabled={hubRole !== 'admin' || siteBusy} on:blur={() => commitSite('url')} on:keydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} placeholder="https://" />
+              </div>
+              {#if siteEmbedNow}
+                <div class="settings-field">
+                  <label for="site-snippet" class="settings-field__label">Show it on your website <span class="settings-field__hint">paste this into your page; it stays up to date by itself</span></label>
+                  <textarea id="site-snippet" class="input site-snippet" readonly rows="7" value={siteEmbedNow.snippet}></textarea>
+                  <div class="hub-key__actions">
+                    <button type="button" class="btn btn--ghost btn--sm" on:click={copySiteSnippet}>{snippetCopied ? 'Copied' : 'Copy'}</button>
+                  </div>
+                </div>
+              {/if}
+            {/if}
+
+            <div class="settings-field">
+              <label for="site-chat" class="settings-field__label">Group chat <span class="settings-field__hint">where people can talk with you: a Telegram invite link where admins approve each request</span></label>
+              <input id="site-chat" type="text" inputmode="url" class="input" bind:value={siteDraft.chat} disabled={hubRole !== 'admin' || siteBusy} on:blur={() => commitSite('chat')} on:keydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} placeholder="https://t.me/+…" />
+            </div>
+            <div class="settings-field">
+              <label for="site-meeting" class="settings-field__label">Meeting place <span class="settings-field__hint">show this {words.holon} to the other websites at an event, and see theirs; empty to leave</span></label>
+              <input id="site-meeting" type="text" class="input" bind:value={siteDraft.meeting} disabled={hubRole !== 'admin' || siteBusy} on:blur={() => commitSite('meeting')} on:keydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} placeholder="winter-fair" />
+            </div>
+            <div class="settings-field">
+              <span class="settings-field__label">Messages from other websites</span>
+              <p class="hub-key__note">{site.agent ? `Answered by ${resolvedName(site.agent, $nameMap)}.` : 'Nobody answers them yet.'}</p>
+            </div>
+          </section>
         {/if}
       </div>
     </div>
@@ -1197,6 +1307,16 @@
     .settings-grid {
       grid-template-columns: 1fr 1fr;
     }
+  }
+
+  .site-open {
+    font-weight: 600;
+    word-break: break-all;
+  }
+  .site-snippet {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.78rem;
+    resize: vertical;
   }
 
   .settings-field {
