@@ -90,12 +90,19 @@ export function createHttpHandler(
     const grantId = oauth ? (req.auth?.extra?.grantId as string | undefined) : undefined;
     const sessionId = req.headers['mcp-session-id'];
     const id = Array.isArray(sessionId) ? sessionId[0] : sessionId;
-    const body = req.method === 'POST' ? await readJson(req).catch(() => Symbol.for('bad-json')) : undefined;
-    if (body === Symbol.for('bad-json')) return jsonRpcError(res, 400, 'Parse error: the body is not JSON');
+    let body: unknown;
+    if (req.method === 'POST') {
+      try {
+        body = await readJson(req);
+      } catch {
+        return jsonRpcError(res, 400, 'Parse error: the body is not JSON');
+      }
+    }
 
     let session = id ? sessions.get(id) : undefined;
     // Someone else's session looks like no session at all.
     if (session && session.grantId !== grantId) session = undefined;
+    let transport = session?.transport;
     if (!session) {
       if (id) return jsonRpcError(res, 404, 'Session not found: start a new one with an initialize request');
       if (req.method !== 'POST' || !isInitializeRequest(body)) {
@@ -127,9 +134,9 @@ export function createHttpHandler(
         if (grantId) oauth?.identities.release(grantId);
         throw err;
       }
-      session = { transport: created, grantId };
+      transport = created;
     }
-    await session.transport.handleRequest(req, res, body);
+    await transport!.handleRequest(req, res, body);
   }
 
   const wrap = (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) =>

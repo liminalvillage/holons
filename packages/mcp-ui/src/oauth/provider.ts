@@ -95,6 +95,8 @@ interface Pending {
   params: AuthorizationParams;
   clientSecretKey: Uint8Array;
   uri: string;
+  /** The connection QR as SVG, rendered on first use. */
+  qr?: string;
   abort: AbortController;
   state: PendingState;
   redirect?: string;
@@ -194,15 +196,7 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
       ip,
     };
     this.pending.set(id, p);
-    nc.connected.then(
-      (signer) => this.complete(p, signer).catch((err) => this.fail(p, err)),
-      (err) => {
-        if (p.state === 'waiting' && !abort.signal.aborted) {
-          p.state = 'failed';
-          p.error = (err as Error)?.message ?? String(err);
-        }
-      },
-    );
+    nc.connected.then((signer) => this.complete(p, signer)).catch((err) => this.fail(p, err));
     res.redirect(302, new URL(`/oauth/connect/${id}`, this.opts.publicUrl).href);
   }
 
@@ -307,6 +301,7 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
 
   /** New tokens for a grant, stored with `also` in one write. */
   private issue(grant: Grant, also: Record<string, TokenRecord> = {}): OAuthTokens {
+    this.sweep(); // refresh-only deployments never reach authorize()
     const now = this.now();
     const access = token();
     const refresh = token();
@@ -484,7 +479,7 @@ code{word-break:break-all;font-size:.8rem}.muted{opacity:.7;font-size:.9rem}hr{b
 async function connectPage(p: Pending, webUrl?: URL): Promise<string> {
   const name = p.client.client_name ?? 'An MCP client';
   const host = new URL(p.params.redirectUri).host;
-  const qr = await QRCode.toString(p.uri, { type: 'svg', margin: 1 });
+  const qr = (p.qr ??= await QRCode.toString(p.uri, { type: 'svg', margin: 1 }));
   const holons = webUrl
     ? `<hr><h2>Or sign in with Holons</h2><p>If your Holons server keeps your key for you, sign in there instead.</p>
 <p><a class="btn" href="/oauth/connect/${esc(p.id)}/holons">Sign in with Holons</a></p>`

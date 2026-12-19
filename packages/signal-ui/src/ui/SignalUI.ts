@@ -235,11 +235,12 @@ export class SignalUI {
     const photos = msg.attachments.filter(a => isImage(a) || isPdf(a));
     if (photos.length)
       this.recent.remember(groupId, msg.sourceUuid, msg.timestamp, photos);
-    // A typed command (/task …) is for the bot, mentioned or not.
-    const addressed =
-      isAddressedToBot(msg, this.bot()) ||
-      this.sandbox.isCommand(msg.text) ||
-      this.sandbox.expectsAnswer(groupId, [msg.sourceUuid]);
+    const addressed = this.sandbox.isAddressed(
+      groupId,
+      [msg.sourceUuid],
+      msg.text,
+      isAddressedToBot(msg, this.bot())
+    );
     if (
       !shouldRespondInGroup({
         addressed,

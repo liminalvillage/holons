@@ -80,10 +80,6 @@ export class OAuthStore {
     this.save();
   }
 
-  putToken(token: string, record: TokenRecord): void {
-    this.putTokens({ [token]: record });
-  }
-
   /** Store several tokens in one write: every save seals the whole state. */
   putTokens(records: Record<string, TokenRecord>): void {
     for (const [token, record] of Object.entries(records)) this.state.tokens[hashToken(token)] = record;

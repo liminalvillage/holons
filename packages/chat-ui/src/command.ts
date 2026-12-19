@@ -81,41 +81,50 @@ function failure(content: string): string {
  * returned it; `withImages` when the reply carries an image (a board) that
  * already says it all.
  */
-export function formatCommandResult(
+function format(
   name: string,
   content: string,
   isError: boolean,
   withImages = false
 ): string {
-  if (isError) return clip(`/${name} did not work: ${failure(content)}`);
+  if (isError) return `/${name} did not work: ${failure(content)}`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch {
     // Not JSON: a board keeps its summary, the rest is for the model.
     const summary = withImages ? boardSummary(content) : null;
-    return clip(summary ?? (content.trim() || 'Done.'));
+    return summary ?? (content.trim() || 'Done.');
   }
-  if (Array.isArray(parsed)) return clip(list(parsed));
-  if (!isObj(parsed)) return clip(String(parsed));
+  if (Array.isArray(parsed)) return list(parsed);
+  if (!isObj(parsed)) return String(parsed);
   if (parsed.success === false || typeof parsed.error === 'string')
-    return clip(`/${name} did not work: ${failure(content)}`);
+    return `/${name} did not work: ${failure(content)}`;
   if (typeof parsed.message === 'string' && parsed.message.trim())
-    return clip(parsed.message.trim());
+    return parsed.message.trim();
 
   // A list the tool returned (the first array of records or strings).
   for (const [k, v] of Object.entries(parsed))
     if (Array.isArray(v) && k !== 'warnings')
-      return clip(list(v, k.replace(/_/g, ' ')));
+      return list(v, k.replace(/_/g, ' '));
   // One record it made or read.
   for (const v of Object.values(parsed))
-    if (isObj(v) && labelOf(v)) return clip(`Done: ${line(v)}`);
-  if (labelOf(parsed)) return clip(`Done: ${line(parsed)}`);
+    if (isObj(v) && labelOf(v)) return `Done: ${line(v)}`;
+  if (labelOf(parsed)) return `Done: ${line(parsed)}`;
   const scalars = Object.entries(parsed)
     .filter(
       ([k, v]) => k !== 'success' && (v === null || typeof v !== 'object')
     )
     .slice(0, MAX_LINES)
     .map(([k, v]) => `${k}: ${String(v)}`);
-  return clip(scalars.length ? scalars.join('\n') : 'Done.');
+  return scalars.length ? scalars.join('\n') : 'Done.';
+}
+
+export function formatCommandResult(
+  name: string,
+  content: string,
+  isError: boolean,
+  withImages = false
+): string {
+  return clip(format(name, content, isError, withImages));
 }

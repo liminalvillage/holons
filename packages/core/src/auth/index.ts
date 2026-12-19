@@ -159,7 +159,7 @@ export {
   type MagicLinkPayload,
   type MagicLinkVerdict,
 } from './magic-link.js';
-export { NATIVE_CHALLENGE_RE } from './mac.js';
+export { NATIVE_CHALLENGE_RE, b64url, fromB64url } from './mac.js';
 
 export {
   MEDIA_GRANT_TTL_S,

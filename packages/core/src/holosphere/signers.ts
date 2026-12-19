@@ -133,19 +133,24 @@ export async function remoteSignerFromBunker(opts: BunkerConnectOptions): Promis
   const clientSecretKey = opts.clientSecretKey ?? generateSecretKey();
   const client = opts.createClient
     ? await opts.createClient(clientSecretKey, bp)
-    : await (async () => {
-        const { BunkerSigner } = await import('nostr-tools/nip46');
-        return BunkerSigner.fromBunker(clientSecretKey, { pubkey: bp.pubkey, relays: bp.relays, secret: bp.secret }) as unknown as BunkerClientLike;
-      })();
+    : ((await import('nostr-tools/nip46')).BunkerSigner.fromBunker(clientSecretKey, {
+        pubkey: bp.pubkey,
+        relays: bp.relays,
+        secret: bp.secret,
+      }) as unknown as BunkerClientLike);
   if (!opts.connected) await client.connect();
   const pubkey = (await client.getPublicKey()).toLowerCase();
   if (opts.expectPubkey && opts.expectPubkey.toLowerCase() !== pubkey) {
     await client.close().catch(() => {});
     throw new Error('remoteSignerFromBunker: the signer answers for a different key than this session');
   }
+  return { ...signerOver(client, pubkey), clientSecretKey };
+}
+
+/** A RemoteSigner over a connected NIP-46 client: events are checked to come back signed by `pubkey`. */
+function signerOver(client: BunkerClientLike, pubkey: string): RemoteSigner & { close: () => Promise<void> } {
   return {
     pubkey,
-    clientSecretKey,
     signEvent: checkedSign(pubkey, (t) => client.signEvent(t)),
     nip44Encrypt: (peer, pt) => client.nip44Encrypt(peer, pt),
     nip44Decrypt: (peer, ct) => client.nip44Decrypt(peer, ct),
@@ -207,19 +212,14 @@ export function remoteSignerFromNostrConnect(opts: NostrConnectOptions): NostrCo
   const connected = (async () => {
     const client = opts.createClient
       ? await opts.createClient(clientSecretKey, uri, maxWait)
-      : await (async () => {
-          const { BunkerSigner } = await import('nostr-tools/nip46');
-          return (await BunkerSigner.fromURI(clientSecretKey, uri, {}, maxWait)) as unknown as BunkerClientLike & { bp: BunkerPointerLike };
-        })();
+      : ((await (await import('nostr-tools/nip46')).BunkerSigner.fromURI(clientSecretKey, uri, {}, maxWait)) as unknown as BunkerClientLike & {
+          bp: BunkerPointerLike;
+        });
     const pubkey = (await client.getPublicKey()).toLowerCase();
     return {
-      pubkey,
+      ...signerOver(client, pubkey),
       clientSecretKey,
       bunker: { pubkey: client.bp.pubkey, relays: client.bp.relays?.length ? client.bp.relays : opts.relays, secret: null },
-      signEvent: checkedSign(pubkey, (t) => client.signEvent(t)),
-      nip44Encrypt: (peer: string, pt: string) => client.nip44Encrypt(peer, pt),
-      nip44Decrypt: (peer: string, ct: string) => client.nip44Decrypt(peer, ct),
-      close: () => client.close(),
     };
   })();
   return { uri, clientSecretKey, connected };

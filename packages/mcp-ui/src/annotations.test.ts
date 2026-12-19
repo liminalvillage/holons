@@ -3,7 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { annotateTools, annotationsFor, toolEffect, toolTitle } from './annotations.js';
+import { annotateTools, annotationsFor, effectFromWords, EXCEPTIONS, toolEffect, toolTitle } from './annotations.js';
 import { registerAllTools, type ToolDeps } from './tools/index.js';
 
 const deps = {
@@ -31,7 +31,7 @@ describe('tool annotations', () => {
       .filter(([, t]) => !t.title || !t.annotations || (t.annotations.readOnlyHint !== true && typeof t.annotations.destructiveHint !== 'boolean'))
       .map(([name]) => name);
     expect(missing).toEqual([]);
-  });
+  }, 30_000); // imports every tool domain: about 5 s alone, more under a full run
 
   it('mark reads read-only and removals destructive', () => {
     expect(annotationsFor('task_get').annotations).toMatchObject({ readOnlyHint: true });
@@ -41,6 +41,19 @@ describe('tool annotations', () => {
     expect(toolEffect('user_profile_get')).toBe('write');
     expect(toolEffect('market_match')).toBe('read');
     expect(toolEffect('command_execute')).toBe('destructive');
+  });
+
+  it('keep only exceptions the name rules cannot derive', () => {
+    const redundant = Object.entries(EXCEPTIONS)
+      .filter(([name, effect]) => {
+        try {
+          return effectFromWords(name) === effect;
+        } catch {
+          return false;
+        }
+      })
+      .map(([name]) => name);
+    expect(redundant).toEqual([]);
   });
 
   it('refuse a tool they cannot classify, so none ships unannotated', () => {

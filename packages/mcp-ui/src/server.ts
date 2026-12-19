@@ -34,20 +34,24 @@ export async function createServer(identity?: SessionIdentity): Promise<McpServe
 }
 
 function processDeps(): ToolDeps {
+  // Built on first use, then reused: the key is read from the environment once.
+  let signer: ReturnType<typeof signerFromSecretKey> | null | undefined;
+  const processSigner = () => {
+    if (signer === undefined) {
+      const secret = getSignerSecret();
+      signer = secret ? signerFromSecretKey(secret) : null;
+    }
+    return signer;
+  };
   return {
     getHoloSphere,
     resolveActor,
-    getSigner: () => {
-      const secret = getSignerSecret();
-      return secret ? signerFromSecretKey(secret) : null;
-    },
+    getSigner: processSigner,
     // This server holds one key: it can sign as the actor only when the actor
     // IS that key (HOLONS_ACTOR_ID set to its pubkey). Anyone else: no signer.
     getActorSigner: () => {
-      const secret = getSignerSecret();
-      if (!secret) return null;
-      const signer = signerFromSecretKey(secret);
-      return String(resolveActor().id).toLowerCase() === signer.pubkey ? signer : null;
+      const s = processSigner();
+      return s && String(resolveActor().id).toLowerCase() === s.pubkey ? s : null;
     },
   };
 }

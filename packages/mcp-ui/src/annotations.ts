@@ -20,7 +20,7 @@ export type ToolEffect = 'read' | 'write' | 'destructive';
  * remove or overwrite one. Destructive: they can overwrite, remove, revoke or
  * run anything.
  */
-const EXCEPTIONS: Record<string, ToolEffect> = {
+export const EXCEPTIONS: Record<string, ToolEffect> = {
   // Pure helpers and computations over what is passed in or read.
   user_create_default_profile: 'read',
   checklist_build_object: 'read',
@@ -32,7 +32,6 @@ const EXCEPTIONS: Record<string, ToolEffect> = {
   expense_toggle_participant: 'read',
   expense_remove_participant: 'read',
   library_detect_item_type: 'read',
-  expense_coerce_split_with: 'read',
   market_match: 'read',
   stock_moves: 'read',
   stock_shelf: 'read',
@@ -46,7 +45,6 @@ const EXCEPTIONS: Record<string, ToolEffect> = {
   dna_walk_steps: 'read',
   pot_rights_commitment: 'read',
   pot_collect_args: 'read',
-  calendar_ical_feed: 'read',
   calendar_rsvp_is_attending: 'read',
   federation_requests: 'read',
   holon_join_requests: 'read',
@@ -56,8 +54,6 @@ const EXCEPTIONS: Record<string, ToolEffect> = {
   privacy_of: 'read',
   reminder_due: 'read',
   shift_mine: 'read',
-  holon_list_mine: 'read',
-  federation_settings_hex_read: 'read',
   // Named like reads, but they write.
   user_profile_get: 'write', // creates a default profile when there is none
   user_profile_ensure: 'write',
@@ -65,7 +61,6 @@ const EXCEPTIONS: Record<string, ToolEffect> = {
   holon_telegram_link_offer: 'write',
   pot_rights_cut: 'write', // appends to the rights log with publish=true
   // Additive, though the verb could suggest otherwise.
-  task_complete: 'write',
   shift_take: 'write',
   library_borrow: 'write',
   library_return: 'write',
@@ -82,10 +77,7 @@ const EXCEPTIONS: Record<string, ToolEffect> = {
   pot_payout_address: 'destructive', // address "" clears it
   holon_remember: 'destructive', // or forget
   federation_request_answer: 'destructive', // accepting an unlink drops the link
-  stock_reorder_to_shopping: 'destructive', // replaces earlier rows
   need_close: 'destructive',
-  need_sync_shopping: 'destructive', // takes back what nobody answered
-  offer_sync_surplus: 'destructive', // withdraws surplus offers
   shift_drop: 'destructive',
   holon_join_decline: 'destructive',
 };
@@ -107,7 +99,11 @@ const WRITE_WORDS = new Set(['create', 'add', 'record', 'publish', 'append', 'sh
 
 /** What a tool does to the holon, from its name. Throws for a name it cannot place. */
 export function toolEffect(name: string): ToolEffect {
-  if (EXCEPTIONS[name]) return EXCEPTIONS[name];
+  return EXCEPTIONS[name] ?? effectFromWords(name);
+}
+
+/** The effect the name's words give, ignoring EXCEPTIONS. */
+export function effectFromWords(name: string): ToolEffect {
   const words = name.split('_');
   if (words.some((w) => DESTRUCTIVE_WORDS.has(w))) return 'destructive';
   if (words[0] === 'score' || words[0] === 'settings' && words.includes('get')) return 'read';
@@ -162,6 +158,14 @@ export function toolTitle(name: string): string {
 
 /** The annotations a tool is registered with. */
 export function annotationsFor(name: string): { title: string; annotations: ToolAnnotations } {
+  let cached = memo.get(name);
+  if (!cached) memo.set(name, (cached = computeAnnotations(name)));
+  return cached;
+}
+
+const memo = new Map<string, { title: string; annotations: ToolAnnotations }>();
+
+function computeAnnotations(name: string): { title: string; annotations: ToolAnnotations } {
   const effect = toolEffect(name);
   const title = toolTitle(name);
   return {

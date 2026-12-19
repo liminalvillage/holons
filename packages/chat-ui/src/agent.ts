@@ -233,15 +233,18 @@ export function localIso(timeZone: string, now = new Date()): string {
 
 export class SandboxAgent {
   private readonly system: string;
+  private readonly boards: boolean;
+  private readonly autoAttach: boolean;
+  /** The admin command tools, built once per offered tool list (see `knowsCommand`). */
+  private knownTools?: { offered: unknown; size: number; tools: { name: string }[] };
 
   constructor(private readonly deps: SandboxAgentDeps) {
+    this.boards = deps.boards ?? true;
+    this.autoAttach = deps.autoAttachPictures ?? true;
     this.system = systemPrompt(
       deps.surface ?? 'WhatsApp',
       deps.emphasis ?? true,
-      {
-        autoAttach: deps.autoAttachPictures ?? true,
-        boards: deps.boards ?? true,
-      }
+      { autoAttach: this.autoAttach, boards: this.boards }
     );
   }
 
@@ -293,7 +296,7 @@ export class SandboxAgent {
       holonId: input.holonId,
       actor: input.actor,
       media,
-      ...((this.deps.boards ?? true)
+      ...(this.boards
         ? {
             boards: {
               holonName: input.holonName ?? input.holonId,
@@ -317,14 +320,25 @@ export class SandboxAgent {
   private commandTools(isAdmin = true) {
     const offered = this.deps.source.tools;
     const tools = sandboxTools(offered, { isAdmin });
-    return (this.deps.boards ?? true)
+    return this.boards
       ? [...tools, ...boardToolsFor(offered)]
       : tools;
   }
 
   /** Whether `/<name>` is a tool command here (a tool's name or an alias). */
   knowsCommand(name: string): boolean {
-    return resolveCommandTool(name, this.commandTools()) !== null;
+    // Called per group message: cloning every schema each time is wasteful.
+    const offered = this.deps.source.tools;
+    if (
+      this.knownTools?.offered !== offered ||
+      this.knownTools.size !== offered.length
+    )
+      this.knownTools = {
+        offered,
+        size: offered.length,
+        tools: this.commandTools().map(t => ({ name: t.name })),
+      };
+    return resolveCommandTool(name, this.knownTools.tools) !== null;
   }
 
   /** The tool commands, one usage line each, for a help text. */
@@ -348,7 +362,7 @@ export class SandboxAgent {
    */
   async command(input: CommandInput): Promise<ChatReply | null> {
     const media = new TurnMedia({
-      autoAttach: this.deps.autoAttachPictures ?? true,
+      autoAttach: this.autoAttach,
     });
     const photo = (input.pictures ?? []).find(
       (p): p is Extract<InboundPicture, { url: string }> => 'url' in p
@@ -377,7 +391,7 @@ export class SandboxAgent {
       input: callInput,
     });
     const cardOf =
-      !res.isError && (this.deps.boards ?? true) && !media.hasChosen()
+      !res.isError && this.boards && !media.hasChosen()
         ? await this.attachCard(media, session.language)
         : null;
     const images = media.images();
@@ -397,7 +411,7 @@ export class SandboxAgent {
 
   async reply(input: ReplyInput): Promise<ChatReply> {
     const media = new TurnMedia({
-      autoAttach: this.deps.autoAttachPictures ?? true,
+      autoAttach: this.autoAttach,
     });
     for (const p of input.pictures ?? [])
       if ('url' in p) media.addInbound(p.url);
@@ -455,7 +469,7 @@ export class SandboxAgent {
     }
     await this.ensureVoiceNotes(input, media, session);
     const cardOf =
-      (this.deps.boards ?? true) && !media.hasChosen()
+      this.boards && !media.hasChosen()
         ? await this.attachCard(media, session.language)
         : null;
     const images = media.images();

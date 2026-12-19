@@ -449,6 +449,22 @@ export class ChatSandbox {
   }
 
   /**
+   * Whether a group message is for the bot: the transport saw it mention or
+   * quote the bot (`mentioned`), it is a typed command (for the bot, mention
+   * or not), or the sender is the member the bot just asked a question.
+   */
+  isAddressed(
+    chatId: string,
+    senderIds: readonly string[],
+    text: string,
+    mentioned: boolean
+  ): boolean {
+    return (
+      mentioned || this.isCommand(text) || this.expectsAnswer(chatId, senderIds)
+    );
+  }
+
+  /**
    * Whether a group message that neither mentions nor quotes the bot is
    * still meant for it: the sender is the member it just asked a question
    * (`senderIds`: any of their ids on this transport).

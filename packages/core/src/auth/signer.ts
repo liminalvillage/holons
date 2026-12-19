@@ -23,6 +23,7 @@ import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, randomBytes } from '@noble/hashes/utils';
 import { verifyEvent, type Event } from 'nostr-tools/pure';
+import { timingSafeEqual } from './mac.js';
 import type { CustodialProvider, CustodialSubject } from './custody.js';
 
 const enc = new TextEncoder();
@@ -112,13 +113,6 @@ function macHex(secret: string, msg: Uint8Array): string {
   return bytesToHex(hmac(sha256, enc.encode(secret), msg));
 }
 
-function timingSafeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
-}
-
 /** The `Authorization` header value for a control request. */
 export function signControlRequest(opts: {
   secret: string;
@@ -158,7 +152,7 @@ export function verifyControlRequest(opts: {
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   if (Math.abs(now - ts) > CONTROL_MAX_SKEW_S) return { ok: false, reason: 'stale request' };
   const want = macHex(opts.secret, canonical(opts.method, opts.path, ts, m[2], opts.body));
-  if (!timingSafeEqualHex(want, m[3])) return { ok: false, reason: 'bad signature' };
+  if (!timingSafeEqual(want, m[3])) return { ok: false, reason: 'bad signature' };
   if (opts.seen?.(m[2])) return { ok: false, reason: 'replayed request' };
   return { ok: true, nonce: m[2] };
 }

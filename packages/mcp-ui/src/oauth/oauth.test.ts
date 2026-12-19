@@ -368,7 +368,7 @@ describe('OAuth state at rest', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcp-oauth-'));
     const a = fileStore(dir, key);
     a.putGrant({ id: 'g1', clientId: 'c', pubkey: user.pubkey, signerPubkey, relays: RELAYS, clientSecretKey: 'ab'.repeat(32), scopes: ['holons'], createdAt: 1, expiresAt: 4_000_000_000 });
-    a.putToken('secret-access-token', { kind: 'access', grantId: 'g1', expiresAt: 4_000_000_000 });
+    a.putTokens({ 'secret-access-token': { kind: 'access', grantId: 'g1', expiresAt: 4_000_000_000 } });
     const raw = readFileSync(join(dir, 'mcp-oauth-state.json'), 'utf8');
     expect(raw).not.toContain('ab'.repeat(32));
     expect(raw).not.toContain(user.pubkey);
@@ -395,7 +395,7 @@ describe('OAuth state at rest', () => {
   it('sweeps expired grants with their tokens', () => {
     const s = new OAuthStore();
     s.putGrant({ id: 'old', clientId: 'c', pubkey: user.pubkey, signerPubkey, relays: RELAYS, clientSecretKey: 'cd'.repeat(32), scopes: ['holons'], createdAt: 1, expiresAt: 10 });
-    s.putToken('t', { kind: 'refresh', grantId: 'old', expiresAt: 10 });
+    s.putTokens({ t: { kind: 'refresh', grantId: 'old', expiresAt: 10 } });
     s.sweep(11);
     expect(s.getGrant('old')).toBeUndefined();
     expect(s.getToken('t')).toBeUndefined();

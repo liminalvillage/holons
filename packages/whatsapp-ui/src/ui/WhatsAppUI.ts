@@ -309,14 +309,12 @@ export class WhatsAppUI {
   ): Promise<void> {
     const ctx = contextInfoOf(msg.message);
     const botIds = this.botIds();
-    // A typed command (/task …) is for the bot, mentioned or not.
-    const addressed =
-      isAddressedToBot(ctx, { ids: botIds }) ||
-      this.sandbox.isCommand(extractText(msg.message)) ||
-      this.sandbox.expectsAnswer(
-        jid,
-        idsOf(msg.key.participant, msg.key.participantAlt)
-      );
+    const addressed = this.sandbox.isAddressed(
+      jid,
+      idsOf(msg.key.participant, msg.key.participantAlt),
+      extractText(msg.message),
+      isAddressedToBot(ctx, { ids: botIds })
+    );
     if (
       !shouldRespondInGroup({
         addressed,
