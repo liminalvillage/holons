@@ -236,7 +236,11 @@ export class SandboxAgent {
   private readonly boards: boolean;
   private readonly autoAttach: boolean;
   /** The admin command tools, built once per offered tool list (see `knowsCommand`). */
-  private knownTools?: { offered: unknown; size: number; tools: { name: string }[] };
+  private knownTools?: {
+    offered: unknown;
+    size: number;
+    tools: { name: string }[];
+  };
 
   constructor(private readonly deps: SandboxAgentDeps) {
     this.boards = deps.boards ?? true;
@@ -320,9 +324,7 @@ export class SandboxAgent {
   private commandTools(isAdmin = true) {
     const offered = this.deps.source.tools;
     const tools = sandboxTools(offered, { isAdmin });
-    return this.boards
-      ? [...tools, ...boardToolsFor(offered)]
-      : tools;
+    return this.boards ? [...tools, ...boardToolsFor(offered)] : tools;
   }
 
   /** Whether `/<name>` is a tool command here (a tool's name or an alias). */

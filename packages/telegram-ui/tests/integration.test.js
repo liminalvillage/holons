@@ -18,7 +18,7 @@ describe('Integration Tests', () => {
       const { default: HolonsBot } = await import('../core/HolonsBotCore.js');
       expect(HolonsBot).toBeDefined();
       expect(typeof HolonsBot).toBe('function');
-    });
+    }, 30_000); // a cold import of the whole bot: ~3 s alone, past 10 s under a full parallel run
 
     it('should create HolonsBot instance', async () => {
       const { default: HolonsBot } = await import('../core/HolonsBotCore.js');
