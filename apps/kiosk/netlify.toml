@@ -28,7 +28,9 @@
   publish = "build"
   # --no-frozen-lockfile: pnpm-lock.yaml is deliberately untracked, and pnpm
   # defaults frozen-lockfile to ON when CI=true, so it must be disabled here.
-  command = "cd ../.. && corepack enable && pnpm install --no-frozen-lockfile && pnpm -F @holons/core build && pnpm -F @holons/ai-ui build && pnpm -F kiosk build"
+  # `pnpm -F '<app>^...' build` builds every workspace package the app
+  # depends on (core, site-ui, ...), in order, so a new one needs no edit here.
+  command = "cd ../.. && corepack enable && pnpm install --no-frozen-lockfile && pnpm -F 'kiosk^...' build && pnpm -F kiosk build"
   # The kiosk bundle compiles in the workspace packages, but Netlify's default
   # monorepo change detection only watches the base directory — a commit that
   # only touches packages/holosphere (e.g. the 2026-07-23 self-hologram guard)

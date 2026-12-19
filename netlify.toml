@@ -13,7 +13,9 @@
   # writes its output where Netlify expects it.
   # --no-frozen-lockfile is required: pnpm-lock.yaml is deliberately not
   # committed, and pnpm turns frozen-lockfile ON by default when CI=true.
-  command = "cd ../.. && corepack enable && pnpm install --no-frozen-lockfile && pnpm -F @holons/core build && pnpm -F holons-web build"
+  # `pnpm -F '<app>^...' build` builds every workspace package the app
+  # depends on (core, site-ui, ...), in order, so a new one needs no edit here.
+  command = "cd ../.. && corepack enable && pnpm install --no-frozen-lockfile && pnpm -F 'holons-web^...' build && pnpm -F holons-web build"
 
 [build.environment]
   # Node.js version for builds AND the functions runtime — must stay ≥ 22 so

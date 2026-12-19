@@ -30,7 +30,9 @@
   publish = "build"
   # --no-frozen-lockfile: pnpm-lock.yaml is deliberately untracked, and pnpm
   # defaults frozen-lockfile to ON when CI=true, so it must be disabled here.
-  command = "cd ../.. && corepack enable && pnpm install --no-frozen-lockfile && pnpm -F @holons/core build && pnpm -F wequest build"
+  # `pnpm -F '<app>^...' build` builds every workspace package the app
+  # depends on (core, site-ui, ...), in order, so a new one needs no edit here.
+  command = "cd ../.. && corepack enable && pnpm install --no-frozen-lockfile && pnpm -F 'wequest^...' build && pnpm -F wequest build"
 
 # NOTE: no [functions] section — the platform builder honors the adapter's
 # generated ESM function config. Local `netlify deploy` of a prebuilt dir
