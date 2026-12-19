@@ -1108,8 +1108,9 @@
      z 4 and up sit above the sky's field (z 2) — see DockView. */
   .lensbar {
     position: absolute;
-    left: 0.9rem;
-    right: 0.9rem;
+    /* Under the pane, edge to edge with it. */
+    left: var(--frame, 0.9rem);
+    right: var(--frame, 0.9rem);
     bottom: calc(0.55rem + env(safe-area-inset-bottom));
     z-index: 4;
     display: flex;
@@ -1156,7 +1157,8 @@
   /* The tapped cell's contents — a floating card above the lens bar. */
   .cellpanel {
     position: absolute;
-    left: 0.9rem;
+    /* Inside the pane, as far from its edge as the drawer on the right. */
+    left: calc(var(--frame, 0px) + 0.8rem);
     bottom: calc(var(--dock-tray, 0px) + 0.8rem);
     z-index: 5;
     width: min(21rem, calc(100% - 6rem));

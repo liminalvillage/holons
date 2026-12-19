@@ -14,23 +14,19 @@
  * followed by a space does.
  */
 
-const segmenters = new Map<string, Intl.Segmenter | null>();
+let sentenceSegmenter: Intl.Segmenter | null | undefined;
 
-function segmenter(locale?: string): Intl.Segmenter | null {
-  const key = locale ?? "";
-  if (!segmenters.has(key)) {
-    segmenters.set(
-      key,
+function segmenter(): Intl.Segmenter | null {
+  if (sentenceSegmenter === undefined)
+    sentenceSegmenter =
       typeof Intl !== "undefined" && "Segmenter" in Intl
-        ? new Intl.Segmenter(locale, { granularity: "sentence" })
-        : null,
-    );
-  }
-  return segmenters.get(key) ?? null;
+        ? new Intl.Segmenter(undefined, { granularity: "sentence" })
+        : null;
+  return sentenceSegmenter;
 }
 
-function firstOf(line: string, locale?: string): string {
-  const seg = segmenter(locale);
+function firstOf(line: string): string {
+  const seg = segmenter();
   if (seg) {
     for (const { segment } of seg.segment(line)) {
       if (segment.trim()) return segment.trim();
@@ -41,14 +37,11 @@ function firstOf(line: string, locale?: string): string {
   return m ? m[0] : line;
 }
 
-export function headline(
-  title: string | null | undefined,
-  locale?: string,
-): string {
+export function headline(title: string | null | undefined): string {
   const text = String(title ?? "").trim();
   if (!text) return text;
   const line = text.split(/\r?\n/)[0].trim();
-  const first = firstOf(line, locale);
+  const first = firstOf(line);
   return first.length < text.length && !/[…]$/u.test(first)
     ? `${first} …`
     : first;

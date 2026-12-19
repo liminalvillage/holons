@@ -33,7 +33,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
   import { get } from "svelte/store";
-  import { events, now, openQuest, rawQuests, showNotice } from "$lib/stores";
+  import { events, now, openQuest, questById } from "$lib/stores";
   import { isLoggedIn, loginOpen } from "$lib/auth";
   import { t, locale, type MessageKey } from "$lib/i18n";
   import { noteColor, type CalendarEvent } from "$lib/data";
@@ -41,6 +41,7 @@
   import {
     dropTiming,
     isoDay,
+    localDateTime,
     resizeTiming,
     sameTiming,
     writeQuest,
@@ -84,11 +85,10 @@
 
   // ── Which day: today, or a step either way with ‹ and › ────────────────--
   let offset = 0;
-  $: dayStart = new Date(
-    $now.getFullYear(),
-    $now.getMonth(),
-    $now.getDate() + offset,
-  );
+  // Keyed on the day, not on `$now` (which ticks every second), so the day
+  // labels recompute only when the day or the offset changes.
+  $: todayKey = isoDay($now);
+  $: dayStart = shiftDay(todayKey, offset);
   $: dayFrom = dayStart.getTime();
   $: dayTo = new Date(
     dayStart.getFullYear(),
@@ -100,6 +100,11 @@
   $: title = isToday
     ? $t("today.title")
     : dayStart.toLocaleDateString($locale, { weekday: "long" });
+
+  function shiftDay(day: string, by: number): Date {
+    const d = localDateTime(day, 0, 0);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + by);
+  }
 
   function step(dir: -1 | 1) {
     offset += dir;
@@ -174,7 +179,7 @@
   }
 
   $: nowMin = minutesOf($now);
-  $: hours = Array.from(
+  const hours = Array.from(
     { length: END_HOUR - START_HOUR },
     (_, i) => (START_HOUR + i) * 60,
   );
@@ -183,7 +188,7 @@
   /** The quest behind a card: for an occurrence, its series' record. */
   function questOf(ev: CalendarEvent): Quest | undefined {
     const id = ev.occurrence?.seriesId ?? ev.id;
-    return get(rawQuests).find((x) => String(x.id ?? x.title) === id);
+    return questById(id);
   }
 
   async function save(
@@ -199,14 +204,7 @@
     if (!q) return;
     const next = timing(q);
     if (!next || sameTiming(q, next)) return;
-    await writeQuest(q, { ...q, ...next }, (reason) =>
-      showNotice(
-        $t("cal.actionFailed", {
-          verb: $t(verb),
-          reason: reason ?? $t("clipboard.writeFailed"),
-        }),
-      ),
-    );
+    await writeQuest(q, { ...q, ...next }, verb);
   }
 
   // ── Gestures on the rail's own cards: move (the body) and resize (the
@@ -336,10 +334,7 @@
   function onUp() {
     const g = active;
     const to = ownDrop;
-    unbind();
-    pending = null;
-    active = null;
-    ownDrop = null;
+    cancel();
     if (!g) return;
     justDragged = true; // swallow the click that follows pointerup
     setTimeout(() => (justDragged = false), 0);

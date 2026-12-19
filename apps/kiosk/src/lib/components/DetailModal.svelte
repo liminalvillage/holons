@@ -22,6 +22,7 @@
     holonId,
     holonName,
     rawQuests,
+    questById,
     rawLibrary,
     completionRequest,
     editOnOpen,
@@ -31,6 +32,7 @@
     minute,
     standing,
   } from "$lib/stores";
+  import { isoDay } from "$lib/schedule";
   import { may, questWriteTarget } from "@holons/core/holosphere";
   import { holonColors } from "$lib/palette";
   import { selectionCardUrl } from "$lib/cardlink";
@@ -152,7 +154,7 @@
       }
     }
     const id = String(q.id ?? q.title);
-    return get(rawQuests).find((x) => String(x.id ?? x.title) === id) ?? q;
+    return questById(id) ?? q;
   }
 
   $: sel = $selection;
@@ -724,9 +726,6 @@
 
   function pad(n: number): string {
     return String(n).padStart(2, "0");
-  }
-  function toDateInput(d: Date): string {
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
   // ── The schedule editor ───────────────────────────────────────────────────
@@ -1447,7 +1446,7 @@
     const d = new Date(`${day}T${time}`);
     d.setMinutes(d.getMinutes() + minutes);
     return {
-      day: toDateInput(d),
+      day: isoDay(d),
       time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
     };
   }
@@ -1464,7 +1463,7 @@
   function bookHours(hours: number) {
     if (!bStart) return;
     if (!bStartTime)
-      bStartTime = bStart === toDateInput(new Date()) ? nextQuarter() : "09:00";
+      bStartTime = bStart === isoDay(new Date()) ? nextQuarter() : "09:00";
     const end = shiftClock(bStart, bStartTime, hours * 60);
     bEnd = end.day;
     bEndTime = end.time;
@@ -1494,7 +1493,7 @@
   function addDaysKey(key: string, n: number): string {
     const d = new Date(`${key}T00:00:00`);
     d.setDate(d.getDate() + n);
-    return toDateInput(d);
+    return isoDay(d);
   }
 
   /** Short human label for a booking bound: "Jul 27", or "Jul 27, 14:00"
@@ -1544,7 +1543,7 @@
     // covers today (so "book ahead" on an item that's out starts sensibly).
     // A booking by the clock leaves the rest of its day free, so it does not
     // push the start along.
-    let start = toDateInput(new Date());
+    let start = isoDay(new Date());
     const busy = findOverlappingBooking(item, start, start);
     if (busy && !isTimedBooking(busy)) start = addDaysKey(dayKey(busy.end), 1);
     bStart = start;

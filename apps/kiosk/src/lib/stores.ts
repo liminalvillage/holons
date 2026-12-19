@@ -374,12 +374,15 @@ export const swipeDecks = writable<Map<string, DeckState>>(new Map());
  */
 export const chooseOpen = writable<boolean>(false);
 
-/** The button the deck last opened from: it irises open out of that spot. */
-export const chooseOrigin = writable<DOMRect | null>(null);
+/**
+ * How many cards the Choose deck can deal (the open tasks not blocked by
+ * others). TasksView keeps it current while mounted; the pills band shows
+ * the Choose pill beside Filters and the view while it is above zero.
+ */
+export const chooseCount = writable<number>(0);
 
-/** Open the Choose deck, out of `from` when a button opened it. */
-export function openChoose(from?: Element | null): void {
-  chooseOrigin.set(from?.getBoundingClientRect() ?? null);
+/** Open the Choose deck. */
+export function openChoose(): void {
   chooseOpen.set(true);
 }
 
@@ -408,6 +411,11 @@ export const userMenuOpen = writable<boolean>(false);
 export const keySheetOpen = writable<boolean>(false);
 
 export const rawQuests = writable<Quest[]>([]);
+
+/** The quest whose key (`id`, else `title`) is `id`, from the raw store. */
+export function questById(id: string): Quest | undefined {
+  return get(rawQuests).find((x) => String(x.id ?? x.title) === id);
+}
 export const rawLibrary = writable<LibraryItem[]>([]);
 /**
  * The `stock` lens as it streams in: item specs, ours and the partners' we
@@ -699,7 +707,7 @@ export function openQuest(
   kind: "event" | "task",
   occurrence?: string,
 ): boolean {
-  const q = get(rawQuests).find((x) => String(x.id ?? x.title) === id);
+  const q = questById(id);
   if (q)
     selection.set(
       occurrence ? { kind, quest: q, occurrence } : { kind, quest: q },

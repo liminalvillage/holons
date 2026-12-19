@@ -3,7 +3,8 @@
   //
   // The single pills band for the whole kiosk: one Filters button (what the
   // board shows and in which order — Federated, the Tasks views' Done and
-  // Sort — gathered in FilterSheet), the active tab's own Layout segments,
+  // Sort — gathered in FilterSheet), on Tasks the Choose pill beside it (the
+  // backlog one card at a time), the active tab's own Layout segments,
   // and — at the right edge — the active tab's settings and the full-screen
   // toggle. Rendered once by the
   // page shell — outside the tab-keyed view mount, so switching tabs swaps
@@ -54,6 +55,8 @@
     stockViewMode,
     offersViewMode,
     calendarMode,
+    chooseCount,
+    openChoose,
   } from "$lib/stores";
   import {
     setTaskView,
@@ -86,7 +89,7 @@
   // ── Tasks: compact list / post-it wall / graph. Whether partners' tasks
   // come along, done ones too, and their order are filters — see
   // FilterSheet. One card at a time is the Choose deck, not a layout (its
-  // button sits by the board's ＋).
+  // pill sits beside Filters).
   const TASK_MODES: (Segment & { id: TaskViewMode })[] = [
     { id: "list", ...LAYOUT_SEGMENTS.list },
     { id: "cards", ...LAYOUT_SEGMENTS.wall },
@@ -320,6 +323,9 @@
       ? ($showCompleted ? 1 : 0) + ($taskSort !== "loved" ? 1 : 0)
       : 0);
   $: filtersLabel = $t("filters.title");
+  // The Choose pill: on Tasks, while the deck has a card to deal. It packs
+  // with Filters (its word drops, the count stays).
+  $: choose = $activeTab === "tasks" && $chooseCount > 0;
   $: filtersAria =
     filterCount > 0
       ? $t("filters.aria", { n: filterCount })
@@ -432,6 +438,22 @@
         <span class="txt">{filtersLabel}</span>
         {#if filterCount > 0}<span class="count">{filterCount}</span>{/if}
       </button>
+      {#if choose}
+        <button
+          type="button"
+          class="filters choose"
+          class:compact={packCount >= total}
+          class:expanded={packCount < total}
+          aria-haspopup="dialog"
+          aria-label={$t("choose.openAria")}
+          title={$t("choose.openAria")}
+          on:click={openChoose}
+        >
+          <Icon name="card" class="picon" />
+          <span class="txt">{$t("choose.open")}</span>
+          <span class="count">{$chooseCount}</span>
+        </button>
+      {/if}
       <div class="own">
         {#each ownPills as p, i (p.key)}
           {@const packed = ownPacked(i, packCount, ownPills.length)}
@@ -497,6 +519,20 @@
         <span class="txt">{filtersLabel}</span>
         {#if filterCount > 0}<span class="count">{filterCount}</span>{/if}
       </button>
+      {#if choose}
+        <button
+          type="button"
+          class="filters choose"
+          aria-haspopup="dialog"
+          aria-label={$t("choose.openAria")}
+          title={$t("choose.openAria")}
+          on:click={openChoose}
+        >
+          <Icon name="card" class="picon" />
+          <span class="txt">{$t("choose.open")}</span>
+          <span class="count">{$chooseCount}</span>
+        </button>
+      {/if}
       {#each ownPills as p (p.key)}
         <PillSwitch
           options={p.options}
@@ -562,6 +598,14 @@
         >{#if filterCount > 0}<span class="count">{filterCount}</span
           >{/if}</span
       >
+      {#if choose}<span
+          class="filters choose"
+          class:compact={k >= total}
+          class:expanded={k < total}
+          ><Icon name="card" class="picon" /><span class="txt"
+            >{$t("choose.open")}</span
+          ><span class="count">{$chooseCount}</span></span
+        >{/if}
       {#each ownPills as p, i (p.key)}
         {@const packed = ownPacked(i, k, ownPills.length)}
         <PillSwitch
@@ -653,6 +697,14 @@
   }
   .gpills.foreign .filters {
     visibility: hidden;
+  }
+  /* Choose: the Filters pill's shape in teal, a door rather than a setting. */
+  .filters.choose {
+    background: var(--teal);
+    color: var(--on-teal);
+  }
+  .filters.choose .count {
+    background: color-mix(in srgb, var(--on-teal) 22%, transparent);
   }
   /* The Filters button: a paper pill like the segmented pills, the word
      dropping on small screens or when the band packs; teal and counted

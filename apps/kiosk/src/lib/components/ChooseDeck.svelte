@@ -3,8 +3,8 @@
   //
   // The Choose deck: the backlog as a possibility chooser — "so much to do,
   // which do I take?". Full screen over the board, opened from the Choose
-  // button beside the ＋ or straight from `/<holon>/choose`. It deals a small
-  // circle of cards (CIRCLE, never the whole backlog), frozen when dealt so
+  // pill beside Filters in the pills band, or straight from
+  // `/<holon>/choose`. It deals a small circle of cards (CIRCLE, never the whole backlog), frozen when dealt so
   // nothing reshuffles under the finger; each card still shows live data.
   // One answer per card:
   //   drag right / → / "Join"  — it flies up and lights its star in the sky
@@ -14,11 +14,12 @@
   // only way); each answer can be undone for 5 s; a tap opens the card. When
   // a circle is answered the end offers the next one.
   //
-  // In 3D: the deck irises open out of the button that opened it; the stack
-  // fans back into depth; the top card tilts toward the finger and catches
-  // the light; the sky behind travels a step forward with every answer.
+  // Motion is plain CSS: the top card follows the finger with one 2D
+  // transform written straight to its element (no re-render per move), the
+  // stack and the fly-offs are CSS transitions and keyframes, and the stamps
+  // and answer buttons read the drag's strength from CSS variables.
   //
-  // Gesture/pose geometry and dealing are pure (lib/deck.ts); the writes come
+  // The gesture and dealing are pure (lib/deck.ts); the writes come
   // in through TasksView's handlers (which route federated cards to their
   // owner holon). A swipe never *undoes* anything — already-joined cards
   // pass through.
@@ -30,7 +31,6 @@
   import { currentUser, loginOpen } from "$lib/auth";
   import {
     chooseOpen,
-    chooseOrigin,
     holonId,
     questsPulled,
     selection,
@@ -46,20 +46,14 @@
     deckKey,
     decksFor,
     deckTasks,
-    dragPose,
+    dragTransform,
     EMPTY_DECK,
     hydrate,
     intentOf,
     isTap,
     nextCircle,
-    poseCss,
     progress,
-    stackPose,
-    throwMs,
-    throwPath,
     type DeckState,
-    type Keyframe,
-    type Pose,
     type SwipeDirection,
   } from "$lib/deck";
   import type { BacklogTask } from "$lib/data";
@@ -156,37 +150,47 @@
   // ── Motion ────────────────────────────────────────────────────────────────
   let reduced = false;
   let width = 320;
-  let height = 480;
   let dealing = true;
-  let slotEl: HTMLElement | null = null;
   let cardEl: HTMLElement | null = null;
 
   let dragging = false;
   let pointer: number | null = null;
   let x0 = 0;
   let y0 = 0;
+  // The drag offset is NOT template state: it is painted straight onto the
+  // card's style (and the deck's stamp variables) once per animation frame.
   let dx = 0;
   let dy = 0;
+  let frame = 0;
   let samples: { x: number; y: number; t: number }[] = [];
   let tappedId: string | null = null;
 
-  $: intent = intentOf(dx, dy);
-  $: strength = progress({ dx, dy, width });
-  $: topPose = reduced
-    ? { ...dragPose(dx, dy, width), rx: 0, ry: 0, rz: 0, z: 0 }
-    : dragPose(dx, dy, width);
-  // The light on the card follows the tilt.
-  $: gx = Math.max(0, Math.min(1, 0.5 - dx / Math.max(1, width)));
-  $: gy = Math.max(0, Math.min(1, 0.22 - (dy / Math.max(1, width)) * 0.6));
-  // The sky travels a step forward with each answer, and dives per circle.
-  $: travel = 1.05 ** (pos + (circle - 1) * 4);
+  /** Paint the drag: the card's transform and the per-direction strengths. */
+  function paint() {
+    frame = 0;
+    if (cardEl) cardEl.style.transform = dragTransform(dx, dy);
+    const dir = intentOf(dx, dy);
+    const k = progress({ dx, dy, width });
+    root?.style.setProperty("--sj", dir === "right" ? String(k) : "0");
+    root?.style.setProperty("--ss", dir === "left" ? String(k) : "0");
+    root?.style.setProperty("--sl", dir === "up" ? String(k) : "0");
+  }
+  /** Back to rest: the card springs home through its CSS transition. */
+  function resetDrag() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    dx = dy = 0;
+    if (cardEl) cardEl.style.transform = "";
+    root?.style.setProperty("--sj", "0");
+    root?.style.setProperty("--ss", "0");
+    root?.style.setProperty("--sl", "0");
+  }
 
   type Flight = {
     key: number;
     task: BacklogTask;
     dir: SwipeDirection;
-    kf: Keyframe[];
-    ms: number;
+    from: string;
   };
   let flying: Flight[] = [];
   let flightN = 0;
@@ -197,14 +201,6 @@
       fn();
     }, ms);
     timers.add(h);
-  }
-
-  function measure() {
-    const r = cardEl?.getBoundingClientRect();
-    if (r && r.width) {
-      width = r.width;
-      height = r.height;
-    }
   }
 
   function onDown(e: PointerEvent) {
@@ -218,7 +214,7 @@
     samples = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
     dragging = true;
     tappedId = null;
-    measure();
+    width = cardEl?.offsetWidth || width;
   }
   function onMove(e: PointerEvent) {
     if (e.pointerId !== pointer) return;
@@ -226,6 +222,7 @@
     dy = e.clientY - y0;
     samples.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
     if (samples.length > 6) samples.shift();
+    if (!frame) frame = requestAnimationFrame(paint);
   }
   function velocity(): { vx: number; vy: number } {
     const a = samples[0];
@@ -239,14 +236,14 @@
     pointer = null;
     dragging = false;
     if (isTap(dx, dy)) {
-      dx = dy = 0;
+      resetDrag();
       tappedId = top?.id ?? null;
       return;
     }
     const v = velocity();
     const dir = decide({ dx, dy, ...v, width });
-    if (dir) void answer(dir, v);
-    else dx = dy = 0; // spring back
+    if (dir) void answer(dir);
+    else resetDrag(); // spring back
   }
   // Open on the CLICK, not on pointerup: a finger's click is hit-tested after
   // pointerup, and opening the card first put its buttons under the finger
@@ -260,67 +257,22 @@
     if (e.pointerId !== pointer) return;
     pointer = null;
     dragging = false;
-    dx = dy = 0;
+    resetDrag();
   }
 
-  /** Where card `i`'s star is, relative to the slot's centre (px). */
-  function starAt(i: number): { x: number; y: number } | null {
-    const star = root?.querySelector(`[data-star="${i}"]`);
-    if (!star || !slotEl) return null;
-    const a = star.getBoundingClientRect();
-    const b = slotEl.getBoundingClientRect();
-    return {
-      x: a.left + a.width / 2 - (b.left + b.width / 2),
-      y: a.top + a.height / 2 - (b.top + b.height / 2),
-    };
-  }
-
-  /** Throw the top card off in the answer's direction, and advance. */
-  function flyOff(
-    task: BacklogTask,
-    dir: SwipeDirection,
-    v = { vx: 0, vy: 0 },
-  ) {
-    measure();
-    const target = dir === "right" ? starAt(pos) : null;
-    const kf = throwPath(dir, {
-      dx,
-      dy,
-      ...v,
-      width,
-      height,
-      target: target ?? undefined,
-    });
-    const ms = reduced ? 160 : throwMs(dir, v.vx, v.vy);
+  /** Throw the top card off in the answer's direction (CSS), and advance. */
+  function flyOff(task: BacklogTask, dir: SwipeDirection) {
     const k = ++flightN;
-    flying = [...flying, { key: k, task, dir, kf, ms }];
-    later(ms + 4000, () => land(k)); // backstop; the animation's end lands it
-    dx = dy = 0;
+    flying = [...flying, { key: k, task, dir, from: dragTransform(dx, dy) }];
+    later(700, () => land(k)); // backstop; animationend lands it
+    resetDrag();
     pos += 1;
   }
   function land(k: number) {
     flying = flying.filter((f) => f.key !== k);
   }
-  /** The card's flight, with the Web Animations API (transform/opacity). */
-  function throwCard(node: HTMLElement, f: Flight) {
-    if (typeof node.animate !== "function") return {};
-    const frames = reduced
-      ? [
-          { transform: poseCss(f.kf[0]), opacity: 1 },
-          { transform: poseCss(f.kf[0]), opacity: 0 },
-        ]
-      : f.kf.map((k) => ({
-          transform: poseCss(k),
-          opacity: k.o,
-          offset: k.offset,
-        }));
-    const a = node.animate(frames, {
-      duration: f.ms,
-      easing: reduced ? "linear" : "cubic-bezier(0.35, 0.1, 0.45, 1)",
-      fill: "forwards",
-    });
-    a.onfinish = () => land(f.key);
-    return { destroy: () => a.cancel() };
+  function onLanded(e: AnimationEvent, k: number) {
+    if (e.target === e.currentTarget) land(k);
   }
 
   /** The card comes back on top (a refused write, or an undo). */
@@ -335,25 +287,25 @@
   let celebrate = false;
   let heartPop = false;
 
-  async function answer(dir: SwipeDirection, v = { vx: 0, vy: 0 }) {
+  async function answer(dir: SwipeDirection) {
     const task = top;
     if (!task) return;
     // Joining and liking are writes — they need a logged-in person. Skipping
     // is local and always allowed.
     if (dir !== "left" && !$currentUser) {
-      dx = dy = 0;
+      resetDrag();
       loginOpen.set(true);
       return;
     }
     // Liking while participating would drop you from the doers (core's
     // participate-XOR-appreciate rule) — an answer never un-does, so refuse.
     if (dir === "up" && participating(task)) {
-      dx = dy = 0;
+      resetDrag();
       showNotice($t("swipe.participating"));
       return;
     }
     const k = key;
-    flyOff(task, dir, v);
+    flyOff(task, dir);
     answered = [...answered, { id: task.id, dir }];
     dismiss(k, task.id); // optimistic — a refused write un-dismisses below
 
@@ -555,7 +507,7 @@
     return { destroy: () => node.remove() };
   }
 
-  // ── Mount: open out of the Choose button, like a portal ──────────────────
+  // ── Mount ──────────────────────────────────────────────────────────────────
   let root: HTMLElement;
   let returnFocus: HTMLElement | null = null;
   onMount(() => {
@@ -563,41 +515,14 @@
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     returnFocus = document.activeElement as HTMLElement | null;
     root?.focus();
-    measure();
     if (!snapshot.length && live.length) dealCircle(nextCircle(live, seen));
-    const o = get(chooseOrigin);
-    chooseOrigin.set(null);
-    if (o && !reduced && typeof root?.animate === "function") {
-      const cx = o.x + o.width / 2;
-      const cy = o.y + o.height / 2;
-      const r0 = Math.max(o.width, o.height) / 2;
-      const r1 = Math.hypot(
-        Math.max(cx, innerWidth - cx),
-        Math.max(cy, innerHeight - cy),
-      );
-      root.animate(
-        [
-          { clipPath: `circle(${r0}px at ${cx}px ${cy}px)` },
-          { clipPath: `circle(${r1}px at ${cx}px ${cy}px)` },
-        ],
-        { duration: 620, easing: "cubic-bezier(0.7, 0, 0.2, 1)" },
-      );
-    }
   });
   onDestroy(() => {
     if (undoTimer) clearTimeout(undoTimer);
     for (const h of timers) clearTimeout(h);
+    if (frame) cancelAnimationFrame(frame);
     returnFocus?.focus?.();
   });
-
-  // Takes its inputs as arguments so the template re-renders on each drag.
-  function cardStyle(i: number, topP: Pose, p: number): string {
-    if (i === 0) return `transform: ${poseCss(topP)}`;
-    return `transform: ${poseCss(stackPose(i, reduced ? 0 : p))}`;
-  }
-  function stamp(dir: SwipeDirection): number {
-    return intent === dir ? strength : 0;
-  }
 </script>
 
 <svelte:window on:keydown={onKey} />
@@ -614,7 +539,7 @@
   bind:this={root}
   style={pull ? `transform: translateY(${pull}px); transition: none` : ""}
 >
-  <div class="sky" aria-hidden="true" style="--travel: {travel}">
+  <div class="sky" aria-hidden="true">
     <span class="stars a"></span>
     <span class="stars b"></span>
   </div>
@@ -681,7 +606,7 @@
           title: top.title,
         })}{/if}
     </p>
-    <div class="slot" bind:this={slotEl}>
+    <div class="slot">
       {#if ended}
         {#key circle}
           <div class="end">
@@ -728,8 +653,9 @@
             class:top={i === 0}
             class:dragging={i === 0 && dragging}
             class:deal={dealing}
-            style="{cardStyle(i, topPose, strength)}; z-index:{10 -
-              i}; animation-delay:{dealing ? i * 110 + 180 : 0}ms"
+            style="--depth:{i}; z-index:{10 - i}; animation-delay:{dealing
+              ? i * 90 + 120
+              : 0}ms"
           >
             {#if i === 0}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -747,25 +673,21 @@
                 on:click={onCardClick}
                 on:keydown={onCardKey}
               >
-                <div class="float" class:still={dragging}>
-                  {@render face(task, true)}
-                </div>
+                {@render face(task, true)}
               </div>
             {:else}
               {@render face(task, false)}
-              <span
-                class="shade"
-                style="opacity:{(i - (reduced ? 0 : strength)) * 0.22}"
-              ></span>
+              <span class="shade"></span>
             {/if}
           </div>
         {/each}
       {/if}
       {#each flying as f (f.key)}
         <div
-          class="card-pos leaving {f.dir}"
+          class="card-pos leaving fly-{f.dir}"
           aria-hidden="true"
-          use:throwCard={f}
+          style="--from: {f.from}"
+          on:animationend={(e) => onLanded(e, f.key)}
         >
           {@render face(f.task, false, f.dir)}
         </div>
@@ -798,8 +720,6 @@
       <button
         type="button"
         class="ghost skip"
-        class:armed={intent === "left"}
-        style="--k:{stamp('left')}"
         disabled={!top}
         aria-label={$t("swipe.skipAria")}
         on:click={() => answer("left")}
@@ -810,8 +730,6 @@
       <button
         type="button"
         class="ghost like"
-        class:armed={intent === "up"}
-        style="--k:{stamp('up')}"
         disabled={!top}
         aria-label={$t("swipe.appreciateAria")}
         on:click={() => answer("up")}
@@ -822,8 +740,6 @@
       <button
         type="button"
         class="primary"
-        class:armed={intent === "right"}
-        style="--k:{stamp('right')}"
         disabled={!top}
         aria-label={$t("swipe.joinAria")}
         on:click={() => answer("right")}
@@ -850,16 +766,16 @@
     class:joined-out={left === "right"}
     style:--holo-seed={holoSeed(task.id)}
     style="background: {colorFor(task.category)}; --glow: {task.sourceColor ??
-      'transparent'}; --gx:{gx * 100}%; --gy:{gy * 100}%"
+      'transparent'}"
   >
     {#if lit}
-      <div class="stamp join" style="opacity: {stamp('right')}">
+      <div class="stamp join">
         {$t("swipe.join")}
       </div>
-      <div class="stamp skip" style="opacity: {stamp('left')}">
+      <div class="stamp skip">
         {$t("swipe.skip")}
       </div>
-      <div class="stamp like" style="opacity: {stamp('up')}">
+      <div class="stamp like">
         <Icon name="heart" />
       </div>
     {/if}
@@ -924,9 +840,6 @@
         <Avatars people={task.people} size="1.6rem" />
       {/if}
     </div>
-    {#if lit}
-      <div class="glare" aria-hidden="true"></div>
-    {/if}
   </article>
 {/snippet}
 
@@ -945,6 +858,7 @@
     flex-direction: column;
     padding: env(safe-area-inset-top) env(safe-area-inset-right)
       env(safe-area-inset-bottom) env(safe-area-inset-left);
+    animation: choose-in 0.28s ease-out;
     background: linear-gradient(180deg, var(--sky-top), var(--sky-low));
     color: var(--ink);
     overflow: hidden;
@@ -959,6 +873,12 @@
     --sky-low: var(--paper-deep);
     --star: #f3efe2;
     --gold: #ffd36e;
+  }
+  @keyframes choose-in {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
   }
   /* A card opened in its sheet: the deck steps back, a part of the whole. */
   .choose.receded {
@@ -977,8 +897,6 @@
     position: absolute;
     inset: -20%;
     opacity: 0.55;
-    transform: scale(var(--travel, 1));
-    transition: transform 0.9s cubic-bezier(0.16, 1, 0.3, 1);
     background-image:
       radial-gradient(1.5px 1.5px at 12% 18%, var(--star), transparent),
       radial-gradient(1px 1px at 32% 72%, var(--star), transparent),
@@ -994,13 +912,6 @@
     opacity: 0.35;
     background-size: 210px 210px;
     background-position: 60px 90px;
-    transform: scale(calc(var(--travel, 1) * var(--travel, 1)));
-    animation: twinkle 6s ease-in-out infinite alternate;
-  }
-  @keyframes twinkle {
-    to {
-      opacity: 0.15;
-    }
   }
 
   header,
@@ -1137,71 +1048,99 @@
     height: 100%;
     max-height: 35rem;
     margin: 0 auto;
-    /* One lens for the stack: the cards share its vanishing point. */
-    perspective: 1200px;
-    perspective-origin: 50% 40%;
   }
+  /* The stack by depth: each card behind sits a little smaller and lower, and
+     glides forward as the one in front leaves. */
   .card-pos {
     position: absolute;
     inset: 0;
     border-radius: 22px;
-    transform-origin: 50% 60%;
-    transition: transform 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+    transform: translateY(calc(var(--depth, 0) * 14px))
+      scale(calc(1 - var(--depth, 0) * 0.05));
+    transition: transform 0.25s ease;
   }
   .card-pos:not(.top) {
     pointer-events: none;
   }
-  .card-pos.dragging {
-    transition: none;
-  }
-  /* Dealt from deep in the sky, one after another. */
+  /* Dealt in from above, one after another. */
   .card-pos.deal {
-    animation: deal 0.75s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation: deal 0.4s ease-out backwards;
   }
   @keyframes deal {
     from {
       opacity: 0;
-      transform: translate3d(0, -120px, -900px) rotateX(-50deg) rotateZ(-8deg);
+      transform: translateY(-40px) scale(0.95);
     }
   }
+  /* An answered card flies off from where the finger let go (--from). */
   .card-pos.leaving {
     z-index: 30;
     pointer-events: none;
     transition: none;
   }
+  .fly-right {
+    animation: fly-right 0.35s cubic-bezier(0.3, 0.6, 0.6, 1) forwards;
+  }
+  .fly-left {
+    animation: fly-left 0.35s cubic-bezier(0.3, 0.6, 0.6, 1) forwards;
+  }
+  .fly-up {
+    animation: fly-up 0.35s cubic-bezier(0.3, 0.6, 0.6, 1) forwards;
+  }
+  @keyframes fly-right {
+    from {
+      transform: var(--from);
+      opacity: 1;
+    }
+    to {
+      transform: translate(120vw, -6vh) rotate(24deg);
+      opacity: 0;
+    }
+  }
+  @keyframes fly-left {
+    from {
+      transform: var(--from);
+      opacity: 1;
+    }
+    to {
+      transform: translate(-120vw, -6vh) rotate(-24deg);
+      opacity: 0;
+    }
+  }
+  @keyframes fly-up {
+    from {
+      transform: var(--from);
+      opacity: 1;
+    }
+    to {
+      transform: translate(0, -120vh) rotate(4deg);
+      opacity: 0;
+    }
+  }
+  /* The top card: the drag's transform is written on it inline; letting go
+     short of an answer springs it home through this transition. */
   .hit {
     position: absolute;
     inset: 0;
     border-radius: 22px;
     touch-action: none;
     cursor: grab;
+    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.3, 1);
   }
   .dragging .hit {
     cursor: grabbing;
+    transition: none;
   }
   .hit:focus-visible {
     outline: 3px solid var(--teal);
     outline-offset: 4px;
-  }
-  /* The top card breathes a little while it waits. */
-  .float {
-    width: 100%;
-    height: 100%;
-    animation: float 5.5s ease-in-out infinite;
-  }
-  .float.still {
-    animation-play-state: paused;
-  }
-  @keyframes float {
-    50% {
-      transform: translateY(-6px);
-    }
   }
   .shade {
     position: absolute;
     inset: 0;
     border-radius: 22px;
     background: var(--sky-top);
+    opacity: calc(var(--depth, 0) * 0.22);
     pointer-events: none;
   }
 
@@ -1217,27 +1156,14 @@
     padding: 1.6rem 1.4rem;
     text-align: center;
     border-radius: 8px 22px 22px 22px;
-    box-shadow: 0 18px 44px rgba(10, 30, 28, 0.28);
+    box-shadow: 0 12px 28px rgba(10, 30, 28, 0.22);
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
   }
-  /* Joining: the card burns gold on its way up to its star. */
+  /* Joining: the card leaves with a gold rim. */
   .card.joined-out {
-    box-shadow:
-      0 0 0 2px var(--gold),
-      0 0 50px 8px color-mix(in srgb, var(--gold) 55%, transparent);
-  }
-  .glare {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: radial-gradient(
-      circle at var(--gx) var(--gy),
-      rgba(255, 255, 255, 0.35),
-      transparent 55%
-    );
-    mix-blend-mode: soft-light;
+    box-shadow: 0 0 0 2px var(--gold);
   }
   .card h2 {
     margin: 0;
@@ -1366,17 +1292,21 @@
     background: var(--glass);
     z-index: 3;
   }
+  /* Their strength is the drag's, set on the deck as --sj / --ss / --sl. */
   .stamp.join {
+    opacity: var(--sj, 0);
     left: 1rem;
     color: var(--teal-ink);
     transform: rotate(-14deg);
   }
   .stamp.skip {
+    opacity: var(--ss, 0);
     right: 1rem;
     color: var(--ink-soft);
     transform: rotate(14deg);
   }
   .stamp.like {
+    opacity: var(--sl, 0);
     top: auto;
     bottom: 4.2rem;
     left: 50%;
@@ -1564,26 +1494,24 @@
     background: color-mix(in srgb, var(--card) 88%, transparent);
     color: var(--ink-soft);
   }
-  .ghost.armed {
-    border-color: color-mix(in srgb, var(--ink) 40%, var(--line));
-    color: var(--ink);
+  /* Each answer button swells with the drag toward it. */
+  .answers .skip {
+    --k: var(--ss, 0);
+  }
+  .answers .like {
+    --k: var(--sl, 0);
+  }
+  .answers .primary {
+    --k: var(--sj, 0);
   }
   .like :global(svg) {
     color: var(--heart);
-  }
-  .like.armed {
-    border-color: var(--heart);
   }
   .primary {
     background: var(--teal);
     color: var(--on-teal);
     box-shadow: 0 8px 22px -10px
       color-mix(in srgb, var(--teal) 80%, transparent);
-  }
-  .primary.armed {
-    box-shadow:
-      0 0 0 3px color-mix(in srgb, var(--teal) 30%, transparent),
-      0 10px 28px -8px var(--teal);
   }
   button:disabled {
     opacity: 0.5;
@@ -1606,11 +1534,24 @@
     white-space: nowrap;
   }
 
-  .reduced .card-pos {
+  .reduced,
+  .reduced .card-pos,
+  .reduced .hit {
     transition: none;
     animation: none;
   }
-  .reduced .float,
+  .reduced .card-pos.leaving {
+    animation: fade-out 0.16s linear forwards;
+  }
+  @keyframes fade-out {
+    from {
+      transform: var(--from);
+    }
+    to {
+      transform: var(--from);
+      opacity: 0;
+    }
+  }
   .reduced .stars,
   .reduced .star,
   .reduced .end,

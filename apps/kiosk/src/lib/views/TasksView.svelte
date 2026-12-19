@@ -14,13 +14,14 @@
     openQuest,
     holonId,
     rawQuests,
+    questById,
     completionRequest,
     showNotice,
     taskViewMode,
     taskSort,
     questsPulled,
     chooseOpen,
-    openChoose,
+    chooseCount,
   } from "$lib/stores";
   import { requestSwitch } from "$lib/dock";
   import { privacyOfHolon } from "@holons/core/privacy";
@@ -127,7 +128,10 @@
   let scrollEl: HTMLElement | undefined;
   onMount(() => (scrollEl ? autoScrollToEnd(scrollEl) : undefined));
   // The deck belongs to this view: leaving Tasks (a tab tap, rotation) closes it.
-  onDestroy(() => chooseOpen.set(false));
+  onDestroy(() => {
+    chooseOpen.set(false);
+    chooseCount.set(0);
+  });
 
   // Layout and sort are chosen in the shell's global pills band (see
   // GlobalPills); this view only reads the stores. setSort stays for the
@@ -204,7 +208,7 @@
     try {
       // A federated card's appreciation belongs to its owner holon (same
       // routing as delete below) — writing locally would fork a stray copy.
-      const q = get(rawQuests).find((x) => String(x.id ?? x.title) === task.id);
+      const q = questById(task.id);
       await toggleAppreciate(
         hid,
         task.id,
@@ -251,7 +255,8 @@
   // stores; here it is everything that arrived.) The Choose deck deals open
   // tasks only: joining or liking a finished task is no decision to make.
   // What the Choose deck can deal: the open tasks not blocked by others.
-  $: chooseCount = orderedTasks.filter((x) => x.unmetDeps === 0).length;
+  // The pills band's Choose pill reads it.
+  $: chooseCount.set(orderedTasks.filter((x) => x.unmetDeps === 0).length);
   $: shownTasks = $showCompleted
     ? [...orderedTasks, ...$completedTasks]
     : orderedTasks;
@@ -424,13 +429,6 @@
   }
 
   function onUp() {
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    window.removeEventListener("pointercancel", onUp);
-    window.removeEventListener("touchmove", onTouchMove);
-    if (holdTimer) clearTimeout(holdTimer);
-    holdTimer = null;
-    armed = false;
     const moved = drag != null;
     const dropped = drag?.task ?? null;
     const today = todayDrop;
@@ -438,18 +436,16 @@
     drag = null;
     todayDrop = null;
     orderAtLift = null;
-    lastSwap = null;
-    pendingId = null;
-    pendingRect = null;
-    if (moved && dropped && today) {
+    clearPending();
+    if (moved) {
       justDragged = true; // swallow the click that follows pointerup
       setTimeout(() => (justDragged = false), 0);
+    }
+    if (moved && dropped && today) {
       if (lifted) order = lifted;
       void scheduleOn(dropped, today.day, today.min);
     } else if (moved) {
       touched = true; // keep the local order; don't let live updates reshuffle
-      justDragged = true; // swallow the click that follows pointerup
-      setTimeout(() => (justDragged = false), 0);
       // A hand-arranged wall IS the manual order — flip the Sort pill so the
       // arrangement is what renders (and survives the reload).
       setSort("manual");
@@ -471,18 +467,11 @@
       loginOpen.set(true);
       return;
     }
-    const q = questFor(task.id);
+    const q = questById(task.id);
     if (!q) return;
     const timing = dropTiming(q, day, min);
     if (!timing) return;
-    await writeQuest(q, { ...q, ...timing }, (reason) =>
-      showNotice(
-        $t("cal.actionFailed", {
-          verb: $t("today.verbSchedule"),
-          reason: reason ?? $t("clipboard.writeFailed"),
-        }),
-      ),
-    );
+    await writeQuest(q, { ...q, ...timing }, "today.verbSchedule");
   }
 
   async function persistOrder() {
@@ -556,7 +545,7 @@
       loginOpen.set(true);
       return;
     }
-    const q = get(rawQuests).find((x) => String(x.id ?? x.title) === task.id);
+    const q = questById(task.id);
     if (!q) return;
     // Status check up front, so we only prompt for real completions. Who took
     // part is settled in the dialog — completing never requires joining first.
@@ -621,7 +610,7 @@
       // Core decides where a delete lands: a hologram loses only our local
       // mirror (the source holon's task stays), a federation-aggregated card
       // is deleted at its owner holon, our own task in place.
-      const q = get(rawQuests).find((x) => String(x.id ?? x.title) === task.id);
+      const q = questById(task.id);
       const ref = deleteRef(q, hid, task.id);
       const hs = await getHolosphere();
       const result = await deleteTaskWithCascade(hs as any, ref.holon, ref.key);
@@ -642,9 +631,6 @@
   // card stops feeding whatever it fed before — the branch above it moves
   // along. Core owns that rule (`moveDependency`: what changes, and whether
   // the plan would loop); this only asks it and writes the accepted answer.
-  function questFor(id: string): Quest | undefined {
-    return get(rawQuests).find((x) => String(x.id ?? x.title) === id);
-  }
   function dependencyIds(q: Quest): string[] {
     return ((q.dependencies as string[] | undefined) ?? []).map(String);
   }
@@ -657,7 +643,7 @@
 
   /** Live during the drag: may `taskId` be made to wait on `depId`? */
   function canLink(taskId: string, depId: string): boolean {
-    const q = questFor(taskId);
+    const q = questById(taskId);
     if (!q || !own(q)) return false;
     const move = moveDependency(get(rawQuests), depId, taskId);
     return move.ok && move.edits.length > 0;
@@ -692,7 +678,7 @@
       loginOpen.set(true);
       return;
     }
-    const q = questFor(task.id);
+    const q = questById(task.id);
     if (!q) return;
     // The new edge is stored ON the dependent card, so that one has to be
     // ours — writing only the cuts would leave the dragged card loose.
@@ -735,7 +721,7 @@
       return;
     }
     const quests = get(rawQuests);
-    const self = questFor(task.id);
+    const self = questById(task.id);
     // Every edge to cut: the card's own dependencies, plus each dependent.
     const edits: Quest[] = [];
     if (self && dependencyIds(self).length) {
@@ -771,7 +757,7 @@
   // federated card's owner holon like delete above. The view stays
   // holosphere-free; it only sees these handlers.
   function swipeRef(taskId: string) {
-    const q = get(rawQuests).find((x) => String(x.id ?? x.title) === taskId);
+    const q = questById(taskId);
     return q ? sourceRef(q, taskId) : undefined;
   }
 
@@ -909,27 +895,6 @@
     class="board"
     style="--tray-h: {graphTrayH}px; --tray-w: {graphTrayW}px;"
   >
-    <!-- The Choose deck's door, at the head of the board: the backlog one card
-       at a time, full screen (also a direct link, `/<holon>/choose`). -->
-    {#if chooseCount}
-      <div class="choosebar">
-        <button
-          type="button"
-          class="choosebtn"
-          aria-haspopup="dialog"
-          aria-label={$t("choose.openAria")}
-          title={$t("choose.openAria")}
-          on:click={(e) => openChoose(e.currentTarget)}
-        >
-          <span class="cards" aria-hidden="true"><Icon name="card" /></span>
-          <span class="txt">{$t("choose.open")}</span>
-          <span class="n">{$t("choose.waiting", { n: chooseCount })}</span>
-          <span class="go" aria-hidden="true"
-            ><Icon name="chevron-right" /></span
-          >
-        </button>
-      </div>
-    {/if}
     {#if $taskViewMode === "graph" && shownTasks.length}
       <!-- The graph pans/zooms itself, so it takes the whole board area (no
          scroll pane). Empty states fall through below. -->
@@ -1382,57 +1347,6 @@
     transform: scale(0.92);
     background: var(--teal-deep);
   }
-  /* Choose: the deck's door at the head of the board — a fanned little
-     stack, so it reads as "cards to pick from". */
-  .choosebar {
-    flex: none;
-    display: flex;
-    justify-content: center;
-    padding: 0.5rem 1.4rem 0.2rem;
-  }
-  .choosebtn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    min-height: 48px;
-    max-width: 100%;
-    padding: 0 0.9rem 0 1rem;
-    border-radius: 999px;
-    font-size: 1rem;
-    font-weight: 750;
-    color: var(--on-teal);
-    background: var(--teal);
-    box-shadow: 0 8px 22px -10px
-      color-mix(in srgb, var(--teal) 80%, transparent);
-    transition: transform 0.12s ease;
-  }
-  .choosebtn:active {
-    transform: scale(0.96);
-  }
-  .choosebtn .cards {
-    display: grid;
-    place-items: center;
-    font-size: 1.3rem;
-    transform: rotate(-8deg);
-    filter: drop-shadow(3px -2px 0 rgba(255, 255, 255, 0.35));
-  }
-  .choosebtn .n {
-    font-weight: 600;
-    font-size: 0.86rem;
-    opacity: 0.85;
-    white-space: nowrap;
-  }
-  .choosebtn .go {
-    display: grid;
-    place-items: center;
-    opacity: 0.85;
-  }
-  @media (max-width: 560px) {
-    .choosebar {
-      padding: 0.4rem 0.7rem 0.1rem;
-    }
-  }
-
   /* Responsive grid of post-its that reflow to fit the width and animate (FLIP)
      into place as they're rearranged. `auto-fill` + `minmax(min(100%, …), 1fr)`
      means: as many ~13rem columns as fit, each stretching to share the row — and

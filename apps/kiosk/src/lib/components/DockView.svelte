@@ -732,18 +732,34 @@
   // to breathe forever: a wander kept every orb drifting and the whole
   // sky, ties and hulls included, was redrawn every frame for as long as
   // the dock was open.)
-  const SKY_BUDGET = 900; // frames after a nudge before it is made to stop
-  const SKY_REST = 0.05; // px a frame still worth drawing
+  const SKY_BUDGET = 900; // steps after a nudge before it is made to stop
+  const SKY_REST = 0.05; // px a step still worth drawing
+  // The physics is tuned in steps of one 60 Hz frame (lib/dock stepOrbs). A
+  // frame that took longer — the earth loading its tiles, a slow device —
+  // runs the steps it missed, so the orbs keep their pace instead of
+  // moving in slow motion. Capped: after a long stall they carry on from
+  // where they were, they do not leap.
+  const SKY_STEP_MS = 1000 / 60;
+  const SKY_CATCH_UP = 6;
   let skyLive = false;
   let skyRaf = 0;
   let skyBudget = 0;
+  /** When the last frame ran; 0 while the sky is at rest. */
+  let skyLast = 0;
   /** Wake the sky for up to `frames` more frames. */
   function skyKick(frames = SKY_BUDGET) {
     skyBudget = Math.max(skyBudget, frames);
     if (skyLive && !skyRaf) skyRaf = requestAnimationFrame(skyFrame);
   }
-  function skyFrame() {
+  function skyFrame(now: number) {
     skyRaf = 0;
+    const steps = skyLast
+      ? Math.max(
+          1,
+          Math.min(SKY_CATCH_UP, Math.round((now - skyLast) / SKY_STEP_MS)),
+        )
+      : 1;
+    skyLast = 0;
     if (!fieldEl || !fieldW || !fieldH || !skyIds.length) return;
     // Hidden behind a view of its own (People, Noosphere): the sky holds
     // still — no physics nor redraw per frame for orbs no one sees. Its
@@ -762,15 +778,9 @@
     const lifted = dragging && dragId ? dragId : undefined;
     // Where the places are THIS frame — the earth may be mid-fly.
     readAnchors();
-    const fastest = stepOrbs(
-      sim,
-      links,
-      fieldW,
-      fieldH,
-      ORB / 2,
-      lifted,
-      anchors,
-    );
+    let fastest = 0;
+    for (let k = 0; k < steps; k++)
+      fastest = stepOrbs(sim, links, fieldW, fieldH, ORB / 2, lifted, anchors);
     // A dragged orb is kinematic: lifted out of the physics (see stepOrbs)
     // and pinned under the finger.
     if (dragging && dragId && dragPos) {
@@ -783,10 +793,11 @@
       }
     }
     positions = orbPositions(sim);
-    skyBudget--;
-    if (dragging || (fastest > SKY_REST && skyBudget > 0))
+    skyBudget -= steps;
+    if (dragging || (fastest > SKY_REST && skyBudget > 0)) {
+      skyLast = now;
       skyRaf = requestAnimationFrame(skyFrame);
-    else skyBudget = 0;
+    } else skyBudget = 0;
   }
   // What sets the field moving: the cast, its ties, the field's size, the
   // orb size, the earth turning on or off, a finger.
@@ -1397,6 +1408,8 @@
     </button>
     {#if !mapOn && !ownView}
       <p class="hint">{$t("dock.hint")}</p>
+    {:else if nooOn}
+      <p class="hint">{$t("noo.hint")}</p>
     {/if}
     {#if unplacedCurrent}
       <!-- The board on screen has no place: the one hexless orb the earth
@@ -1609,6 +1622,20 @@
   }
   .field {
     z-index: 2;
+  }
+  /* Over the earth, whatever the sky draws stays inside the earth's pane
+     (DockMap .mapwrap — the same inset, the same corners): a beam to a
+     place beyond the pane's edge, a name hung under an orb at its side,
+     end where the earth does instead of running out over the paper. The
+     field's box stops short of the tray, so the clip reaches below it to
+     the pane's own foot. */
+  .dock.onmap .field,
+  .dock.onmap .beacons {
+    clip-path: inset(
+      var(--frame) var(--frame)
+        calc(var(--dock-lens) + env(safe-area-inset-bottom) - var(--dock-tray))
+        round calc(var(--radius) + 8px)
+    );
   }
   /* The People view is up: the orbs stand aside (still simulated, so they
      are where they were on the way back) and nothing of them takes a tap. */

@@ -7,6 +7,7 @@
   import { createEdgeScroll } from "$lib/edgescroll";
   import { createMoment, type DayWindow } from "$lib/calendarcreate";
   import {
+    atMinute,
     dropTiming,
     isoDay,
     localDateTime,
@@ -20,6 +21,7 @@
     now,
     openQuest,
     rawQuests,
+    questById,
     holonId,
     selection,
     editOnOpen,
@@ -109,14 +111,7 @@
   // error surfaces as an on-screen notice — a wall display has no console, so
   // a silent failure is indistinguishable from a dead app.
   function saveQuest(q: Quest, updated: Quest, verbKey: MessageKey) {
-    return writeQuest(q, updated, (reason) =>
-      showNotice(
-        $t("cal.actionFailed", {
-          verb: $t(verbKey),
-          reason: reason ?? $t("clipboard.writeFailed"),
-        }),
-      ),
-    );
+    return writeQuest(q, updated, verbKey);
   }
 
   function open(ev: CalendarEvent) {
@@ -149,7 +144,7 @@
   ): { q: Quest; occurrence?: CalendarEvent["occurrence"] } | null {
     const ev = shownEvents.find((e) => e.id === id);
     const questId = ev?.occurrence?.seriesId ?? id;
-    const q = get(rawQuests).find((x) => String(x.id ?? x.title) === questId);
+    const q = questById(questId);
     return q ? { q, occurrence: ev?.occurrence } : null;
   }
   function openTask(id: string) {
@@ -615,12 +610,7 @@
       const ends = s.moved
         ? toStoredInstant(
             new Date(
-              localDateTime(
-                s.day,
-                Math.floor(s.min / 60),
-                s.min % 60,
-              ).getTime() +
-                s.durMin * 60000,
+              atMinute(s.day, s.min).getTime() + s.durMin * 60000,
             ),
           )
         : undefined;
@@ -642,11 +632,7 @@
   }
 
   function fmtMin(min: number): string {
-    return localDateTime(
-      "2000-01-01",
-      Math.floor(min / 60),
-      min % 60,
-    ).toLocaleTimeString($locale, { hour: "2-digit", minute: "2-digit" });
+    return atMinute("2000-01-01", min).toLocaleTimeString($locale, { hour: "2-digit", minute: "2-digit" });
   }
 
   function fmtDur(min: number): string {
@@ -681,7 +667,7 @@
     draft.id = newId();
     draft.when =
       min != null
-        ? toStoredInstant(localDateTime(day, Math.floor(min / 60), min % 60))
+        ? toStoredInstant(atMinute(day, min))
         : day;
     if (ends) draft.ends = ends;
     editOnOpen.set(true); // open straight in edit mode

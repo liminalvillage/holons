@@ -43,16 +43,17 @@
 </script>
 
 <script lang="ts">
-  // The noosphere as the flower of life, drawn through Metatron's cube. The
-  // frame is one holon: its seed at the centre, its federation partners the
-  // circles of the flower round it, ring by ring on the hexagonal lattice
-  // (lib/noosphere flowerOf). Faint straight lines join every centre — the
-  // cube — and the lines between the seed and each partner are its
-  // channels: two strands, what reaches the frame on one side and what it
-  // sends on the other, light travelling the way the data goes. Each circle
-  // holds a small flower of that partner's own partners, laid out by the
-  // very call that lays it out once entered, so a tap falls into it without
-  // a jump. A double tap (or a held press) opens the hub's board instead.
+  // The noosphere: federation as circles within circles. The frame is one
+  // holon — its orb at the centre, its federation partners the orbs round
+  // it, ring by ring on the hexagonal lattice (lib/noosphere flowerOf). A
+  // line joins two holons federated with each other: solid when something
+  // flows, an arrowhead at whichever end it flows to; dotted when nothing
+  // does yet. Every holon wears what its orb wears in the Holosphere — its
+  // colour, its mark, its name — and the list beside the scene is the
+  // dock's own drawer card. A tap falls into a circle: what is inside it
+  // comes up as the camera closes in, laid out by the very call that lays
+  // it out once entered, so the landing changes nothing. A double tap (or a
+  // held press) opens the holon's board instead.
   //
   // The scene is drawn once in the frame's unit circle and the camera is the
   // SVG viewBox, so a flight writes one attribute per frame. Names are NOT
@@ -83,7 +84,6 @@
     rememberBoard,
   } from "$lib/dock";
   import {
-    DOUBLE_MS,
     FRAME,
     HOLD_MS,
     HOME,
@@ -96,32 +96,24 @@
     childrenOf,
     easeInOut,
     fitLabel,
-    flowerCentres,
     flowerOf,
     idTail,
-    latticeLines,
-    lensesReaching,
     lerpCam,
-    linesPath,
     orderKids,
     placeCard,
-    reaching,
-    segAt,
-    shortName,
     streamOf,
     tapMeaning,
     ties,
     travel,
     twins,
-    vesicaPath,
     wheelGate,
-    type Bloom,
     type Cam,
     type Fit,
     type Flower,
     type Measure,
     type Rect,
     type Seg,
+    type Slot,
     type Stream,
     type WheelState,
     markPlace,
@@ -131,6 +123,7 @@
   } from "$lib/noosphere";
   import { t, type MessageKey } from "$lib/i18n";
   import Icon from "./Icon.svelte";
+  import Identicon from "./Identicon.svelte";
 
   /** The hubs at the top of the noosphere — the dock's. */
   export let hubs: readonly { id: string; name: string }[] = [];
@@ -325,29 +318,38 @@
   let paneH = 0;
   /** Nothing is drawn until the stage is measured: the first frame is the settled one. */
   $: measured = paneW > 0 && paneH > 0;
-  $: wide = paneW >= 860;
-  $: phone = paneW < 600;
-  $: panelW = wide ? Math.min(360, Math.max(300, paneW * 0.3)) : 0;
-  $: stageW = Math.max(1, paneW - panelW);
-  /** Narrow: the stage keeps its height; the panel is a sheet over its foot. */
-  $: stageH = Math.max(
-    1,
-    wide ? paneH : Math.max(240, Math.min(paneH - 120, paneW + 80)),
-  );
-  $: TOP = phone ? 56 : 64;
-  $: BOTTOM = wide ? 56 : 24;
+  /** The drawer's own breakpoint (HolonDrawer): under it the card is a sheet along the foot. */
+  const PHONE = "(max-width: 40rem)";
+  let phone = typeof matchMedia !== "undefined" && matchMedia(PHONE).matches;
+  onMount(() => {
+    const mq = matchMedia(PHONE);
+    const on = () => (phone = mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  });
+  /**
+   * The width the docked card keeps on the right — the stylesheet's own
+   * measure (.gutter), nothing on a phone. The scene spans the whole view;
+   * the flower is centred in what the card leaves free.
+   */
+  let reserve = 0;
+  $: stageW = Math.max(1, paneW);
+  $: stageH = Math.max(1, paneH);
+  $: freeW = Math.max(1, paneW - reserve);
+  /**
+   * Room for the trail above the flower (.gutter's height: the stylesheet
+   * knows where the trail ends), and on a phone for the closed card under it.
+   */
+  let TOP = 56;
+  $: BOTTOM = phone ? 60 : 12;
   /** Screen px per frame unit at rest. */
   $: S = Math.max(
     60,
-    Math.min(
-      stageW / 2 - (phone ? 6 : 40),
-      (stageH - TOP - BOTTOM) / 2 - (phone ? 4 : 12),
-    ),
+    Math.min(freeW / 2 - (phone ? 8 : 24), (stageH - TOP - BOTTOM) / 2 - 4),
   );
-  $: cx = stageW / 2;
+  $: cx = freeW / 2;
   $: cy = TOP + (stageH - TOP - BOTTOM) / 2;
-  let sheetOpen = false;
-  $: sheetH = wide ? 0 : sheetOpen ? paneH : paneH - stageH + 22;
 
   // ── The camera ──────────────────────────────────────────────────────────
 
@@ -496,17 +498,6 @@
   // ── The scene, in frame units ───────────────────────────────────────────
 
   $: slotOf = new Map(flower.blooms.map((b) => [b.id, b]));
-  /** The flower of life behind the circles, and the cube's lines. */
-  $: centres = flowerCentres(flower.k || 1, flower.rot);
-  $: cubeD = linesPath(latticeLines(flower.k || 1, flower.rot), flower.d);
-  $: miniCube = new Map(
-    [...minis].map(([id, m]) => [
-      id,
-      m.blooms.length ? linesPath(latticeLines(m.k, m.rot), m.d) : "",
-    ]),
-  );
-  /** Strands sit this far either side of the line they share (frame units). */
-  $: gap = 3.4 / S;
 
   $: frameStreams =
     (void fedTick,
@@ -514,139 +505,147 @@
       focus ? flower.blooms.map((b) => [b.id, flowOf(focus, b.id)]) : [],
     ));
 
-  /** Each circle's channel to the seed: two strands, and the line a tap finds. */
-  $: chans = focus
-    ? flower.blooms.map((b) => {
-        const s = frameStreams.get(b.id) ?? {
-          partner: b.id,
-          inbound: [],
-          outbound: [],
-        };
-        return {
-          b,
-          s,
-          ch: channel(seed, b, gap),
-          nIn: lensList(s.inbound).length,
-          nOut: lensList(s.outbound).length,
-        };
-      })
-    : [];
-
-  /** Partners of each other: a gold line, a glowing vesica when side by side. */
-  $: tieList =
-    (void fedTick,
-    ties(kids, (id) => partnerMap.get(id)).map(([a, b]) => {
-      const A = slotOf.get(a)!;
-      const B = slotOf.get(b)!;
-      const D = Math.hypot(A.x - B.x, A.y - B.y);
-      const f = pairFlows(a, b, configs);
+  /**
+   * A current between two holons federated with each other — one grammar
+   * for the frame's own channels and for its partners' ties to each other.
+   * Its bed runs from one to the other in their two colours; on it, what
+   * flows each way travels as beads in the colour of the holon it leaves.
+   */
+  type Link = {
+    key: string;
+    /** The frame's holon on a channel; one of two partners on a tie. */
+    a: string;
+    b: string;
+    tie: boolean;
+    /** The bed, centre to centre: the orbs, drawn over it, hide what runs under them. */
+    d: string;
+    /** Rim to rim: where the bed's colour runs from `a`'s to `b`'s. */
+    span: Seg;
+    /** What flows to `b` (it leaves `a`): the beads' path and the arrowhead they end on. */
+    toB: string;
+    headB: string;
+    /** And what flows to `a`. */
+    toA: string;
+    headA: string;
+    /** Federated, nothing flowing yet. */
+    quiet: boolean;
+  };
+  const segD = (s: Seg) => `M${s.x0} ${s.y0}L${s.x1} ${s.y1}`;
+  /** A filled arrowhead at one end of `s` (0: its start, 1: its end), pointing at it. */
+  function head(s: Seg, end: 0 | 1, size: number): string {
+    const L = Math.hypot(s.x1 - s.x0, s.y1 - s.y0) || 1;
+    const k = end ? 1 : -1;
+    const ux = (k * (s.x1 - s.x0)) / L;
+    const uy = (k * (s.y1 - s.y0)) / L;
+    const tx = end ? s.x1 : s.x0;
+    const ty = end ? s.y1 : s.y0;
+    const bx = tx - ux * size * 1.6;
+    const by = ty - uy * size * 1.6;
+    const w = size * 0.85;
+    const f = (v: number) => +v.toFixed(5);
+    return (
+      `M${f(tx)} ${f(ty)}L${f(bx - uy * w)} ${f(by + ux * w)}` +
+      `L${f(bx + uy * w)} ${f(by - ux * w)}Z`
+    );
+  }
+  function linksOf(
+    fl: Flower,
+    focus: string | null,
+    streams: ReadonlyMap<string, Stream>,
+    S: number,
+  ): Link[] {
+    const gap = 3 / S;
+    const size = 4.5 / S;
+    const make = (
+      key: string,
+      a: string,
+      A: Slot,
+      b: string,
+      B: Slot,
+      ab: number,
+      ba: number,
+      tie: boolean,
+    ): Link => {
+      // Rim to rim, a little short of each: where the beads run.
+      const A1 = { ...A, r: A.r + gap };
+      const B1 = { ...B, r: B.r + gap };
+      const span = channel(A1, B1, 0).mid;
+      const along =
+        (span.x1 - span.x0) * (B.x - A.x) + (span.y1 - span.y0) * (B.y - A.y);
+      const len = Math.hypot(span.x1 - span.x0, span.y1 - span.y0);
+      // Circles almost touching leave no room for beads nor an arrowhead:
+      // the neck of bed between them still says they are joined.
+      const open = along > 0 && len > size;
+      const room = open && len > size * 3.2;
+      // Flowing both ways, the two streams pass side by side.
+      const ch = channel(A1, B1, ab && ba ? 3.2 / S : 0);
       return {
-        key: `${a}|${b}`,
+        key,
         a,
         b,
-        ves: Math.abs(D - flower.d) < flower.d * 0.08 ? vesicaPath(A, B) : "",
-        ch: channel(A, B, gap * 0.8),
-        ab: f.ab,
-        ba: f.ba,
+        tie,
+        d: `M${A.x} ${A.y}L${B.x} ${B.y}`,
+        span,
+        toB: ab && open ? segD(ch.out) : "",
+        headB: ab && room ? head(ch.out, 1, size) : "",
+        toA: ba && open ? segD(ch.inn) : "",
+        headA: ba && room ? head(ch.inn, 1, size) : "",
+        quiet: !ab && !ba,
       };
-    }));
-
-  /** A small arrowhead at the middle of a strand, pointing the way it flows. */
-  function chevron(s: Seg, size: number): string {
-    const L = Math.hypot(s.x1 - s.x0, s.y1 - s.y0) || 1;
-    const ux = (s.x1 - s.x0) / L;
-    const uy = (s.y1 - s.y0) / L;
-    const p = segAt(s, 0.5);
-    const f = (v: number) => +v.toFixed(5);
-    const tip = { x: p.x + ux * size, y: p.y + uy * size };
-    const l = {
-      x: p.x - ux * size - uy * size,
-      y: p.y - uy * size + ux * size,
     };
-    const r = {
-      x: p.x - ux * size + uy * size,
-      y: p.y - uy * size - ux * size,
-    };
-    return `M${f(l.x)} ${f(l.y)}L${f(tip.x)} ${f(tip.y)}L${f(r.x)} ${f(r.y)}`;
+    const at = new Map(fl.blooms.map((b) => [b.id, b]));
+    const out: Link[] = [];
+    for (const [a, b] of ties(
+      fl.blooms.map((q) => q.id),
+      (id) => partnerMap.get(id),
+    )) {
+      const f = pairFlows(a, b, configs);
+      out.push(
+        make(
+          `${a}|${b}`,
+          a,
+          at.get(a)!,
+          b,
+          at.get(b)!,
+          f.ab.length,
+          f.ba.length,
+          true,
+        ),
+      );
+    }
+    if (focus) {
+      const seed = { x: 0, y: 0, r: fl.hub };
+      for (const b of fl.blooms) {
+        const s = streams.get(b.id);
+        out.push(
+          make(
+            `:${b.id}`,
+            focus,
+            seed,
+            b.id,
+            b,
+            s?.outbound.length ?? 0,
+            s?.inbound.length ?? 0,
+            false,
+          ),
+        );
+      }
+    }
+    return out;
   }
-  const segD = (s: Seg) => `M${s.x0} ${s.y0}L${s.x1} ${s.y1}`;
-  /** The cube's star (two triangles in a hexagon) in a unit circle. */
-  const STAR = (() => {
-    const p = (k: number) => {
-      const a = ROOT_ROT + (k * Math.PI) / 3;
-      return `${+Math.cos(a).toFixed(4)} ${+Math.sin(a).toFixed(4)}`;
-    };
-    const hex = [0, 1, 2, 3, 4, 5].map(p);
-    return (
-      `M${hex.join("L")}Z` +
-      `M${p(0)}L${p(2)}L${p(4)}Z` +
-      `M${p(1)}L${p(3)}L${p(5)}Z` +
-      "M0.22 0A0.22 0.22 0 1 1 -0.22 0A0.22 0.22 0 1 1 0.22 0Z"
-    );
-  })();
-
-  type Mote = {
-    key: string;
-    seg: Seg;
-    phase: number;
-    kind: "in" | "out" | "tie";
-    owner: string;
-    other: string;
-  };
-  /** One mote of light per lens, travelling the way it flows. */
-  $: motes = [
-    ...chans.flatMap((c) => [
-      ...lensList(c.s.inbound).map(
-        (_, j, all): Mote => ({
-          key: `${c.b.id}:in:${j}`,
-          seg: c.ch.inn,
-          phase: (j / all.length + 0.07 * j) % 1,
-          kind: "in",
-          owner: c.b.id,
-          other: "",
-        }),
-      ),
-      ...lensList(c.s.outbound).map(
-        (_, j, all): Mote => ({
-          key: `${c.b.id}:out:${j}`,
-          seg: c.ch.out,
-          phase: (j / all.length + 0.5 + 0.05 * j) % 1,
-          kind: "out",
-          owner: c.b.id,
-          other: "",
-        }),
-      ),
-    ]),
-    ...tieList.flatMap((tl) => [
-      ...lensList(tl.ab).map(
-        (_, j, all): Mote => ({
-          key: `${tl.key}:ab:${j}`,
-          seg: tl.ch.out,
-          phase: (j / all.length + 0.21) % 1,
-          kind: "tie",
-          owner: tl.a,
-          other: tl.b,
-        }),
-      ),
-      ...lensList(tl.ba).map(
-        (_, j, all): Mote => ({
-          key: `${tl.key}:ba:${j}`,
-          seg: tl.ch.inn,
-          phase: (j / all.length + 0.63) % 1,
-          kind: "tie",
-          owner: tl.a,
-          other: tl.b,
-        }),
-      ),
-    ]),
-  ];
-  /** Where a mote is at time-fraction `t` of its run, and how bright. */
-  function moteAt(m: Mote, t: number): { x: number; y: number; o: number } {
-    const p = segAt(m.seg, 0.06 + 0.88 * t);
-    return { ...p, o: Math.min(1, t * 6, (1 - t) * 6) };
-  }
-  /** At rest (and under reduced motion) each mote stays put along its strand. */
-  const restT = (m: Mote) => 0.2 + 0.6 * m.phase;
+  $: links = (void fedTick, linksOf(flower, focus, frameStreams, S));
+  /**
+   * With a circle under the pointer, it and the circles it is joined to
+   * stay lit; the others step back (`far`).
+   */
+  $: near = hot
+    ? new Set([
+        hot,
+        ...links.flatMap((l) =>
+          !l.tie ? [] : l.a === hot ? [l.b] : l.b === hot ? [l.a] : [],
+        ),
+      ])
+    : null;
 
   // ── Search ──────────────────────────────────────────────────────────────
 
@@ -663,9 +662,8 @@
   let stageEl: HTMLDivElement;
   let rootEl: HTMLDivElement;
   onMount(() => {
-    const face =
-      getComputedStyle(rootEl).getPropertyValue("--font-logo").trim() ||
-      "sans-serif";
+    // The interface's own face: a name here is set like one anywhere else.
+    const face = getComputedStyle(rootEl).fontFamily || "sans-serif";
     const ctx = document.createElement("canvas").getContext("2d");
     const make = (): Measure => {
       if (!ctx) return (s) => s.length * 0.62;
@@ -688,15 +686,12 @@
     return () => document.fonts?.removeEventListener?.("loadingdone", again);
   });
 
-  type Part = { text: string; cls: string };
   type Label = {
     id: string;
     hub: boolean;
     x: number;
     y: number;
     fit: Fit;
-    sub: Part[];
-    subPx: number;
     h: number;
     w: number;
     pending: boolean;
@@ -704,11 +699,12 @@
   const LEAD = 1.15;
 
   /**
-   * Every name fitted to its own circle at this stage size: the largest
-   * size at which the whole name fits in two lines, smaller before cut, cut
-   * (keeping a closing number) only at the floor, hidden rather than run
-   * into a neighbour. Pure in its arguments: the first frame drawn is the
-   * settled one.
+   * Every name fitted under its circle's mark at this stage size: the
+   * largest size at which the whole name fits in two lines, smaller before
+   * cut, cut (keeping a closing number) only at the floor. A circle too
+   * small to name wears its mark alone, and a name that would run into
+   * another is left to the card and the list. Pure in its arguments: the
+   * first frame drawn is the settled one.
    */
   function layoutLabels(
     fl: Flower,
@@ -719,114 +715,46 @@
     nm: (id: string) => string,
     naming: (id: string) => boolean,
     focus: string | null,
-    hubName: string,
-    hubSub: string,
-    subOf: (b: Bloom) => Part[],
     phone: boolean,
     same: Set<string>,
   ): Label[] {
     if (!measure) return [];
     const min = 9;
-    const top = !focus;
-    /** A top-level circle: its mark above, its name under it. */
-    const marked = (hub: boolean) => top && !hub;
     const set = (
       id: string,
-      name: string,
-      x: number,
-      y: number,
-      R: number,
       hub: boolean,
-      sub: Part[],
+      s: Slot,
       tail = "",
     ): Label | null => {
-      // Small circles may stack three short lines; big ones keep to two.
-      // Under a mark there is room for two at most.
-      const lines = marked(hub) ? 2 : hub || R < 40 ? 3 : 2;
-      // The name AND its sub-line sit inside the circle: a block about four
-      // fifths of the diameter wide and a little over half of it tall keeps
-      // its corners off the rim. Only the top level's small circles (no
-      // channels, neighbours almost touching) may let a word reach the rim.
-      const roomy = top && !hub && R < 34;
-      // A circle too small to name under its mark wears the mark alone.
-      if (marked(hub) && !markPlace(R).named) return null;
-      const box = marked(hub)
-        ? { w: R * MARK_BOX_W, h: R * MARK_BOX_H }
-        : {
-            w: Math.min(
-              R * (hub ? 1.56 : roomy ? 1.9 : lines === 3 ? 1.5 : 1.6),
-              fl.d * S - 6,
-            ),
-            h: R * (hub ? 1.2 : roomy ? 1.45 : lines === 3 ? 1.25 : 1.1),
-          };
-      const max = Math.max(
-        10,
-        Math.min(
-          R * (hub ? 0.28 : top ? 0.34 : 0.3),
-          phone ? (hub ? 15 : 14) : hub ? 18 : 16,
-        ),
+      const R = s.r * S;
+      if (!markPlace(R).named) return null;
+      const fit = fitLabel(
+        nm(id),
+        { w: R * MARK_BOX_W, h: R * MARK_BOX_H },
+        {
+          max: Math.max(10, Math.min(R * 0.34, phone ? 14 : 16)),
+          min,
+          wordMin: min,
+          lines: 2,
+          measure,
+          tail: tail || undefined,
+        },
       );
-      const subText = sub.map((p) => p.text).join("");
-      const subPxFor = (px: number) => Math.max(8.5, px * 0.78);
-      /** The name fitted with room kept under it for the sub-line (or not). */
-      const tryFit = (withSub: boolean): { fit: Fit; subPx: number } | null => {
-        const reserve = withSub ? subPxFor(max) * 1.3 : 0;
-        const fit = fitLabel(
-          name,
-          { w: box.w, h: box.h - reserve },
-          {
-            max,
-            min,
-            wordMin: R < 34 ? 7.5 : min,
-            lines,
-            measure,
-            tail: tail || undefined,
-          },
-        );
-        if (!fit) return null;
-        const subPx = subPxFor(fit.px);
-        if (
-          withSub &&
-          (fit.lines.length * fit.px * LEAD + subPx * 1.3 > box.h ||
-            measure(subText) * subPx > box.w)
-        )
-          return null;
-        return { fit, subPx };
-      };
-      const wantSub = sub.length > 0 && !tail && R >= 26 && !marked(hub);
-      const got = (wantSub ? tryFit(true) : null) ?? tryFit(false);
-      if (!got) return null;
-      const { fit, subPx } = got;
-      const keepSub =
-        wantSub &&
-        fit.lines.length * fit.px * LEAD + subPx * 1.3 <= box.h &&
-        measure(subText) * subPx <= box.w;
-      const nameH = fit.lines.length * fit.px * LEAD;
-      const w = Math.max(
-        ...fit.lines.map((l) => measure(l) * fit.px),
-        keepSub ? measure(subText) * subPx : 0,
-      );
+      if (!fit) return null;
       return {
         id,
         hub,
-        x,
-        y,
+        x: cx + s.x * S,
+        y: cy + (s.y + s.r * MARK_DROP) * S,
         fit,
-        sub: keepSub ? sub : [],
-        subPx,
-        h: nameH + (keepSub ? subPx * 1.3 : 0),
-        w,
-        pending: !hub || focus ? naming(id) : false,
+        h: fit.lines.length * fit.px * LEAD,
+        w: Math.max(...fit.lines.map((l) => measure(l) * fit.px)),
+        pending: naming(id),
       };
     };
     const out: Label[] = [];
-    // The seed's own name first: it wins any crowding. The top level's seed
-    // is the noosphere itself, drawn, not named (the trail names it).
-    const hubLabel = focus
-      ? set(focus, hubName, cx, cy, fl.hub * S, true, [
-          { text: hubSub, cls: "" },
-        ])
-      : null;
+    // The frame's own name first: it wins any crowding.
+    const hubLabel = focus ? set(focus, true, { x: 0, y: 0, r: fl.hub }) : null;
     if (hubLabel) out.push(hubLabel);
     // Siblings that read the same carry their id tail (`same`: names a
     // source answered for only). A circle whose name is still being asked
@@ -834,35 +762,11 @@
     // under the finger reads worse than one that arrives.
     const firstTry = fl.blooms
       .filter((b) => !naming(b.id))
-      .map((b) => {
-        const tail = same.has(b.id) ? idTail(b.id) : "";
-        return {
-          b,
-          l:
-            set(
-              b.id,
-              nm(b.id),
-              cx + b.x * S,
-              cy + (b.y + (top ? b.r * MARK_DROP : 0)) * S,
-              b.r * S,
-              false,
-              subOf(b),
-              tail,
-            ) ??
-            (tail
-              ? set(
-                  b.id,
-                  nm(b.id),
-                  cx + b.x * S,
-                  cy + (b.y + (top ? b.r * MARK_DROP : 0)) * S,
-                  b.r * S,
-                  false,
-                  [],
-                )
-              : null),
-        };
-      });
-    // A cut can make two names read alike: those keep a line and the tail.
+      .map((b) => ({
+        b,
+        l: set(b.id, false, b, same.has(b.id) ? idTail(b.id) : ""),
+      }));
+    // A cut can make two names read alike: those carry the tail too.
     const shown = (l: Label | null) => (l ? l.fit.lines.join(" ") : "");
     const cutTwins = twins(
       firstTry.filter((f) => f.l?.fit.cut).map((f) => f.b.id),
@@ -870,23 +774,12 @@
     );
     for (const f of firstTry) {
       let l = f.l;
-      if (l && cutTwins.has(f.b.id)) {
-        l =
-          set(
-            f.b.id,
-            nm(f.b.id),
-            l.x,
-            l.y,
-            f.b.r * S,
-            false,
-            [],
-            idTail(f.b.id),
-          ) ?? l;
-      }
+      if (l && cutTwins.has(f.b.id))
+        l = set(f.b.id, false, f.b, idTail(f.b.id)) ?? l;
       if (l) out.push(l);
     }
     // Names never sit on each other: a later one that would is left to the
-    // card and the panel.
+    // card and the list.
     const placed: Rect[] = [];
     const pad = 2;
     return out.filter((l) => {
@@ -907,32 +800,6 @@
     });
   }
 
-  $: subOf = (b: Bloom): Part[] => {
-    if (!focus) {
-      return partnerMap.has(b.id)
-        ? [
-            {
-              text: $t("noo.partners", {
-                n: partnerMap.get(b.id)?.length ?? 0,
-              }),
-              cls: "",
-            },
-          ]
-        : [];
-    }
-    if (b.id === container) return [{ text: $t("noo.wayBack"), cls: "" }];
-    const c = chans.find((x) => x.b.id === b.id);
-    if (!c || (!c.nIn && !c.nOut))
-      return [{ text: $t("noo.quietLink"), cls: "" }];
-    const parts: Part[] = [];
-    if (c.nIn) parts.push({ text: $t("noo.nIn", { n: c.nIn }), cls: "in" });
-    if (c.nIn && c.nOut) parts.push({ text: " · ", cls: "" });
-    if (c.nOut) parts.push({ text: $t("noo.nOut", { n: c.nOut }), cls: "out" });
-    return parts;
-  };
-  $: hubSub = focus
-    ? $t("noo.partners", { n: flower.blooms.length })
-    : $t("noo.hubs", { n: flower.blooms.length });
   $: labels = layoutLabels(
     flower,
     S,
@@ -942,9 +809,6 @@
     nm,
     naming,
     focus,
-    focus ? nm(focus) : $t("noo.root"),
-    hubSub,
-    subOf,
     phone,
     twinSet,
   );
@@ -1005,26 +869,11 @@
   $: tipBloom = tipFor ? (slotOf.get(tipFor.id) ?? null) : null;
   $: tipStream = tipBloom ? (frameStreams.get(tipBloom.id) ?? null) : null;
   // The card opens beside what it describes, on the side away from the seed:
-  // never over the seed, the circle, nor the channel.
-  let legendEl: HTMLDivElement | null = null;
-  /** The legend's box on the stage: a card keeps off it too. */
-  function legendBox(): Rect[] {
-    if (!legendEl || !stageEl) return [];
-    const l = legendEl.getBoundingClientRect();
-    const st = stageEl.getBoundingClientRect();
-    return [
-      {
-        x0: l.left - st.left,
-        y0: l.top - st.top,
-        x1: l.right - st.left,
-        y1: l.bottom - st.top,
-      },
-    ];
-  }
+  // never over the seed, the circle, nor the line.
   $: tipPos = (() => {
     if (!tipBloom || !tipW) return { x: -9999, y: -9999 };
     const b = tipBloom;
-    const avoid: Rect[] = [boxOf(seed), ...legendBox()];
+    const avoid: Rect[] = [boxOf(seed)];
     let target = boxOf(b);
     if (tipFor?.kind === "chan") {
       const m = channel(seed, b, 0).mid;
@@ -1040,7 +889,7 @@
       { w: tipW, h: tipH },
       target,
       avoid,
-      { w: stageW, h: stageH },
+      { w: freeW, h: stageH },
       { x: b.x, y: b.y },
       12,
       8,
@@ -1122,8 +971,9 @@
     requestAnimationFrame(() => {
       flying = false;
       landing = false;
-      wake(PERIOD * 2.5);
-      if (viaKeyboard) svgEl?.querySelector<SVGElement>(".seed")?.focus();
+      // The top has no seed: the keyboard lands on its first circle.
+      if (viaKeyboard)
+        svgEl?.querySelector<SVGElement>(".seed, .bloom")?.focus();
       viaKeyboard = false;
       const next = queued;
       queued = null;
@@ -1319,7 +1169,6 @@
     if (bumpTimer) clearTimeout(bumpTimer);
     cancelHold();
     cancelAnimationFrame(raf);
-    cancelAnimationFrame(moteRaf);
     // Closed mid-flight: the destination is kept, not the hop it was on.
     if (headingFor) {
       kept.trail = headingFor;
@@ -1360,9 +1209,9 @@
   function onKey(e: KeyboardEvent) {
     if (typing(e)) return;
     const inScene = !!svgEl && svgEl.contains(e.target as Node);
-    if (e.key === "Escape" && sheetOpen && !wide) {
+    if (e.key === "Escape" && open && phone) {
       e.preventDefault();
-      sheetOpen = false;
+      toggle();
     } else if (
       (e.key === "Escape" || (e.key === "Backspace" && inScene)) &&
       trail.length
@@ -1422,7 +1271,7 @@
   /** A tap on the stage outside every circle: outside the rim it rises. */
   function onStageClick(e: MouseEvent) {
     const el = e.target as Element;
-    if (el.closest(".bloom, .chan, .seed, .crumbs, .tip")) return;
+    if (el.closest(".bloom, .link, .seed, .crumbs, .tip")) return;
     if (flying) return tapCircle(null);
     const r = stageEl.getBoundingClientRect();
     const x = (e.clientX - r.left - cx) / S;
@@ -1433,13 +1282,15 @@
   // ── Federation: the pair's flow editor ──────────────────────────────────
 
   /**
-   * The editor opens only on names the resolver has answered for — a stale
-   * label would have the person tune flows with a holon they mistook.
+   * Any line can be tuned: the frame's own channels and its partners' ties
+   * to each other. The editor opens only on names the resolver has answered
+   * for — a stale label would have the person tune flows with a holon they
+   * mistook.
    */
   let tending = false;
-  async function tend(partner: string) {
-    const home = focus;
+  async function tend(home: string | null, partner: string) {
     if (!home || !ontend || tending) return;
+    const here = focus;
     hot = null;
     tipFor = null;
     tending = true;
@@ -1452,89 +1303,36 @@
     } finally {
       tending = false;
     }
-    if (focus !== home) return;
+    if (focus !== here) return;
     // Never a stored label the resolver could not confirm: the short id then.
     const sure = (id: string) => sureName(id) || shortId(id);
     ontend(home, partner, sure(home), sure(partner));
   }
 
-  // ── Light along the channels ────────────────────────────────────────────
+  // ── The card ────────────────────────────────────────────────────────────
 
-  // At rest the motes sit still along their strands (each strand carries an
-  // arrowhead the way it flows) and nothing is drawn per frame. They travel
-  // for a while after a landing, and along the channels of the circle under
-  // the pointer or the keyboard — never while a dialog is over the view, the
-  // tab is hidden, or motion is reduced.
-  let moteLayer: SVGGElement;
-  let moteRaf = 0;
-  let bloomUntil = 0;
-  const lastT = new Map<string, number>();
-  const PERIOD = 3200;
-  function wake(bloomMs = 0) {
-    if (reducedMotion || typeof requestAnimationFrame === "undefined") return;
-    if (bloomMs) bloomUntil = Math.max(bloomUntil, performance.now() + bloomMs);
-    if (!moteRaf) moteRaf = requestAnimationFrame(glow);
-  }
-  function glow(now: number) {
-    moteRaf = 0;
-    if (!moteLayer) return;
-    const all = now < bloomUntil;
-    const live =
-      !paused && !document.hidden && !flying && (all || hot !== null);
-    const els = moteLayer.children;
-    motes.forEach((m, i) => {
-      const el = els[i] as SVGGElement | undefined;
-      if (!el) return;
-      if (live && (all || m.owner === hot || m.other === hot)) {
-        const tt = (now / PERIOD + m.phase) % 1;
-        const p = moteAt(m, tt);
-        el.setAttribute("transform", `translate(${p.x} ${p.y})`);
-        el.setAttribute("opacity", p.o.toFixed(3));
-        lastT.set(m.key, tt);
-      } else if (lastT.has(m.key)) {
-        const r = moteAt(m, restT(m));
-        el.setAttribute("transform", `translate(${r.x} ${r.y})`);
-        el.removeAttribute("opacity");
-        lastT.delete(m.key);
-      }
-    });
-    if (live) moteRaf = requestAnimationFrame(glow);
-  }
-  $: (void hot, void paused, wake());
-  onMount(() => {
-    wake(PERIOD * 2.5);
-    const onVis = () => wake();
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  });
-
-  // ── The panel ───────────────────────────────────────────────────────────
-
-  $: streams = (void fedTick, focus ? reaching(focus, kids, configs) : []);
-  $: inflowRows = (() => {
-    const by = new Map<string, Set<string>>();
-    for (const f of lensesReaching(streams)) {
-      const k = lensName(f.lens);
-      by.set(k, new Set([...(by.get(k) ?? []), ...f.from]));
+  // The dock's drawer card (HolonDrawer) holding this view's list: the hubs
+  // at the top, a holon's partners inside it. Docked to the right on a wide
+  // screen; a sheet along the foot on a phone, closed until asked for.
+  const OPEN_KEY = "kiosk_noo_drawer";
+  let open = (() => {
+    try {
+      const kept = localStorage.getItem(OPEN_KEY);
+      return kept === null ? !phone : kept !== "0";
+    } catch {
+      return !phone;
     }
-    return [...by.entries()].map(([lens, from]) => ({ lens, from: [...from] }));
   })();
-  // What the frame sends, read the same way: each lens once, with where it goes.
-  $: outflowRows = (() => {
-    const by = new Map<string, Set<string>>();
-    for (const s of streams)
-      for (const l of s.outbound) {
-        const k = lensName(l);
-        by.set(k, new Set([...(by.get(k) ?? []), s.partner]));
-      }
-    return [...by.entries()]
-      .map(([lens, to]) => ({ lens, to: [...to] }))
-      .sort(
-        (a, b) => b.to.length - a.to.length || a.lens.localeCompare(b.lens),
-      );
-  })();
+  function toggle() {
+    open = !open;
+    try {
+      localStorage.setItem(OPEN_KEY, open ? "1" : "0");
+    } catch {
+      /* private mode — the choice just won't survive a reload */
+    }
+  }
+
   $: leaf = !!focus && kids.length === 1 && kids[0] === container;
-  const names = (ids: readonly string[]) => ids.map((id) => nm(id)).join(", ");
 
   /** Phone: the root crumb is the icon alone, and only the last two follow. */
   $: crumbs = trail
@@ -1547,7 +1345,6 @@
 <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 <div
   class="noo"
-  class:wide
   class:phone
   class:paused
   bind:this={rootEl}
@@ -1555,11 +1352,18 @@
   bind:clientHeight={paneH}
   on:click|stopPropagation
 >
+  <!-- The room the docked card takes: measured, never seen. -->
+  <div
+    class="gutter"
+    bind:clientWidth={reserve}
+    bind:clientHeight={TOP}
+    aria-hidden="true"
+  ></div>
+
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
   <div
     class="stage"
     bind:this={stageEl}
-    style="width: {stageW}px; height: {stageH}px"
     on:wheel={onWheel}
     on:click={onStageClick}
     on:pointermove={onStageMove}
@@ -1575,6 +1379,7 @@
         class:flying
         class:landing
         class:lit={!!hot}
+        class:top={!focus}
         bind:this={svgEl}
         width={stageW}
         height={stageH}
@@ -1583,120 +1388,112 @@
         aria-label={focus ? nm(focus) : $t("noo.root")}
       >
         <defs>
-          <radialGradient
-            id="noo-rim-fill"
-            class="v"
-            class:top={!focus}
-            style="--c: {colorOf(focus)}"
-          >
-            <stop offset="0" class="f0" />
-            <stop offset="0.72" class="f1" />
-            <stop offset="1" class="f2" />
+          <!-- A sphere's shading: light from the upper left, the far edge
+               in shade. One for every holon, over whatever colour it wears. -->
+          <radialGradient id="noo-shade" cx="0.34" cy="0.28" r="0.86">
+            <stop offset="0" class="hi" />
+            <stop offset="0.52" class="mid" />
+            <stop offset="1" class="lo" />
           </radialGradient>
-          <radialGradient id="noo-ves">
-            <stop offset="0" class="vg" stop-opacity="0.75" />
-            <stop offset="0.65" class="vg" stop-opacity="0.28" />
-            <stop offset="1" class="vg" stop-opacity="0.06" />
+          <!-- The shadow a sphere leaves on the sky: only its edge shows. -->
+          <radialGradient id="noo-shadow">
+            <stop offset="0.72" class="s0" />
+            <stop offset="1" class="s1" />
           </radialGradient>
-          <clipPath id="noo-rim"><circle r="1" /></clipPath>
+          <!-- Each current's bed, from one holon's colour to the other's. -->
+          {#each links as l, i (l.key)}
+            <linearGradient
+              id="noo-bed-{i}"
+              gradientUnits="userSpaceOnUse"
+              x1={l.span.x0}
+              y1={l.span.y0}
+              x2={l.span.x1}
+              y2={l.span.y1}
+            >
+              <stop offset="0" class="bed-stop" style:--c={colorOf(l.a)} />
+              <stop offset="1" class="bed-stop" style:--c={colorOf(l.b)} />
+            </linearGradient>
+          {/each}
         </defs>
 
-        <g class="frame" style="opacity: {1 - fadeK}">
-          <circle class="rim-fill" r="1" fill="url(#noo-rim-fill)" />
-          <!-- The flower of life, one ring past the circles, kept in the rim. -->
-          <g class="flower detail" clip-path="url(#noo-rim)" aria-hidden="true">
-            {#each centres as p, i (i)}
-              <circle cx={p.x * flower.d} cy={p.y * flower.d} r={flower.d} />
-            {/each}
-          </g>
-          <!-- Metatron's cube: straight lines through every centre. -->
-          <path class="cube" d={cubeD} aria-hidden="true" />
-          <circle class="rim" r="1" aria-hidden="true" />
+        <g class="frame" style:opacity={1 - fadeK} aria-hidden={!focus}>
+          {#if focus}
+            <!-- The frame: the holon we are inside, a sphere holding its
+                 partners. Its plain tint is what its circle ends a flight
+                 on; the shading and the bound come up after the landing. -->
+            <g style:--c={colorOf(focus)} aria-hidden="true">
+              <circle class="shadow detail" cy="0.035" r="1.07" />
+              <circle class="plate" r="1" />
+              <circle class="shade detail" r="1" />
+              <circle class="hull detail" r="1" />
+            </g>
+          {:else}
+            <!-- The top: the Holosphere's own bound, round all of it. -->
+            <circle class="hull top" r="1" />
+          {/if}
 
-          <!-- Partners of each other: gold lines, a vesica when side by side. -->
-          <g class="ties" aria-hidden="true">
-            {#each tieList as tl (tl.key)}
+          <!-- The currents: who is federated with whom, and what flows
+               which way. -->
+          <g class="links detail">
+            {#each links as l, i (l.key)}
               <g
-                class="tie"
-                class:lit={hot === tl.a || hot === tl.b}
-                class:dim={dimmed.has(tl.a) || dimmed.has(tl.b)}
-              >
-                {#if tl.ves}<path class="ves" d={tl.ves} />{/if}
-                <path class="tline" d={segD(tl.ch.mid)} />
-              </g>
-            {/each}
-          </g>
-
-          <!-- The channels: two strands each, and the line a tap finds. -->
-          <g class="chans detail">
-            {#each chans as c (c.b.id)}
-              <g
-                class="chan"
-                class:hot={hot === c.b.id}
-                class:dim={dimmed.has(c.b.id)}
+                class="link"
+                class:tie={l.tie}
+                class:quiet={l.quiet}
+                class:hot={hot === l.b || (l.tie && hot === l.a)}
+                class:dim={dimmed.has(l.a) || dimmed.has(l.b)}
                 role="button"
                 tabindex="0"
-                aria-label={$t("noo.manage", { name: nm(c.b.id) })}
-                on:click|stopPropagation={() => tend(c.b.id)}
+                aria-label={l.tie
+                  ? $t("noo.pair", { a: nm(l.a), b: nm(l.b) })
+                  : $t("noo.manage", { name: nm(l.b) })}
+                on:click|stopPropagation={() => tend(l.a, l.b)}
                 on:keydown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    tend(c.b.id);
+                    tend(l.a, l.b);
                   }
                 }}
-                on:pointerenter={(e) => pointIn("chan", c.b.id, e)}
-                on:pointermove={(e) => pointIn("chan", c.b.id, e)}
-                on:pointerleave={() => pointOut(c.b.id)}
-                on:focus={() => focusIn("chan", c.b.id)}
-                on:blur={() => pointOut(c.b.id)}
+                on:pointerenter={(e) => !l.tie && pointIn("chan", l.b, e)}
+                on:pointermove={(e) => !l.tie && pointIn("chan", l.b, e)}
+                on:pointerleave={() => !l.tie && pointOut(l.b)}
+                on:focus={() => !l.tie && focusIn("chan", l.b)}
+                on:blur={() => !l.tie && pointOut(l.b)}
               >
-                {#if c.nIn}<path class="halo in" d={segD(c.ch.inn)} />{/if}
-                {#if c.nOut}<path class="halo out" d={segD(c.ch.out)} />{/if}
-                <path class="strand in" class:off={!c.nIn} d={segD(c.ch.inn)} />
-                <path
-                  class="strand out"
-                  class:off={!c.nOut}
-                  d={segD(c.ch.out)}
-                />
-                {#if c.nIn}<path
-                    class="arrow in"
-                    d={chevron(c.ch.inn, 3.6 / S)}
-                  />{/if}
-                {#if c.nOut}<path
-                    class="arrow out"
-                    d={chevron(c.ch.out, 3.6 / S)}
-                  />{/if}
-                <path class="hit" d={segD(c.ch.mid)} />
-              </g>
-            {/each}
-          </g>
-
-          <g class="motes detail" bind:this={moteLayer} aria-hidden="true">
-            {#each motes as m (m.key)}
-              {@const r = moteAt(m, restT(m))}
-              <g
-                class="mote {m.kind}"
-                class:dim={dimmed.has(m.owner) || dimmed.has(m.other)}
-                transform="translate({r.x} {r.y})"
-              >
-                <circle class="glow" r={(m.kind === "tie" ? 5 : 7) / S} />
-                <circle class="core" r={(m.kind === "tie" ? 1.8 : 2.6) / S} />
+                <path class="bed" d={l.d} stroke="url(#noo-bed-{i})" />
+                {#if l.quiet}<path class="rest" d={l.d} />{/if}
+                {#if l.toB}
+                  <g class="flow" style:--c={colorOf(l.a)}>
+                    <path class="beads" d={l.toB} />
+                    {#if l.headB}<path class="head" d={l.headB} />{/if}
+                  </g>
+                {/if}
+                {#if l.toA}
+                  <g class="flow" style:--c={colorOf(l.b)}>
+                    <path class="beads" d={l.toA} />
+                    {#if l.headA}<path class="head" d={l.headA} />{/if}
+                  </g>
+                {/if}
+                <path class="hit" d={l.d} />
               </g>
             {/each}
           </g>
         </g>
 
-        <!-- The circles: each a partner holding its own flower. -->
+        <!-- The circles: each a holon, as its orb is in the Holosphere. -->
         <g class="blooms">
           {#each flower.blooms as b (b.id)}
-            {@const m = minis.get(b.id)}
+            {@const target = flyTarget === b.id}
+            {@const m = target ? minis.get(b.id) : undefined}
+            {@const mk = markPlace(b.r * S)}
             <g
-              class="bloom v"
+              class="bloom"
               class:hot={hot === b.id}
+              class:far={!!near && !near.has(b.id)}
               class:dim={dimmed.has(b.id)}
               class:back={b.id === container}
               class:cell={isCell(b.id)}
-              class:target={flyTarget === b.id}
+              class:target
               data-kid={b.id}
               role="button"
               tabindex="0"
@@ -1704,9 +1501,9 @@
               aria-label={b.id === container
                 ? `${nm(b.id)} — ${$t("noo.wayBack")}`
                 : $t("noo.enter", { name: nm(b.id) })}
-              style="--c: {colorOf(b.id)};{inkStyle(
-                b.id,
-              )} opacity: {flyTarget === b.id ? 1 : 1 - fadeK}"
+              style="--c: {colorOf(b.id)};{inkStyle(b.id)} --k: {target
+                ? fadeK
+                : 0};{flying ? ` opacity: ${target ? 1 : 1 - fadeK};` : ''}"
               on:click|stopPropagation={() => tapCircle(b.id)}
               on:pointerdown={(e) => press(e, b.id, b)}
               on:keydown={(e) => bloomKey(e, b.id)}
@@ -1716,36 +1513,24 @@
               on:focus={() => focusIn("bloom", b.id)}
               on:blur={() => pointOut(b.id)}
             >
+              <circle
+                class="shadow"
+                cx={b.x}
+                cy={b.y + b.r * 0.09}
+                r={b.r * 1.15}
+              />
               <circle class="disc" cx={b.x} cy={b.y} r={b.r} />
-              {#if !focus}
-                <!-- At the top, each hub carries its mark — the identicon
-                     its orb wears in the Holosphere — over its name. -->
-                {@const mk = markPlace(b.r * S)}
-                <g
-                  class="mark"
-                  aria-hidden="true"
-                  transform="translate({b.x - b.r * mk.half} {b.y -
-                    b.r * (mk.half + mk.rise)}) scale({(2 * b.r * mk.half) /
-                    IDENTICON_SIZE})"
-                >
-                  {#each identiconCells(b.id) as [c, r] (c * IDENTICON_SIZE + r)}
-                    <rect x={c} y={r} width="1" height="1" />
-                  {/each}
-                </g>
-              {:else if m}
+              {#if m}
+                <!-- What is inside, coming up as the camera closes in. -->
                 <g
                   class="mini"
                   transform="translate({b.x} {b.y}) scale({b.r})"
                   aria-hidden="true"
                 >
-                  {#if b.r * S > 26 && miniCube.get(b.id)}
-                    <path class="mcube" d={miniCube.get(b.id)} />
-                  {/if}
                   {#each m.blooms as q (q.id)}
                     <circle
-                      class="mkid v"
-                      class:back={q.id === focus}
-                      style="--c: {colorOf(q.id)}"
+                      class="mkid"
+                      style:--c={colorOf(q.id)}
                       cx={q.x}
                       cy={q.y}
                       r={q.r}
@@ -1754,33 +1539,57 @@
                   <circle class="mseed" r={m.hub} />
                 </g>
               {/if}
-              <circle class="ring" cx={b.x} cy={b.y} r={b.r} />
+              <circle class="shade" cx={b.x} cy={b.y} r={b.r} />
+              <g
+                class="mark"
+                aria-hidden="true"
+                transform="translate({b.x - b.r * mk.half} {b.y -
+                  b.r * (mk.half + mk.rise)}) scale({(2 * b.r * mk.half) /
+                  IDENTICON_SIZE})"
+              >
+                {#each identiconCells(b.id) as [c, r] (c * IDENTICON_SIZE + r)}
+                  <rect x={c} y={r} width="1" height="1" />
+                {/each}
+              </g>
               <circle class="hit" cx={b.x} cy={b.y} r={Math.max(b.r, 22 / S)} />
             </g>
           {/each}
         </g>
 
-        <!-- The seed: the frame's own holon. -->
-        <g
-          class="seed v"
-          class:top={!focus}
-          tabindex={focus ? 0 : -1}
-          role="button"
-          aria-disabled={!focus}
-          aria-keyshortcuts={focus ? "Shift+Enter" : undefined}
-          aria-label={focus ? nm(focus) : $t("noo.root")}
-          style="--c: {colorOf(focus)}; opacity: {1 - fadeK}"
-          on:click|stopPropagation={() => focus && tapCircle(focus)}
-          on:pointerdown={(e) => focus && press(e, focus, seed)}
-          on:keydown={seedKey}
-        >
-          <circle class="sdisc" r={flower.hub} />
-          <circle class="sring" r={flower.hub * 0.84} />
-          {#if !focus}
-            <!-- The noosphere's own seed: the cube's star in its heart. -->
-            <path class="star" d={STAR} transform="scale({flower.hub * 0.8})" />
-          {/if}
-        </g>
+        <!-- The seed: the frame's own holon. The top has none. -->
+        {#if focus}
+          {@const mk = markPlace(flower.hub * S)}
+          <g
+            class="seed"
+            tabindex="0"
+            role="button"
+            aria-keyshortcuts="Shift+Enter"
+            aria-label={nm(focus)}
+            style="--c: {colorOf(focus)};{inkStyle(focus)} opacity: {1 - fadeK}"
+            on:click|stopPropagation={() => tapCircle(focus)}
+            on:pointerdown={(e) => focus && press(e, focus, seed)}
+            on:keydown={seedKey}
+          >
+            <circle
+              class="shadow"
+              cy={flower.hub * 0.09}
+              r={flower.hub * 1.15}
+            />
+            <circle class="disc" r={flower.hub} />
+            <circle class="shade" r={flower.hub} />
+            <g
+              class="mark"
+              aria-hidden="true"
+              transform="translate({-flower.hub * mk.half} {-flower.hub *
+                (mk.half + mk.rise)}) scale({(2 * flower.hub * mk.half) /
+                IDENTICON_SIZE})"
+            >
+              {#each identiconCells(focus) as [c, r] (c * IDENTICON_SIZE + r)}
+                <rect x={c} y={r} width="1" height="1" />
+              {/each}
+            </g>
+          </g>
+        {/if}
       </svg>
 
       <!-- Names, in real pixels over the scene; hidden while flying. -->
@@ -1788,7 +1597,6 @@
         class="names"
         class:flying
         class:landing
-        class:lit={!!hot}
         width={stageW}
         height={stageH}
         aria-hidden="true"
@@ -1797,26 +1605,16 @@
           <text
             class="lbl"
             class:hub={l.hub}
-            class:hot={hot === l.id}
+            class:far={!l.hub && !!near && !near.has(l.id)}
             class:dim={!l.hub && dimmed.has(l.id)}
             class:pending={l.pending}
-            style={l.hub ? undefined : inkStyle(l.id)}
+            style={inkStyle(l.id)}
             font-size={l.fit.px}
           >
             {#each l.fit.lines as line, i (i)}<tspan
                 x={l.x}
                 y={top0(l) + i * l.fit.px * LEAD}>{line}</tspan
-              >{/each}{#if l.sub.length}<tspan
-                class="sub"
-                x={l.x}
-                y={l.y -
-                  l.h / 2 +
-                  l.fit.lines.length * l.fit.px * LEAD +
-                  l.subPx * 1.02}
-                font-size={l.subPx}
-                >{#each l.sub as p, j (j)}<tspan class={p.cls}>{p.text}</tspan
-                  >{/each}</tspan
-              >{/if}
+              >{/each}
           </text>
         {/each}
         {#if hold}
@@ -1837,353 +1635,207 @@
       {@const b = tipBloom}
       {@const s = tipStream}
       <div
-        class="tip v"
+        class="tip"
         class:sized={!!tipW}
         role="tooltip"
         bind:clientWidth={tipW}
         bind:clientHeight={tipH}
-        style="left: {tipPos.x}px; top: {tipPos.y}px; --c: {colorOf(b.id)}"
+        style="left: {tipPos.x}px; top: {tipPos.y}px"
       >
         {#if tipFor.kind === "chan" && focus}
-          <h4>{$t("noo.pair", { a: nm(b.id), b: nm(focus) })}</h4>
+          <strong>{$t("noo.pair", { a: nm(focus), b: nm(b.id) })}</strong>
         {:else}
-          <h4><span class="dot" aria-hidden="true"></span>{shown(b.id)}</h4>
-          <p class="meta">
+          <strong>{shown(b.id)}</strong>
+          <span class="flow">
             {#if isCell(b.id)}{$t("noo.place")} ·
             {/if}{#if partnerMap.has(b.id)}{$t("noo.partners", {
                 n: partnerMap.get(b.id)?.length ?? 0,
               })}{:else}{$t("noo.loadingShort")}{/if}{#if b.id === container}
               · {$t("noo.cameFrom")}{/if}
-          </p>
+          </span>
         {/if}
         {#if focus && s}
-          <div class="flow in">
-            <span class="sw in" aria-hidden="true"></span><span class="k"
-              >{$t("noo.in")}</span
+          {#if s.inbound.length}
+            <span class="flow"
+              ><b>{$t("noo.in")}</b> {lensList(s.inbound).join(", ")}</span
             >
-            {#each lensList(s.inbound) as l (l)}<span class="lens in">{l}</span
-              >{:else}<span class="lens none">{$t("noo.nothing")}</span>{/each}
-          </div>
-          <div class="flow out">
-            <span class="sw out" aria-hidden="true"></span><span class="k"
-              >{$t("noo.out")}</span
+          {/if}
+          {#if s.outbound.length}
+            <span class="flow"
+              ><b>{$t("noo.out")}</b> {lensList(s.outbound).join(", ")}</span
             >
-            {#each lensList(s.outbound) as l (l)}<span class="lens out"
-                >{l}</span
-              >{:else}<span class="lens none">{$t("noo.nothing")}</span>{/each}
-          </div>
-        {/if}
-        {#if tipFor.kind === "chan"}
-          <p class="tact">{$t("noo.tapTune")}</p>
-        {:else}
-          <p class="tact">
-            {b.id === container ? $t("noo.tapBack") : $t("noo.tapEnter")} · {$t(
-              "noo.openHint",
-            )}
-          </p>
+          {/if}
+          {#if !s.inbound.length && !s.outbound.length && tipFor.kind === "chan"}
+            <span class="flow">{$t("noo.quietLink")}</span>
+          {/if}
         {/if}
       </div>
     {/if}
 
-    <!-- The trail: every frame entered, each a way back to it. -->
-    <nav class="crumbs" aria-label={$t("noo.trail")}>
-      <button
-        type="button"
-        class="crumb root"
-        class:here={!trail.length}
-        aria-label={$t("noo.root")}
-        on:click|stopPropagation={() => goTo(-1)}
-      >
-        <Icon name="metatron" />{#if !phone}<span>{$t("noo.root")}</span>{/if}
-      </button>
-      {#if phone && trail.length > 2}
-        <span class="sep" aria-hidden="true"><Icon name="chevron-right" /></span
-        >
+    <!-- The trail: every frame entered, each a way back to it. The top is
+         where the view's own tab already says we are: no trail there. -->
+    {#if trail.length}
+      <nav class="crumbs" aria-label={$t("noo.trail")}>
         <button
           type="button"
-          class="crumb more"
-          aria-label={$t("noo.up", { name: nm(trail[trail.length - 3].id) })}
-          on:click|stopPropagation={() => goTo(trail.length - 3)}>…</button
+          class="crumb root"
+          aria-label={$t("noo.root")}
+          on:click|stopPropagation={() => goTo(-1)}
         >
-      {/if}
-      {#each crumbs as c (c.id + c.i)}
-        <span class="sep" aria-hidden="true"><Icon name="chevron-right" /></span
-        >
-        <button
-          type="button"
-          class="crumb v"
-          class:here={c.i === trail.length - 1}
-          style="--c: {colorOf(c.id)}"
-          aria-current={c.i === trail.length - 1 ? "location" : undefined}
-          on:click|stopPropagation={() => goTo(c.i)}
-        >
-          <span class="dot" aria-hidden="true"></span><span class="ctext"
-            >{nm(c.id)}</span
-          >
+          <Icon name="metatron" />{#if !phone}<span>{$t("noo.root")}</span>{/if}
         </button>
-      {/each}
-    </nav>
-
-    {#if wide}
-      <div class="legend" aria-hidden="true" bind:this={legendEl}>
-        {#if focus}
-          <span
-            ><i class="sw in"></i>{$t("noo.reaching", {
-              name: shortName(nm(focus), 32),
-            })}</span
+        {#if phone && trail.length > 2}
+          <span class="sep" aria-hidden="true"
+            ><Icon name="chevron-right" /></span
           >
-          <span
-            ><i class="sw out"></i>{$t("noo.sending", {
-              name: shortName(nm(focus), 32),
-            })}</span
+          <button
+            type="button"
+            class="crumb more"
+            aria-label={$t("noo.up", { name: nm(trail[trail.length - 3].id) })}
+            on:click|stopPropagation={() => goTo(trail.length - 3)}>…</button
           >
-        {:else}
-          <span><i class="sw tie"></i>{$t("noo.tiesLegend")}</span>
         {/if}
-      </div>
-      <p class="hint" aria-hidden="true">
-        {focus ? $t("noo.hint") : $t("noo.hintRoot")}
-      </p>
+        {#each crumbs as c (c.id + c.i)}
+          <span class="sep" aria-hidden="true"
+            ><Icon name="chevron-right" /></span
+          >
+          <button
+            type="button"
+            class="crumb"
+            class:here={c.i === trail.length - 1}
+            aria-current={c.i === trail.length - 1 ? "location" : undefined}
+            on:click|stopPropagation={() => goTo(c.i)}
+          >
+            <span class="ctext">{nm(c.id)}</span>
+          </button>
+        {/each}
+      </nav>
     {/if}
   </div>
 
+  <!-- The card: the dock's drawer, listing what this frame holds. -->
   <aside
-    class="panel"
-    class:open={sheetOpen}
-    style={wide ? "" : `height: calc(${sheetH}px + var(--dock-tray) + 0.4rem)`}
+    class="drawer"
+    class:open
+    aria-label={focus ? nm(focus) : $t("dock.drawer")}
   >
-    {#if !wide}
-      <button
-        type="button"
-        class="grab"
-        aria-expanded={sheetOpen}
-        aria-label={sheetOpen ? $t("noo.sheetClose") : $t("noo.sheetOpen")}
-        on:click={() => (sheetOpen = !sheetOpen)}><span></span></button
-      >
-    {/if}
-    {#if focus}
-      <header class="v" style="--c: {colorOf(focus)}">
-        <span class="dot big" aria-hidden="true"></span>
-        <div class="title">
+    <button type="button" class="handle" aria-expanded={open} on:click={toggle}>
+      {#if focus}
+        <span
+          class="mark"
+          style="--c: {colorOf(focus)};{inkStyle(focus)}"
+          aria-hidden="true"><Identicon seed={focus} /></span
+        >
+        <span class="handle__title">
           <strong class:pending={naming(focus)}>{nm(focus)}</strong>
-          <small>
-            {$t("noo.partners", { n: kids.length })}{#if inflowRows.length}
-              {" · "}<span class="in"
-                >{$t("noo.lensesIn", { n: inflowRows.length })}</span
-              >{/if}{#if outflowRows.length}
-              {" · "}<span class="out"
-                >{$t("noo.lensesOut", { n: outflowRows.length })}</span
-              >{/if}
-          </small>
-        </div>
-      </header>
-      <div class="actions">
-        <button
-          type="button"
-          class="act primary"
-          on:click={() => openHub(focus)}
-        >
-          {$t("noo.open")}
-        </button>
-        <button type="button" class="act" on:click={up}>
-          {$t("noo.up", {
-            name: container ? shortName(nm(container), 18) : $t("noo.root"),
-          })}
-        </button>
+          <small>{$t("noo.partners", { n: kids.length })}</small>
+        </span>
+      {:else}
+        <Icon name="list" />
+        <span class="handle__label">{$t("dock.drawer")}</span>
+        <span class="n">{rootIds.length}</span>
+      {/if}
+      <span class="chev" aria-hidden="true"
+        ><Icon name={open ? "chevron-down" : "chevron-up"} /></span
+      >
+    </button>
+
+    {#if open}
+      <div class="body">
+        {#if focus}
+          <div class="acts">
+            <button type="button" class="go" on:click={() => openHub(focus)}>
+              {$t("noo.open")}
+            </button>
+          </div>
+          {#if leaf && container}
+            <p class="hint">
+              {$t("noo.onlyWith", { name: nm(focus), other: nm(container) })}
+            </p>
+          {:else if !kids.length}
+            <p class="hint" role="status">
+              {reading ? $t("noo.loading") : $t("noo.lonely")}
+            </p>
+          {/if}
+        {/if}
+        {#if flower.blooms.length}
+          <ul>
+            {#each flower.blooms as b (b.id)}
+              {@const s = frameStreams.get(b.id)}
+              {@const n = partnerMap.get(b.id)?.length ?? 0}
+              <li class:hot={hot === b.id} data-row={b.id}>
+                <button
+                  type="button"
+                  class="row"
+                  aria-label={$t("noo.enter", { name: nm(b.id) })}
+                  on:click={() => enter(b.id)}
+                  on:pointerenter={() => (hot = b.id)}
+                  on:pointerleave={() => hot === b.id && (hot = null)}
+                >
+                  <span
+                    class="mark"
+                    style="--c: {colorOf(b.id)};{inkStyle(b.id)}"
+                    aria-hidden="true"><Identicon seed={b.id} /></span
+                  >
+                  <span class="rtext">
+                    <span class="label" class:pending={naming(b.id)}
+                      >{shown(b.id)}</span
+                    >
+                    {#if !focus}
+                      {#if n}<small>{$t("noo.partners", { n })}</small>{/if}
+                    {:else}
+                      {#if b.id === container}
+                        <small>{$t("noo.wayBack")}</small>
+                      {/if}
+                      {#if s?.inbound.length}
+                        <small
+                          ><b>{$t("noo.in")}</b>
+                          {lensList(s.inbound).join(", ")}</small
+                        >
+                      {/if}
+                      {#if s?.outbound.length}
+                        <small
+                          ><b>{$t("noo.out")}</b>
+                          {lensList(s.outbound).join(", ")}</small
+                        >
+                      {/if}
+                      {#if b.id !== container && !s?.inbound.length && !s?.outbound.length}
+                        <small>{$t("noo.quietLink")}</small>
+                      {/if}
+                    {/if}
+                  </span>
+                </button>
+                {#if focus && ontend}
+                  <button
+                    type="button"
+                    class="tune"
+                    aria-label={$t("noo.manage", { name: nm(b.id) })}
+                    title={$t("noo.manage", { name: nm(b.id) })}
+                    disabled={tending || naming(b.id) || naming(focus)}
+                    on:click={() => tend(focus, b.id)}
+                    ><Icon name="sliders" /></button
+                  >
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </div>
-      <p class="intro soft">{$t("noo.hint")}</p>
-      {#if !wide}
-        <p class="plegend" aria-hidden="true">
-          <span><i class="sw in"></i>{$t("noo.legendInShort")}</span>
-          <span><i class="sw out"></i>{$t("noo.legendOutShort")}</span>
-        </p>
-      {/if}
-      {#if leaf && container}
-        <p class="none">
-          {$t("noo.onlyWith", { name: nm(focus), other: nm(container) })}
-        </p>
-      {/if}
-
-      <h3>
-        <i class="sw in"></i>{$t("noo.reaching", { name: nm(focus) })}
-      </h3>
-      {#if inflowRows.length}
-        <ul class="lenses">
-          {#each inflowRows as f (f.lens)}
-            <li>
-              <b>{f.lens}</b><span
-                >{$t("noo.inFrom", { names: names(f.from) })}</span
-              >
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="none">{$t("noo.nothingReaches")}</p>
-      {/if}
-
-      <h3>
-        <i class="sw out"></i>{$t("noo.sending", { name: nm(focus) })}
-      </h3>
-      {#if outflowRows.length}
-        <ul class="lenses">
-          {#each outflowRows as f (f.lens)}
-            <li>
-              <b>{f.lens}</b><span
-                >{$t("noo.outTo", { names: names(f.to) })}</span
-              >
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="none">{$t("noo.nothingSent")}</p>
-      {/if}
-
-      <h3>{$t("noo.circles")}</h3>
-      <ul class="rows">
-        {#each flower.blooms as b (b.id)}
-          {@const s = frameStreams.get(b.id)}
-          <li
-            class="v"
-            style="--c: {colorOf(b.id)}"
-            class:hot={hot === b.id}
-            data-row={b.id}
-          >
-            <button
-              type="button"
-              class="row"
-              on:click={() => enter(b.id)}
-              on:pointerenter={() => (hot = b.id)}
-              on:pointerleave={() => hot === b.id && (hot = null)}
-            >
-              <span class="dot" aria-hidden="true"></span>
-              <span class="rtext">
-                <span class="rname" class:pending={naming(b.id)}
-                  >{shown(b.id)}</span
-                >
-                {#if b.id === container}<small>{$t("noo.wayBack")}</small>{/if}
-                {#if s?.inbound.length}
-                  <small class="in"
-                    >{$t("noo.in")}: {lensList(s.inbound).join(", ")}</small
-                  >
-                {/if}
-                {#if s?.outbound.length}
-                  <small class="out"
-                    >{$t("noo.out")}: {lensList(s.outbound).join(", ")}</small
-                  >
-                {/if}
-                {#if b.id !== container && !s?.inbound.length && !s?.outbound.length}<small
-                    >{$t("noo.quietLink")}</small
-                  >{/if}
-              </span>
-            </button>
-            {#if ontend}
-              <button
-                type="button"
-                class="tune"
-                aria-label={$t("noo.manage", { name: nm(b.id) })}
-                title={$t("noo.manage", { name: nm(b.id) })}
-                disabled={tending || naming(b.id) || naming(focus)}
-                on:click={() => tend(b.id)}><Icon name="sliders" /></button
-              >
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      {#if !kids.length}
-        <p class="none">{reading ? $t("noo.loading") : $t("noo.lonely")}</p>
-      {/if}
-    {:else}
-      <header>
-        <span class="dot big root" aria-hidden="true"
-          ><Icon name="metatron" /></span
-        >
-        <div class="title">
-          <strong>{$t("noo.root")}</strong>
-          <small>{$t("noo.hubs", { n: rootIds.length })}</small>
-        </div>
-      </header>
-      <p class="intro">{$t("noo.hintRoot")}</p>
-      <p class="intro soft"><i class="sw tie"></i>{$t("noo.ties")}</p>
-      <ul class="rows">
-        {#each flower.blooms as b (b.id)}
-          <li
-            class="v"
-            style="--c: {colorOf(b.id)}"
-            class:hot={hot === b.id}
-            data-row={b.id}
-          >
-            <button
-              type="button"
-              class="row"
-              on:click={() => enter(b.id)}
-              on:pointerenter={() => (hot = b.id)}
-              on:pointerleave={() => hot === b.id && (hot = null)}
-            >
-              <span class="dot" aria-hidden="true"></span>
-              <span class="rtext">
-                <span class="rname" class:pending={naming(b.id)}
-                  >{shown(b.id)}</span
-                >
-                <small>
-                  {partnerMap.has(b.id)
-                    ? $t("noo.partners", {
-                        n: partnerMap.get(b.id)?.length ?? 0,
-                      })
-                    : $t("noo.loadingShort")}
-                </small>
-              </span>
-              <span class="chev" aria-hidden="true"
-                ><Icon name="chevron-right" /></span
-              >
-            </button>
-          </li>
-        {/each}
-      </ul>
-      <p class="intro soft">{$t("noo.holoHint")}</p>
-    {/if}
-    {#if reading && kids.length}
-      <p class="loading" role="status">{$t("noo.loading")}</p>
     {/if}
   </aside>
 </div>
 
 <style>
   /* Fills the sky between the bar and the tray, like the People view.
-     Above the gravity field (z 2), under the bar and the tray (z 6). */
+     Above the gravity field (z 2), under the bar and the tray (z 6). It has
+     no ground of its own: the dock's sky is the ground, as for the orbs. */
   .noo {
     position: absolute;
     inset: calc(env(safe-area-inset-top) + 4.4rem) 0
       calc(var(--dock-tray) + 0.4rem) 0;
     z-index: 4;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
     text-transform: none;
     letter-spacing: 0;
-    /* Sacred-geometry tokens (light: vellum and old gold). */
-    --flow-in: #08756d;
-    --flow-out: #b0520a;
-    --gold: #9c7419;
-    --sky-a: #fbf8f0;
-    --sky-b: #f1ebdd;
-    --sky-c: #e6dfcd;
-    --halo: #fbf8f1;
-    --disc-mix: 90%;
-    --line-a: 0.32;
-  }
-  :global(:root[data-theme="dark"]) .noo {
-    --flow-in: #5fe3d3;
-    --flow-out: #ffb054;
-    --gold: #e3bf6c;
-    --sky-a: #1a222b;
-    --sky-b: #11171d;
-    --sky-c: #090c10;
-    --halo: #0c1014;
-    --disc-mix: 88%;
-    --line-a: 0.3;
-  }
-  .noo.wide {
-    flex-direction: row;
   }
   @media (max-width: 40rem) {
     .noo {
@@ -2191,35 +1843,33 @@
     }
   }
 
-  /* A holon's colour made vivid enough to read on the sky: the note palette
-     is pastel by day and muted by night. */
-  .v {
-    --pc: color-mix(in srgb, var(--c) 62%, var(--ink));
+  /* As wide as the docked card and its margins (see .drawer), as tall as
+     the trail's row (see .crumbs): the script reads both and fits the
+     flower in the rest. */
+  .gutter {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: calc(
+      min(18rem, 100% - 2rem) + env(safe-area-inset-right) + var(--frame, 0px) +
+        1.6rem
+    );
+    height: calc(var(--frame, 0px) + 44px + 0.6rem);
+    visibility: hidden;
+    pointer-events: none;
   }
-  :global(:root[data-theme="dark"]) .v {
-    --pc: color-mix(in srgb, var(--c) 45%, #fff);
-  }
-  @supports (color: oklch(from red l c h)) {
-    .v {
-      --pc: oklch(from var(--c) calc(l - 0.2) calc(c * 2.4 + 0.04) h);
-    }
-    :global(:root[data-theme="dark"]) .v {
-      --pc: oklch(from var(--c) calc(l + 0.34) calc(c * 2.2 + 0.04) h);
+  @media (max-width: 40rem) {
+    .gutter {
+      width: 0;
     }
   }
 
   .stage {
-    position: relative;
-    flex: none;
+    position: absolute;
+    inset: 0;
     overflow: hidden;
     touch-action: manipulation;
     -webkit-touch-callout: none;
-    background: radial-gradient(
-      120% 90% at 50% 46%,
-      var(--sky-a) 0%,
-      var(--sky-b) 55%,
-      var(--sky-c) 100%
-    );
   }
   .sky,
   .names {
@@ -2239,55 +1889,128 @@
     outline: none;
   }
 
-  .rim-fill {
+  /* A holon is drawn as its orb is in the Holosphere (DockView .orb): its
+     own colour — the note its cards and board wear (lib/palette) — with a
+     rim of that note pulled toward the ink. Opaque here, so the lines
+     running centre to centre under the orbs show only between them — which
+     is why a circle steps back (.far, .dim) by paling, never by fading. */
+  .disc,
+  .mkid,
+  .mseed {
+    fill: color-mix(in srgb, var(--c) var(--mix, 62%), var(--paper));
+    stroke: color-mix(in srgb, var(--c) 70%, var(--ink));
+    stroke-opacity: var(--rim, 1);
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+  }
+  .disc {
+    transition:
+      fill 0.2s ease,
+      stroke-opacity 0.2s ease;
+  }
+  .sky.flying .disc {
+    transition: none;
+  }
+  /* And a holon is a sphere: one shading for all — light from the upper
+     left, the far edge in shade — and the soft shadow it leaves on the sky. */
+  #noo-shade .hi {
+    stop-color: #fff;
+    stop-opacity: 0.62;
+  }
+  #noo-shade .mid {
+    stop-color: #fff;
+    stop-opacity: 0;
+  }
+  #noo-shade .lo {
+    stop-color: #1c302e;
+    stop-opacity: 0.15;
+  }
+  #noo-shadow .s0 {
+    stop-color: #1c302e;
+    stop-opacity: 0.2;
+  }
+  #noo-shadow .s1 {
+    stop-color: #1c302e;
+    stop-opacity: 0;
+  }
+  :global(:root[data-theme="dark"]) #noo-shade .hi {
+    stop-opacity: 0.2;
+  }
+  :global(:root[data-theme="dark"]) #noo-shade .lo {
+    stop-color: #000;
+    stop-opacity: 0.34;
+  }
+  :global(:root[data-theme="dark"]) #noo-shadow .s0 {
+    stop-color: #000;
+    stop-opacity: 0.5;
+  }
+  :global(:root[data-theme="dark"]) #noo-shadow .s1 {
+    stop-color: #000;
+  }
+  .shade {
+    fill: url(#noo-shade);
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+  }
+  .shadow {
+    fill: url(#noo-shadow);
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+  }
+  .plate {
+    fill: color-mix(in srgb, var(--c) 24%, var(--paper));
     pointer-events: none;
   }
-  /* The frame's own disc: the very tint its circle had in the flower it
-     was entered from, so a landing changes nothing. */
-  #noo-rim-fill .f0,
-  #noo-rim-fill .f1 {
-    stop-color: color-mix(in srgb, var(--c) var(--disc-mix), var(--sky-b));
-  }
-  #noo-rim-fill.top .f0,
-  #noo-rim-fill.top .f1,
-  #noo-rim-fill.top .f2 {
-    stop-color: color-mix(in srgb, var(--gold) 7%, var(--sky-b));
-  }
-  #noo-rim-fill .f2 {
-    stop-color: color-mix(
-      in srgb,
-      var(--c) calc(var(--disc-mix) + 8%),
-      var(--sky-b)
-    );
-  }
-  .vg {
-    stop-color: var(--gold);
-  }
-  .flower circle {
+  /* The Holosphere's bound (DockView .bound): a soft dashed hull, slowly
+     drifting — round the holon we are in, and round all of them at the top. */
+  .hull {
     fill: none;
-    stroke: var(--gold);
-    stroke-opacity: calc(var(--line-a) * 0.55);
-    stroke-width: 0.7px;
-    vector-effect: non-scaling-stroke;
-  }
-  .cube {
-    fill: none;
-    stroke: var(--gold);
-    stroke-opacity: var(--line-a);
-    stroke-width: 0.8px;
+    stroke: color-mix(in srgb, var(--c) 70%, var(--ink));
+    stroke-opacity: 0.5;
+    stroke-width: 1.5px;
+    stroke-dasharray: 8 8;
     vector-effect: non-scaling-stroke;
     pointer-events: none;
+    animation: noo-drift 40s linear infinite;
   }
-  .rim {
-    fill: none;
-    stroke: var(--gold);
-    stroke-opacity: 0.75;
-    stroke-width: 1.4px;
-    vector-effect: non-scaling-stroke;
+  .hull.top {
+    fill: color-mix(in srgb, var(--teal) 6%, transparent);
+    stroke: color-mix(in srgb, var(--teal) 45%, transparent);
+    stroke-opacity: 1;
+  }
+  @keyframes noo-drift {
+    to {
+      stroke-dashoffset: -320;
+    }
+  }
+  /* The circle flown into becomes the plate on the way (--k: 0 → 1), so
+     the landing changes nothing. */
+  .bloom.target .disc {
+    fill: color-mix(in srgb, var(--c) calc(62% - 38% * var(--k)), var(--paper));
+    stroke-opacity: calc(1 - var(--k));
+  }
+  .bloom.target .shade,
+  .bloom.target .shadow {
+    opacity: calc(1 - var(--k));
+    transition: none;
+  }
+  .mark {
+    fill: var(--on-c, var(--ink));
+    shape-rendering: crispEdges;
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+  }
+  .bloom.target .mark {
+    opacity: calc(1 - var(--k));
+    transition: none;
+  }
+  .mini {
+    opacity: var(--k);
     pointer-events: none;
   }
 
-  /* Detail (names, channels, light) fades for a flight and returns after. */
+  /* Detail (names, marks, lines) steps aside for a flight and returns
+     after the landing. */
   .detail,
   .names {
     transition: opacity 0.35s ease;
@@ -2298,284 +2021,192 @@
     opacity: 0 !important;
     transition: opacity 0.15s ease;
   }
-  /* The preview stays quiet under the name; it comes up when hovered. */
-  .mini {
-    opacity: 0.72;
-    transition: opacity 0.45s ease;
-  }
-  .bloom.hot .mini {
-    opacity: 1;
-  }
-  .landing .bloom .mini {
+  .sky.landing .mark,
+  .sky.landing .blooms .shade,
+  .sky.landing .blooms .shadow,
+  .sky.landing .seed .shade,
+  .sky.landing .seed .shadow {
     opacity: 0;
     transition: none;
   }
 
-  .ties {
-    pointer-events: none;
-  }
-  .tie .tline {
-    fill: none;
-    stroke: var(--gold);
-    stroke-opacity: 0.5;
-    stroke-width: 1.1px;
-    stroke-dasharray: 2 4;
-    vector-effect: non-scaling-stroke;
-  }
-  .tie .ves {
-    fill: url(#noo-ves);
-    stroke: var(--gold);
-    stroke-opacity: 0.55;
-    stroke-width: 0.9px;
-    vector-effect: non-scaling-stroke;
-  }
-  .lit .tie:not(.lit) {
-    opacity: 0.25;
-  }
-  .tie.lit .tline {
-    stroke-opacity: 0.95;
-    stroke-width: 1.8px;
-  }
-
-  .chan {
+  /* Currents. The bed joins two holons in their two colours; what flows
+     travels on it as beads, in the colour of the holon it leaves, to an
+     arrowhead at the holon it reaches. A bed with a dotted thread and no
+     beads: federated, nothing flowing yet (the Holosphere's own tie). */
+  .link {
     cursor: pointer;
+    transition: opacity 0.2s ease;
   }
-  .chan .hit {
+  /* A current wears its holon's colour made vivid: the note palette is
+     pastel by day and muted by night, and a thin stream of it would not
+     read on the sky. */
+  .bed-stop,
+  .flow {
+    --v: color-mix(in srgb, var(--c) 55%, var(--ink));
+  }
+  @supports (color: oklch(from red l c h)) {
+    .bed-stop,
+    .flow {
+      --v: oklch(from var(--c) calc(l - 0.24) calc(c * 2.6 + 0.05) h);
+    }
+    :global(:root[data-theme="dark"]) .bed-stop,
+    :global(:root[data-theme="dark"]) .flow {
+      --v: oklch(from var(--c) calc(l + 0.3) calc(c * 2 + 0.04) h);
+    }
+  }
+  .bed-stop {
+    stop-color: var(--v);
+  }
+  .link .bed {
+    fill: none;
+    stroke-width: 12px;
+    stroke-opacity: 0.3;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+    transition: stroke-opacity 0.2s ease;
+  }
+  .link.tie .bed {
+    stroke-width: 9px;
+    stroke-opacity: 0.24;
+  }
+  .link.quiet .bed {
+    stroke-opacity: 0.16;
+  }
+  .link .rest {
+    fill: none;
+    stroke: color-mix(in srgb, var(--teal) 45%, var(--line));
+    stroke-width: 1.5px;
+    stroke-dasharray: 2 7;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .link .beads {
+    fill: none;
+    stroke: var(--v);
+    stroke-width: 4.4px;
+    stroke-linecap: round;
+    stroke-dasharray: 0 14;
+    vector-effect: non-scaling-stroke;
+    animation: noo-flow 1.5s linear infinite;
+  }
+  .link.tie .beads {
+    stroke-width: 3.6px;
+  }
+  .link .head {
+    fill: var(--v);
+  }
+  @keyframes noo-flow {
+    to {
+      stroke-dashoffset: -14;
+    }
+  }
+  /* At the top the hubs stand close and their ties run under one another:
+     the beds alone say who is joined, and a hub's own currents come up
+     when it is under the pointer. */
+  .flow {
+    transition: opacity 0.2s ease;
+  }
+  .sky.top .link:not(.hot):not(:hover):not(:focus-visible) .flow {
+    opacity: 0;
+  }
+  .sky.top .link:not(.hot):not(:hover):not(:focus-visible) .beads,
+  /* Nothing moves under a dialog, nor in mid-flight. */
+  .paused .beads,
+  .paused .hull,
+  .sky.flying .beads {
+    animation-play-state: paused;
+  }
+  .link .hit {
     fill: none;
     stroke: transparent;
-    stroke-width: 48px;
+    stroke-width: 28px;
     stroke-linecap: butt;
     vector-effect: non-scaling-stroke;
   }
-  .chan:focus-visible .hit {
-    stroke: color-mix(in srgb, var(--ink) 14%, transparent);
+  .link.hot .bed,
+  .link:hover .bed,
+  .link:focus-visible .bed {
+    stroke-opacity: 0.62;
   }
-  .strand {
-    fill: none;
-    stroke-width: 2.2px;
-    stroke-linecap: round;
-    vector-effect: non-scaling-stroke;
+  .link:focus-visible .hit {
+    stroke: color-mix(in srgb, var(--teal) 16%, transparent);
   }
-  .strand.in {
-    stroke: var(--flow-in);
-  }
-  .strand.out {
-    stroke: var(--flow-out);
-  }
-  .strand.off {
-    stroke: var(--gold);
-    stroke-opacity: 0.45;
-    stroke-width: 1px;
-    stroke-dasharray: 1 5;
-  }
-  .halo {
-    fill: none;
-    stroke-width: 8px;
-    stroke-linecap: round;
-    vector-effect: non-scaling-stroke;
-    opacity: 0.16;
-  }
-  .halo.in {
-    stroke: var(--flow-in);
-  }
-  .halo.out {
-    stroke: var(--flow-out);
-  }
-  .arrow {
-    fill: none;
-    stroke-width: 1.8px;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    vector-effect: non-scaling-stroke;
-  }
-  .arrow.in {
-    stroke: var(--flow-in);
-  }
-  .arrow.out {
-    stroke: var(--flow-out);
-  }
-  .chan.hot .strand:not(.off) {
-    stroke-width: 3.2px;
-  }
-  .chan.hot .halo {
+  .lit .link:not(.hot) {
     opacity: 0.3;
   }
-  .lit .chan:not(.hot) {
-    opacity: 0.35;
-  }
-  .dim {
+  .link.dim {
     opacity: 0.2;
-  }
-
-  .motes {
-    pointer-events: none;
-  }
-  .mote .glow {
-    opacity: 0.35;
-  }
-  .mote.in .glow,
-  .mote.in .core {
-    fill: var(--flow-in);
-  }
-  .mote.out .glow,
-  .mote.out .core {
-    fill: var(--flow-out);
-  }
-  .mote.tie .glow,
-  .mote.tie .core {
-    fill: var(--gold);
   }
 
   .bloom {
     cursor: pointer;
-    transition: opacity 0.25s ease;
-  }
-  /* A holon wears its own colour — the very note its orb, cards and board
-     wear (lib/palette) — so the circle here is recognisably the same hub. */
-  .bloom .disc {
-    fill: color-mix(in srgb, var(--c) var(--disc-mix), var(--sky-b));
-  }
-  .bloom .ring {
-    fill: none;
-    stroke: var(--gold);
-    stroke-width: 1.6px;
-    vector-effect: non-scaling-stroke;
-    pointer-events: none;
-  }
-  .bloom.back .ring {
-    stroke-dasharray: 5 4;
   }
   .bloom .hit {
     fill: transparent;
   }
-  .bloom.hot .ring {
-    stroke-width: 2.6px;
+  /* The way back out: the circle we came in through. */
+  .bloom.back .disc {
+    stroke-dasharray: 5 4;
   }
-  .bloom:focus-visible .ring {
-    stroke: var(--ink);
+  .bloom.hot .disc {
     stroke-width: 3px;
-    stroke-dasharray: 6 4;
   }
-  .lit .bloom:not(.hot) {
-    opacity: 0.55;
+  .bloom:focus-visible .disc,
+  .seed:focus-visible .disc {
+    stroke: var(--teal);
+    stroke-width: 4px;
   }
-  .sky.flying .bloom {
-    transition: none;
+  .bloom.far {
+    --mix: 34%;
+    --rim: 0.45;
   }
-  .mini {
-    pointer-events: none;
+  .bloom.far .mark,
+  .bloom.far .shadow {
+    opacity: 0.4;
   }
-  /* The hub's mark, in the ink that reads on its colour (as on its orb). */
-  .mark {
-    fill: var(--on-c, var(--ink));
-    opacity: 0.88;
-    shape-rendering: crispEdges;
-    pointer-events: none;
+  /* Filtered out by the search. */
+  .bloom.dim {
+    --mix: 16%;
+    --rim: 0.25;
   }
-  .mcube {
-    fill: none;
-    stroke: var(--gold);
-    stroke-opacity: calc(var(--line-a) * 1.2);
-    stroke-width: 0.5px;
-    vector-effect: non-scaling-stroke;
+  .bloom.dim .mark,
+  .bloom.dim .shadow {
+    opacity: 0.2;
   }
-  .mkid {
-    fill: color-mix(in srgb, var(--c) var(--disc-mix), var(--sky-b));
-    stroke: var(--gold);
-    stroke-opacity: 0.8;
-    stroke-width: 0.7px;
-    vector-effect: non-scaling-stroke;
-  }
-  .mkid.back {
-    stroke-dasharray: 2 2;
-  }
-  .mseed {
-    fill: color-mix(in srgb, var(--c) 70%, var(--gold));
-    stroke: var(--gold);
-    stroke-width: 0.8px;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .seed .sdisc {
-    fill: color-mix(in srgb, var(--c) 78%, var(--gold));
-    stroke: var(--gold);
-    stroke-width: 1.8px;
-    vector-effect: non-scaling-stroke;
-  }
-  .seed .sring {
-    fill: none;
-    stroke: var(--gold);
-    stroke-opacity: 0.5;
-    stroke-width: 0.8px;
-    vector-effect: non-scaling-stroke;
-    pointer-events: none;
-  }
-  .seed .star {
-    fill: none;
-    stroke: var(--gold);
-    stroke-width: 1.4px;
-    stroke-linejoin: round;
-    vector-effect: non-scaling-stroke;
-    pointer-events: none;
-  }
-  .seed.top .sdisc {
-    fill: color-mix(in srgb, var(--gold) 16%, var(--sky-b));
-  }
-  .seed:not(.top) {
+  .seed {
     cursor: pointer;
   }
-  .seed:focus-visible .sdisc {
-    stroke: var(--ink);
-    stroke-width: 3px;
-    stroke-dasharray: 6 4;
-  }
 
-  /* Names: set in pixels, haloed so they read over the lattice. */
+  /* Names: set in pixels, in the ink that reads on the holon's colour. */
   .lbl {
-    font-family: var(--font-logo);
     font-weight: 700;
     text-anchor: middle;
     fill: var(--on-c, var(--ink));
-    paint-order: stroke;
-    stroke: var(--halo);
-    stroke-opacity: 0.9;
-    stroke-width: 3px;
-    stroke-linejoin: round;
     transition: opacity 0.2s ease;
   }
-  .lbl.hub {
-    font-weight: 750;
-  }
-  .lbl .sub {
-    font-weight: 650;
-    fill: var(--ink-soft);
-  }
-  .lbl .in {
-    fill: var(--flow-in);
-  }
-  .lbl .out {
-    fill: var(--flow-out);
-  }
+  /* A name the resolver is still asked for: a stand-in, quieter. */
   .lbl.pending {
-    fill: var(--muted);
+    opacity: 0.6;
   }
-  .names.lit .lbl:not(.hot):not(.hub) {
-    opacity: 0.55;
+  .lbl.far {
+    opacity: 0.45;
+  }
+  .lbl.dim {
+    opacity: 0.2;
   }
   .hold-track {
     fill: none;
-    stroke: var(--gold);
-    stroke-opacity: 0.25;
+    stroke: color-mix(in srgb, var(--teal) 22%, transparent);
     stroke-width: 5px;
   }
   .hold {
     fill: none;
-    stroke: var(--gold);
+    stroke: var(--teal);
     stroke-width: 5px;
     stroke-linecap: round;
     stroke-dasharray: var(--len);
     stroke-dashoffset: var(--len);
-    filter: drop-shadow(0 0 4px var(--gold));
     animation: hold calc(var(--ms) - 100ms) linear 100ms forwards;
   }
   @keyframes hold {
@@ -2584,91 +2215,50 @@
     }
   }
 
-  /* The card: beside what it describes, kept inside the stage. */
+  /* The hover card: beside what it describes, kept inside the stage. */
   .tip {
     position: absolute;
     z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
     width: max-content;
-    max-width: 14rem;
-    padding: 0.5rem 0.75rem 0.5rem;
-    border-radius: 16px;
+    max-width: 15rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: 14px;
     background: var(--card);
-    border: 1.5px solid color-mix(in srgb, var(--pc) 55%, var(--line));
-    box-shadow:
-      var(--shadow-soft),
-      0 0 24px color-mix(in srgb, var(--pc) 20%, transparent);
+    border: 1.5px solid var(--line);
+    box-shadow: var(--shadow-soft);
     pointer-events: none;
-    font-size: 0.85rem;
+    font-size: 0.88rem;
     color: var(--ink);
-    font-family: var(--font-logo);
     visibility: hidden;
   }
   .tip.sized {
     visibility: visible;
   }
-  .tip h4 {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    margin: 0;
-    font-size: 0.95rem;
+  .tip strong {
+    font-weight: 700;
     overflow-wrap: anywhere;
   }
-  .tip .meta {
-    margin: 0.15rem 0 0.3rem;
+  .flow,
+  .rtext small {
+    font-size: 0.78rem;
+    line-height: 1.35;
     color: var(--ink-soft);
   }
-  .tip .flow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.2rem 0.3rem;
-    margin-top: 0.3rem;
-  }
-  .tip .flow .k {
-    margin-right: 0.15rem;
+  .flow b,
+  .rtext small b {
     font-weight: 700;
-    font-size: 0.78rem;
-  }
-  .tip .flow.in .k {
-    color: var(--flow-in);
-  }
-  .tip .flow.out .k {
-    color: var(--flow-out);
-  }
-  .tip .flow .sw {
-    width: 0.8rem;
-  }
-  .lens {
-    padding: 0.15rem 0.5rem;
-    border-radius: 999px;
-    font-weight: 700;
-    font-size: 0.75rem;
-  }
-  .lens.in {
-    background: color-mix(in srgb, var(--flow-in) 16%, var(--card));
-    color: var(--flow-in);
-  }
-  .lens.out {
-    background: color-mix(in srgb, var(--flow-out) 16%, var(--card));
-    color: var(--flow-out);
-  }
-  .lens.none {
-    padding-left: 0;
-    color: var(--muted);
-    font-weight: 500;
-  }
-  .tip .tact {
-    margin: 0.4rem 0 0;
-    font-size: 0.75rem;
-    color: var(--muted);
+    color: var(--ink);
   }
 
-  /* The trail, over the stage's top edge — one row, never over the flower. */
+  /* The trail, over the stage's top corner, in line with the top bar —
+     one row, pills like the bar's own. */
   .crumbs {
     position: absolute;
-    left: 0.75rem;
-    top: 0.4rem;
+    left: calc(env(safe-area-inset-left) + var(--frame, 0px) + 0.9rem);
+    top: var(--frame, 0px);
     right: 0.75rem;
     display: flex;
     flex-wrap: nowrap;
@@ -2676,34 +2266,34 @@
     gap: 0.2rem;
     overflow: hidden;
     pointer-events: none;
-    padding: 2px;
+    padding: 2px 2px 14px;
   }
   .crumb {
     pointer-events: auto;
     flex: 0 1 auto;
     box-sizing: border-box;
     min-width: 44px;
-    min-height: 44px;
     height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 0.4rem;
     max-width: 13rem;
-    padding: 0 0.85rem;
+    padding: 0 0.9rem;
     border-radius: 999px;
-    border: 1px solid var(--line);
-    background: var(--card);
+    background: color-mix(in srgb, var(--card) 90%, transparent);
     box-shadow: var(--shadow-soft);
-    color: var(--ink);
-    font: inherit;
-    font-family: var(--font-logo);
-    font-size: 0.85rem;
-    font-weight: 650;
+    backdrop-filter: blur(6px);
+    color: var(--ink-soft);
+    font-size: 0.88rem;
+    font-weight: 700;
     white-space: nowrap;
   }
   .crumb.root {
     flex: none;
+  }
+  .crumb.here {
+    color: var(--ink);
   }
   .phone .crumb {
     max-width: 9.5rem;
@@ -2713,314 +2303,131 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .crumb.here {
-    border-color: color-mix(in srgb, var(--pc, var(--teal)) 60%, var(--line));
-  }
   .crumb:active {
     transform: scale(0.96);
   }
   .sep {
     flex: none;
+    display: inline-flex;
     color: var(--muted);
     font-size: 0.85rem;
-    display: inline-flex;
-  }
-  .legend {
-    position: absolute;
-    left: 0.75rem;
-    bottom: 0.6rem;
-    display: flex;
-    align-items: center;
-    gap: 0.9rem;
-    padding: 0.45rem 0.85rem;
-    border-radius: 999px;
-    background: var(--card);
-    border: 1px solid var(--line);
-    font-family: var(--font-logo);
-    font-size: 0.78rem;
-    font-weight: 650;
-    color: var(--ink-soft);
-    pointer-events: none;
-    flex-wrap: wrap;
-    row-gap: 0.2rem;
-    max-width: min(calc(100% - 1.5rem), 34rem);
-    border-radius: 18px;
-  }
-  .legend span,
-  .plegend span {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    white-space: nowrap;
-  }
-  .hint {
-    position: absolute;
-    right: 0.9rem;
-    bottom: 0.9rem;
-    margin: 0;
-    max-width: 42%;
-    text-align: right;
-    color: var(--muted);
-    font-family: var(--font-logo);
-    font-size: 0.75rem;
-    pointer-events: none;
-  }
-  .sw {
-    display: inline-block;
-    flex: none;
-    width: 1.1rem;
-    height: 0.22rem;
-    border-radius: 999px;
-  }
-  .sw.in {
-    background: var(--flow-in);
-  }
-  .sw.out {
-    background: var(--flow-out);
-  }
-  .sw.tie {
-    background: repeating-linear-gradient(
-      90deg,
-      var(--gold) 0 3px,
-      transparent 3px 6px
-    );
   }
 
-  /* The panel: beside the stage on a wide screen, a sheet over the stage's
-     foot on a narrow one (its height never moves the flower); opened, the
-     sheet takes the whole view. */
-  .panel {
+  /* The card is the dock's drawer (HolonDrawer .drawer), in the very place
+     it holds over the Holosphere and the Geosphere: docked to the right
+     edge under the bar; a sheet along the foot on a phone. Closed, it is
+     just its handle. */
+  .drawer {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    right: calc(env(safe-area-inset-right) + var(--frame, 0px) + 0.8rem);
+    top: var(--frame, 0px);
     z-index: 7;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 0 1rem 1.2rem;
-    background: var(--card);
-    border-top: 1px solid var(--line);
-    border-radius: 22px 22px 0 0;
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.14);
-    font-family: var(--font-logo);
-    transition: height 0.28s ease;
-  }
-  .panel.open {
-    border-radius: 0;
-  }
-  /* Narrow: the sheet runs down to the screen's foot, under the tray's
-     "Add a hub" pill (which floats over it); its content stops above it. */
-  .noo:not(.wide) {
-    overflow: visible;
-  }
-  .noo:not(.wide) .panel {
-    bottom: calc(-1 * (var(--dock-tray) + 0.4rem));
-    padding-bottom: calc(var(--dock-tray) + 1.4rem);
-  }
-  /* Closed, the sheet holds still and fades out at its foot: no line is
-     cut in half; the handle opens the rest. */
-  .noo:not(.wide) .panel:not(.open) {
-    overflow: hidden;
-  }
-  .noo:not(.wide) .panel:not(.open)::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: calc(var(--dock-tray) + 3.2rem);
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--card) 0%, transparent),
-      var(--card) 62%
-    );
-    pointer-events: none;
-  }
-  .wide .panel {
-    position: relative;
-    flex: 1 1 auto;
-    min-width: 0;
-    border-radius: 0;
-    border-top: 0;
-    border-left: 1px solid var(--line);
-    box-shadow: none;
-    background: color-mix(in srgb, var(--card) 94%, transparent);
-    padding: 1.1rem 1rem 1.4rem;
-    transition: none;
-  }
-  .grab {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    width: calc(100% + 2rem);
-    min-height: 44px;
-    margin: 0 -1rem;
-    padding: 0;
-    background: var(--card);
-    border: 0;
-    cursor: pointer;
-  }
-  .grab span {
-    width: 2.6rem;
-    height: 0.3rem;
-    border-radius: 999px;
-    background: var(--muted);
-    opacity: 0.6;
-  }
-  .panel header {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-  }
-  .title {
+    width: min(18rem, calc(100% - 2rem));
+    max-height: calc(100% - var(--frame, 0px) - 0.4rem);
     display: flex;
     flex-direction: column;
-    min-width: 0;
-  }
-  .title strong {
-    font-size: 1.2rem;
-    font-weight: 700;
-    line-height: 1.2;
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-  .title small {
-    color: var(--ink-soft);
-    font-size: 0.82rem;
-  }
-  .in {
-    color: var(--flow-in);
-  }
-  .out {
-    color: var(--flow-out);
-  }
-  .dot {
-    flex: none;
-    width: 0.8rem;
-    height: 0.8rem;
-    border-radius: 50%;
-    /* The circle's own brightened colour: one holon, one colour everywhere. */
-    background: var(--pc, var(--teal));
-    box-shadow: 0 0 0 1.5px var(--gold);
-  }
-  .dot.big {
-    width: 1.05rem;
-    height: 1.05rem;
-  }
-  .dot.root {
-    width: 1.9rem;
-    height: 1.9rem;
-    display: grid;
-    place-items: center;
-    background: var(--teal);
-    color: var(--on-teal);
-    font-size: 1.05rem;
-    box-shadow: none;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin: 0.75rem 0 0.2rem;
-  }
-  .act {
-    box-sizing: border-box;
-    min-height: 44px;
-    padding: 0.4rem 0.95rem;
-    border-radius: 999px;
-    border: 1px solid var(--line);
     background: var(--card);
+    border: 1.5px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow-soft);
+    overflow: hidden;
+  }
+  .drawer:not(.open) {
+    width: auto;
+    max-width: min(18rem, calc(100% - 2rem));
+  }
+  .handle {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0.4rem 0.8rem;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
     color: var(--ink);
-    font: inherit;
-    font-size: 0.88rem;
-    font-weight: 650;
-    max-width: 100%;
+    text-align: left;
+  }
+  .handle__label {
+    flex: 1;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .handle__title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .handle__title strong {
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.25;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .act.primary {
-    background: var(--teal);
-    border-color: var(--teal);
-    color: var(--on-teal);
-  }
-  .act:active {
-    transform: scale(0.97);
-  }
-  .plegend {
-    display: flex;
-    gap: 1rem;
-    margin: 0.6rem 0 0;
+  .handle__title small {
     font-size: 0.78rem;
-    font-weight: 650;
+    font-weight: 500;
     color: var(--ink-soft);
   }
-  h3 {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 1.1rem 0 0.35rem;
-    font-size: 0.75rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
+  .n {
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    background: var(--ghost);
+    font-size: 0.72rem;
   }
-  .lenses {
-    list-style: none;
+  .chev {
+    display: grid;
+    color: var(--ink-soft);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-top: 1px solid var(--line);
+  }
+  .acts {
+    flex: none;
+    display: flex;
+    padding: 0.6rem 0.7rem 0.5rem;
+  }
+  .go {
+    flex: 1;
+    min-height: 44px;
+    padding: 0 0.8rem;
+    border-radius: 12px;
+    background: var(--teal);
+    color: var(--on-teal);
+    font-size: 0.9rem;
+    font-weight: 700;
+  }
+  .go:active {
+    transform: scale(0.98);
+  }
+  ul {
     margin: 0;
-    padding: 0;
-  }
-  .lenses li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.1rem 0.6rem;
-    padding: 0.35rem 0;
-    font-size: 0.88rem;
-    border-bottom: 1px solid var(--line);
-  }
-  .lenses b {
-    min-width: 5.5rem;
-    color: var(--ink);
-    font-weight: 650;
-  }
-  .lenses span {
-    color: var(--ink-soft);
-  }
-  .none,
-  .intro,
-  .loading {
-    margin: 0.3rem 0;
-    font-size: 0.85rem;
-    color: var(--ink-soft);
-  }
-  .intro {
-    margin: 0.6rem 0;
-  }
-  .intro.soft {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    color: var(--muted);
-    font-size: 0.8rem;
-  }
-  .rows {
+    padding: 0 0.3rem 0.4rem;
     list-style: none;
-    margin: 0.3rem 0 0;
-    padding: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
-  .rows li {
+  li {
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    border-bottom: 1px solid var(--line);
-    border-radius: 10px;
+    align-items: stretch;
+    border-top: 1px solid var(--line);
   }
-  .rows li.hot {
-    background: color-mix(in srgb, var(--pc) 12%, transparent);
+  li:first-child {
+    border-top: 0;
+  }
+  .acts + ul li:first-child {
+    border-top: 1px solid var(--line);
+  }
+  li.hot {
+    background: var(--teal-wash);
   }
   .row {
     flex: 1;
@@ -3028,16 +2435,30 @@
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    min-height: 3.5rem;
-    padding: 0.35rem 0.2rem;
+    min-height: 48px;
+    padding: 0.4rem 0.4rem;
     text-align: left;
-    font: inherit;
+    font-family: inherit;
+    font-size: 0.95rem;
     color: var(--ink);
-    background: none;
-    border: 0;
   }
   .row:active {
     opacity: 0.7;
+  }
+  .drawer .mark {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 50%;
+    background: var(--c);
+    color: var(--on-c, var(--ink));
+    overflow: hidden;
+  }
+  .drawer .mark :global(svg) {
+    width: 70%;
+    height: 70%;
   }
   .rtext {
     flex: 1;
@@ -3045,59 +2466,78 @@
     display: flex;
     flex-direction: column;
   }
-  .rname {
-    font-size: 0.95rem;
-    font-weight: 650;
+  .label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .rtext small {
-    font-size: 0.76rem;
-    color: var(--muted);
-  }
-  .rtext small.in {
-    color: var(--flow-in);
-  }
-  .rtext small.out {
-    color: var(--flow-out);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .tune {
     flex: none;
     width: 44px;
-    height: 44px;
     display: grid;
     place-items: center;
-    border-radius: 50%;
-    border: 1px solid var(--line);
-    background: var(--card);
     color: var(--ink-soft);
     font-size: 1.1rem;
   }
-  .tune:disabled {
-    opacity: 0.45;
-  }
   .tune:hover:not(:disabled) {
-    color: var(--ink);
-    border-color: var(--ink-soft);
+    color: var(--teal-ink);
   }
-  .chev {
-    flex: none;
-    color: var(--muted);
+  .tune:disabled {
+    opacity: 0.4;
   }
-  /* A name the resolver is still asked for: a stand-in, muted. */
+  .hint {
+    margin: 0.5rem 0.9rem 0.7rem;
+    font-size: 0.88rem;
+    color: var(--ink-soft);
+  }
+  .acts + .hint {
+    margin-top: 0.1rem;
+  }
+  /* A name the resolver is still asked for: a stand-in, quieter. */
   .pending {
-    color: var(--muted);
+    color: var(--ink-soft);
+  }
+
+  @media (max-width: 40rem) {
+    .drawer {
+      top: auto;
+      left: calc(env(safe-area-inset-left) + 0.6rem);
+      right: calc(env(safe-area-inset-right) + 0.6rem);
+      bottom: 0.2rem;
+      width: auto;
+      max-height: 60%;
+    }
+    .drawer:not(.open) {
+      left: auto;
+      max-width: calc(100% - 1.2rem);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .detail,
     .names,
-    .mini,
-    .panel,
-    .bloom,
+    .mark,
+    .link,
+    .disc,
     .lbl {
       transition: none;
+    }
+    .shade,
+    .shadow,
+    .flow {
+      transition: none;
+    }
+    .beads,
+    .hull {
+      animation: none;
     }
     .hold {
       animation-duration: 1ms;

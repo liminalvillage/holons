@@ -28,6 +28,7 @@
   } from "$lib/stores";
   import { HERE, isFiltering } from "$lib/data";
   import { showNotice, offerSettings } from "$lib/stores";
+  import { isoDay } from "$lib/schedule";
   import { currentUser, isLoggedIn, loginOpen } from "$lib/auth";
   import { t, locale } from "$lib/i18n";
   import type { ShiftOccurrence } from "@holons/core/shifts";
@@ -71,10 +72,7 @@
     identity,
   );
 
-  function pad2(n: number): string {
-    return String(n).padStart(2, "0");
-  }
-  $: todayIso = `${$now.getFullYear()}-${pad2($now.getMonth() + 1)}-${pad2($now.getDate())}`;
+  $: todayIso = isoDay($now);
 
   /** Relative badge for the day chip ("today"/"tomorrow"), or "". */
   function relDay(iso: string): "dates.today" | "dates.tomorrow" | "" {

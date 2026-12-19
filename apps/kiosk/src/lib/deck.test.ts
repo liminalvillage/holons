@@ -7,16 +7,12 @@ import {
   deckKey,
   decksFor,
   deckTasks,
-  dragPose,
+  dragTransform,
   hydrate,
   intentOf,
   isTap,
   nextCircle,
-  poseCss,
   progress,
-  stackPose,
-  throwMs,
-  throwPath,
 } from "./deck";
 import type { BacklogTask } from "./data";
 
@@ -101,54 +97,18 @@ describe("isTap", () => {
   });
 });
 
-describe("poses", () => {
-  it("prints the top card at rest as the identity pose", () => {
-    expect(poseCss(stackPose(0))).toBe(
-      "translate3d(0px, 0px, 0px) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1)",
+describe("dragTransform", () => {
+  it("prints the card at rest as the identity", () => {
+    expect(dragTransform(0, 0)).toBe("translate(0px, 0px) rotate(0deg)");
+  });
+
+  it("follows the finger and leans toward the pull, within bounds", () => {
+    expect(dragTransform(100, -20)).toBe(
+      "translate(100px, -20px) rotate(8deg)",
     );
-  });
-
-  it("fans the cards behind back into depth, and lifts them as the top leaves", () => {
-    const behind = stackPose(1);
-    expect(behind.z).toBeLessThan(0);
-    expect(behind.s).toBeLessThan(1);
-    // Fully dragged, the second card has risen into the top's place.
-    expect(stackPose(1, 1)).toEqual(stackPose(0));
-  });
-
-  it("leans the dragged card toward the pull, within bounds", () => {
-    const p = dragPose(2000, 0, 300);
-    expect(p.ry).toBe(16);
-    expect(p.rz).toBe(14);
-    expect(dragPose(-60, 0, 300).ry).toBeLessThan(0);
-  });
-});
-
-describe("throws", () => {
-  const o = { dx: 0, dy: 0, vx: 0, vy: 0, width: 300, height: 450 };
-
-  it("start where the finger let go and end invisible", () => {
-    for (const dir of ["left", "right", "up"] as const) {
-      const kf = throwPath(dir, { ...o, dx: 40 });
-      expect(kf[0].x).toBe(40);
-      expect(kf[0].offset).toBe(0);
-      expect(kf[kf.length - 1].offset).toBe(1);
-      expect(kf[kf.length - 1].o).toBe(0);
-    }
-  });
-
-  it("send a join into its star", () => {
-    const kf = throwPath("right", { ...o, target: { x: 12, y: -300 } });
-    expect(kf[kf.length - 1]).toMatchObject({ x: 12, y: -300 });
-  });
-
-  it("send a skip out to the left and a like up", () => {
-    expect(throwPath("left", o).at(-1)!.x).toBeLessThan(0);
-    expect(throwPath("up", o).at(-1)!.y).toBeLessThan(0);
-  });
-
-  it("are quicker when flung harder", () => {
-    expect(throwMs("right", 2, 0)).toBeLessThan(throwMs("right"));
+    expect(dragTransform(-5000, 0)).toBe(
+      "translate(-5000px, 0px) rotate(-30deg)",
+    );
   });
 });
 

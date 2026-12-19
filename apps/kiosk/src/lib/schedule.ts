@@ -10,7 +10,8 @@ import { get } from "svelte/store";
 import { toStoredInstant, parseInstant } from "@holons/core/datetime";
 import { moveOccurrence, shiftSchedule, type Quest } from "@holons/core/tasks";
 import { getWriter } from "$lib/holosphere";
-import { holonId } from "$lib/stores";
+import { holonId, showNotice } from "$lib/stores";
+import { t, type MessageKey } from "$lib/i18n";
 import { sourceRef } from "$lib/data";
 
 function pad2(n: number): string {
@@ -28,6 +29,11 @@ export function localDateTime(day: string, h: number, m: number): Date {
   return new Date(y, (mo ?? 1) - 1, d ?? 1, h, m);
 }
 
+/** A `YYYY-MM-DD` day at `min` minutes past local midnight. */
+export function atMinute(day: string, min: number): Date {
+  return localDateTime(day, Math.floor(min / 60), min % 60);
+}
+
 /**
  * Where on a day a card was dropped: minutes past midnight on an hour slot;
  * `null` on a day cell, which has no clock (the card keeps the time it had);
@@ -43,7 +49,7 @@ export type DropSlot = number | null | "allDay";
 export function dropWhen(q: Quest, day: string, min: DropSlot): string {
   if (min === "allDay") return day;
   if (min != null)
-    return toStoredInstant(localDateTime(day, Math.floor(min / 60), min % 60));
+    return toStoredInstant(atMinute(day, min));
   if (q.when && /T\d\d:/.test(String(q.when))) {
     const old = parseInstant(String(q.when));
     if (old)
@@ -105,14 +111,23 @@ export function sameTiming(q: Quest, timing: Partial<Quest>): boolean {
  * its owner holon under its source key (writing it locally would fork a stray
  * copy); a hologram is written at its local path, envelope intact, so
  * HoloSphere redirects it AND refreshes the local pointer. UI-only provenance
- * tags are stripped. `onFail` gets the reason of any denial or error: a wall
- * display has no console, so the caller shows it on screen.
+ * tags are stripped. Any denial or error is shown as an on-screen notice
+ * naming `verb` (a wall display has no console).
  */
 export async function writeQuest(
   q: Quest,
   updated: Quest,
-  onFail: (reason: string | null) => void,
+  verb: MessageKey,
 ): Promise<void> {
+  const onFail = (reason: string | null) => {
+    const tr = get(t);
+    showNotice(
+      tr("cal.actionFailed", {
+        verb: tr(verb),
+        reason: reason ?? tr("clipboard.writeFailed"),
+      }),
+    );
+  };
   const hid = get(holonId);
   if (!hid) return;
   const isHologramCard = !!(q as { _hologram?: { isHologram?: boolean } })
