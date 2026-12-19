@@ -15,13 +15,6 @@ const build = (env: Record<string, string>, production = true) =>
 const BASE = {
   AUTH_JWT_SECRET: "j".repeat(48),
   NOSTR_DERIVATION_SECRET: "s".repeat(32),
-  TELEGRAM_OIDC_CLIENT_ID: "123",
-  TELEGRAM_OIDC_CLIENT_SECRET: "tg",
-};
-const SIGNER = {
-  SIGNER_URL: "http://10.0.0.5:7790",
-  SIGNER_API_SECRET: "a".repeat(48),
-  SIGNER_PUBKEY: "b".repeat(64),
 };
 
 describe("buildAuthContext / publicConfigOf", () => {
@@ -29,81 +22,47 @@ describe("buildAuthContext / publicConfigOf", () => {
     for (const edition of [undefined, "community", "org"]) {
       const ctx = build(edition ? { ...BASE, HOLONS_EDITION: edition } : BASE);
       expect(ctx.policy.edition).toBe("org");
-      expect(ctx.policy.custodialOnly).toBe(true);
-      expect(ctx.policy.keyCustody).toBe("signer");
-      // No Telegram or self-custody sign-in by default; no signer, so nothing.
+      expect(ctx.policy.custodialOnly).toBe(false);
+      expect(ctx.policy.keyCustody).toBe("derived");
       expect(publicConfigOf(ctx)).toEqual({
         edition: "org",
-        custodialOnly: true,
-        methods: [],
+        custodialOnly: false,
+        methods: ["passkey", "nostr"],
         oidcProviders: [],
-        allowKeyExport: false,
+        allowKeyExport: true,
       });
     }
   });
 
-  it("offers email + OIDC only, no key export", () => {
+  it("offers only key sign-in, whatever else the env configures", () => {
     const ctx = build({
       ...BASE,
-      ...SIGNER,
       EMAIL_TRANSPORT: "webhook",
       EMAIL_WEBHOOK_URL: "https://mail.example/hook",
       AUTH_OIDC_PROVIDERS: "google",
       AUTH_OIDC_GOOGLE_CLIENT_ID: "gid",
       AUTH_OIDC_GOOGLE_CLIENT_SECRET: "gsecret",
+      AUTH_METHODS: "email,oidc,telegram,whatsapp,ethereum,passkey,nostr",
     });
-    const pub = publicConfigOf(ctx);
-    expect(pub.methods).toEqual(["email", "oidc"]);
-    expect(pub.oidcProviders).toEqual([{ id: "google", label: "Google" }]);
-    expect(pub.allowKeyExport).toBe(false);
-    expect(JSON.stringify(pub)).not.toContain("gsecret");
-    expect(JSON.stringify(pub)).not.toContain("gid");
-    // Keys live in the signer: no derived custody is built at all.
-    expect(ctx.custody).toBeNull();
-    expect(ctx.signer?.signerPubkey).toBe("b".repeat(64));
+    expect(publicConfigOf(ctx).methods).toEqual(["passkey", "nostr"]);
+    expect(JSON.stringify(publicConfigOf(ctx))).not.toContain("gsecret");
   });
 
-  it("without its signer hides custodial sign-in (no fallback to derivation)", () => {
-    const ctx = build({
-      ...BASE,
-      EMAIL_TRANSPORT: "webhook",
-      EMAIL_WEBHOOK_URL: "https://mail.example/hook",
-    });
-    expect(ctx.signer).toBeNull();
-    expect(ctx.custody).toBeNull();
-    expect(ctx.custodyError).toMatch(/SIGNER_URL/);
-    expect(publicConfigOf(ctx).methods).toEqual([]);
+  it("a method list narrows the two key ways in, down to none", () => {
     expect(
-      build({ ...BASE, ...SIGNER, SIGNER_PUBKEY: "x" }).custodyError,
-    ).toMatch(/SIGNER_PUBKEY/);
+      publicConfigOf(build({ ...BASE, AUTH_METHODS: "nostr" })).methods,
+    ).toEqual(["nostr"]);
+    expect(
+      publicConfigOf(build({ ...BASE, AUTH_METHODS: "email" })).methods,
+    ).toEqual([]);
   });
 
-  // A deployment may opt back into derived custody and self-custody methods.
-  const OPEN = {
-    KEY_CUSTODY: "env",
-    AUTH_CUSTODIAL_ONLY: "false",
-    AUTH_METHODS: "telegram,passkey,nostr,ethereum",
-  };
-
-  it("an opted-in deployment offers exactly the listed methods", () => {
-    const ctx = build({ ...BASE, ...OPEN });
-    expect(ctx.warnings).toEqual([]);
-    expect(publicConfigOf(ctx).methods).toEqual([
-      "telegram",
-      "passkey",
-      "nostr",
-      "ethereum",
-    ]);
-  });
-
-  it("hides custodial methods when custody or the JWT secret is missing", () => {
-    const ctx = build({ ...BASE, ...OPEN, NOSTR_DERIVATION_SECRET: "" });
-    expect(ctx.custody).toBeNull();
-    expect(publicConfigOf(ctx).methods).toEqual([
-      "passkey",
-      "nostr",
-      "ethereum",
-    ]);
+  it("derives only the server's own keys, from the deployment's secret", () => {
+    expect(build(BASE).custody).not.toBeNull();
+    const none = build({ ...BASE, NOSTR_DERIVATION_SECRET: "" });
+    expect(none.custody).toBeNull();
+    // Key sign-in needs no custody.
+    expect(publicConfigOf(none).methods).toEqual(["passkey", "nostr"]);
   });
 
   it("reports a KMS adapter with no client instead of throwing", () => {
@@ -115,13 +74,6 @@ describe("buildAuthContext / publicConfigOf", () => {
     expect(ctx.custody).toBeNull();
     expect(ctx.custodyError).toMatch(/no AWS KMS client/);
     expect(ctx.warnings).toContain(ctx.custodyError);
-  });
-
-  it("refuses the console mail transport in production", () => {
-    expect(build({ ...BASE, EMAIL_TRANSPORT: "console" }).email).toBeNull();
-    expect(
-      build({ ...BASE, EMAIL_TRANSPORT: "console" }, false).email,
-    ).not.toBeNull();
   });
 
   it("carries the Business session lifetimes", () => {

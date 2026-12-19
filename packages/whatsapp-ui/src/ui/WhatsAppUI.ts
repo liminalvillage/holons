@@ -619,8 +619,12 @@ export class WhatsAppUI {
       const found = await this.deps.lidForPhone(jid).catch(() => null);
       lid = idsOf(found).find(id => id.endsWith('@lid'));
     }
-    if (isDirectCommand(text)) {
-      // What anyone may send privately (/linkcode, login <code>).
+    if (
+      isDirectCommand(text) ||
+      (!!lid && this.sandbox.isLoginAnswer({ id: lid }, text))
+    ) {
+      // What anyone may send privately (/linkcode, login <code>, and the
+      // YES or NO the bot asked for after it).
       if (!lid) {
         await this.reply(
           jid,

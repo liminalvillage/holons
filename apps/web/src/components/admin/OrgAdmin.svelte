@@ -201,19 +201,8 @@
     act(async () => {
       const left = await removeFromOrg(holosphere, holonId, key);
       if (left.length) throw new Error(`Removed, except from: ${left.map(teamName).join(", ")}`);
-      // Shared relay: no relay-side removal reaches the signer, so ask it
-      // here to stop this key (the server re-checks our rank and the seat).
-      if (tenant?.tier === "shared") {
-        const res = await apiFetch("/api/auth/signer/offboard", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ org: holonId, pubkey: key }),
-        });
-        if (!res.ok) {
-          const why = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.status;
-          throw new Error(`Removed from the organization, but the signer could not stop their key: ${why}`);
-        }
-      }
+      // The key is the person's own: removal takes their seat in the
+      // organization (and on a private relay, the relay's), never the key.
     }, "Removed.");
   };
 

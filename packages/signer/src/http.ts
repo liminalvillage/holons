@@ -8,7 +8,7 @@
 // body hash. Bind it to a private interface; it never needs to be public.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { CONTROL_MAX_SKEW_S, verifyControlRequest } from '@holons/core/auth';
+import { CONTROL_MAX_SKEW_S, SIGNER_SHARED_KEY_PATH, verifyControlRequest } from '@holons/core/auth';
 import type { SignerService } from './service.js';
 
 const MAX_BODY = 16 * 1024;
@@ -88,6 +88,20 @@ export function createControlHandler(opts: ControlServerOptions) {
       if (!subject && typeof input.pubkey === 'string') subject = (await service.subjectOf(input.pubkey)) ?? '';
       if (!subject && path.startsWith('/v1/subjects/')) return send(res, 404, { error: 'unknown subject' });
       switch (path) {
+        case '/v1/accounts/resolve':
+          return send(res, 200, { account: await service.resolveSignIn(String(input.signIn ?? '')) });
+        case '/v1/accounts/of':
+          return send(res, 200, { account: await service.accountOfKey(String(input.key ?? '')) });
+        case '/v1/accounts/open':
+          return send(res, 200, await service.openAccount(input as never));
+        case '/v1/accounts/link':
+          return send(res, 200, await service.linkSignIn(String(input.account ?? ''), String(input.signIn ?? '')));
+        case '/v1/accounts/unlink':
+          return send(res, 200, await service.unlinkSignIn(String(input.account ?? ''), String(input.signIn ?? '')));
+        case '/v1/accounts/signins':
+          return send(res, 200, { signIns: await service.signIns(String(input.account ?? '')) });
+        case '/v1/release':
+          return send(res, 200, await service.release(input as never));
         case '/v1/authorize':
           return send(res, 200, await service.authorize(input as never));
         case '/v1/revoke':
@@ -104,6 +118,8 @@ export function createControlHandler(opts: ControlServerOptions) {
           return send(res, 200, await service.setStatus(subject, 'active'));
         case '/v1/subjects/rotate':
           return send(res, 200, await service.rotate(subject));
+        case SIGNER_SHARED_KEY_PATH:
+          return send(res, 200, { key: await service.sharedKey(String(input.context ?? '')) });
         case '/v1/audit':
           return send(res, 200, await service.readAudit({ subject: subject || undefined, limit: Number(input.limit) || 200 }));
         default:

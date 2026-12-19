@@ -20,7 +20,9 @@
     resumeKeyLogin,
     displayName,
     currentUser,
+    loginNotice,
   } from "$lib/auth";
+  import { holonsIdAvailable, startHolonsId } from "$lib/login/holonsId";
   import { sessionKeyPub } from "$lib/sessionKey";
   import { isWalletAvailable, signInWithEthereum } from "$lib/login/ethereum";
   import { AuthUiError, type ProviderLogin } from "$lib/login/types";
@@ -44,6 +46,7 @@
   const hasKey = providers.includes("nostr");
   const hasTg = providers.includes("telegram");
   const hasEth = providers.includes("ethereum");
+  let hasHolonsId = false;
   const keysOffered = keyLoginOffered(providers);
   /** Chat apps this build lists AND the server can sign in with. */
   let chatApps: ("whatsapp" | "signal")[] = [];
@@ -62,6 +65,11 @@
   let pinError = "";
   let wrongPins = 0;
   onMount(() => {
+    hasHolonsId = providers.includes("holons-id") && holonsIdAvailable();
+    if ($loginNotice) {
+      error = $loginNotice;
+      loginNotice.set("");
+    }
     walletOk = isWalletAvailable();
     remembered = keysOffered ? readRememberedKey() : null;
     // A remembered key with no live session: the PIN step is the front door.
@@ -78,6 +86,22 @@
         .catch(() => {});
   });
   $: tileCount = (hasTg ? 1 : 0) + (hasEth ? 1 : 0) + chatApps.length;
+
+  // Holons ID: this page leaves, and initAuth finishes the trip on return.
+  async function signInWithHolonsId() {
+    if (busy) return;
+    busy = true;
+    error = "";
+    try {
+      await startHolonsId({
+        lang: document.documentElement.lang || undefined,
+      });
+    } catch (e) {
+      error = (e as Error)?.message || "Holons ID could not be reached.";
+      errorSoft = false;
+      busy = false;
+    }
+  }
 
   async function finish(fn: () => Promise<ProviderLogin> | ProviderLogin) {
     if (busy) return;
@@ -211,6 +235,17 @@
     <div class="glyph" aria-hidden="true"><Icon name="star" /></div>
     <h3>{$t("login.title")}</h3>
     <p>{$t("login.lead")}</p>
+
+    {#if hasHolonsId}
+      <button
+        class="primary-key holons-id"
+        disabled={busy}
+        on:click={signInWithHolonsId}
+      >
+        <span>{busy ? $t("login.holonsIdBusy") : $t("login.holonsId")}</span>
+      </button>
+      <p class="hint">{$t("login.holonsIdHint")}</p>
+    {/if}
 
     {#if hasKey}
       <button
@@ -362,6 +397,12 @@
     font-weight: 700;
     color: var(--on-teal);
     background: var(--teal);
+  }
+  .primary-key.holons-id {
+    margin-bottom: 0;
+  }
+  .primary-key.holons-id + .hint {
+    margin-bottom: 1rem;
   }
   .primary-key svg {
     width: 1.4rem;

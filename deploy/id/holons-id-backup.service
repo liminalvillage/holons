@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+#
+# /etc/systemd/system/holons-id-backup.service — see deploy/id/README.md.
+[Unit]
+Description=Holons ID vault: encrypted off-site copy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=BACKUP_ENV_FILE=/etc/holons-id/backup.env
+ExecStart=/opt/holons-id/ops/backup.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h

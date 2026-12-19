@@ -17,6 +17,7 @@
 		"dev:signal": "pnpm -F @holons/signal-ui dev",
 		"dev:kiosk": "pnpm -F kiosk dev",
 		"dev:business": "node scripts/dev-business.mjs",
+		"dev:id": "node scripts/dev-id.mjs",
 		"build": "pnpm -r --if-present build",
 		"typecheck": "pnpm -r --if-present typecheck",
 		"test": "pnpm -r --if-present test",

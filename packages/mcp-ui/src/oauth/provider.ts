@@ -11,15 +11,15 @@
 //
 //   1. Their own signer app (nsec.app, Amber, …) answers a nostrconnect://
 //      URI shown as a link and a QR code.
-//   2. "Sign in with Holons" (a server running @holons/signer): the web app
-//      signs them in, asks the tenant signer to authorize our client key, and
-//      sends the browser back to /oauth/connect/<request>/bunker with the
-//      bunker:// URL. The URL's secret is single-use and only works with the
-//      client key held here, so it is safe in a redirect.
+//   2. "Sign in with Holons ID": the browser goes to Holons ID (`apps/id`,
+//      client `custody: "signer"`) with PKCE, and comes back to
+//      /oauth/connect/callback with a code. This server exchanges it, server
+//      to server, for a bunker:// connection to the Holons ID signer that
+//      only answers the client key held here.
 //
 // Either way the signer answers for the user's pubkey, an authorization code
 // goes back to the client, and the code becomes a grant with tokens.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import express, { type Response, type Router } from 'express';
 import QRCode from 'qrcode';
 import type { OAuthServerProvider, AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js';
@@ -77,8 +77,10 @@ export interface ProviderOptions {
   publicUrl: URL;
   /** Relays a signer app answers a nostrconnect URI on. */
   connectRelays: string[];
-  /** The Holons web app that offers "Sign in with Holons" (a server with @holons/signer). */
-  webUrl?: URL;
+  /** Holons ID, for "Sign in with Holons ID": its origin and this server's client id there. */
+  holonsId?: { url: URL; clientId: string };
+  /** For the server-to-server code exchange with Holons ID (tests). */
+  fetch?: typeof fetch;
   connector?: SignerConnector;
   /** Access token lifetime (s). Default 1 hour. */
   accessTtlS?: number;
@@ -104,6 +106,9 @@ interface Pending {
   createdAt: number;
   ip: string;
   bunkerTried?: boolean;
+  /** The trip to Holons ID, once the person chose it: PKCE verifier and state. */
+  idVerifier?: string;
+  idState?: string;
   /** When the signer's own authorization ends (s), if it said. */
   signerExpiresAt?: number;
 }
@@ -373,6 +378,46 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
     this.opts.store.sweep(now);
   }
 
+  private callbackUrl(): string {
+    return new URL('/oauth/connect/callback', this.opts.publicUrl).href;
+  }
+
+  /** The code from Holons ID → a signer connection for this sign-in's client key. */
+  private async exchangeWithHolonsId(
+    p: Pending,
+    code: string,
+  ): Promise<{ bunker: string; pubkey: string; expiresAt?: number }> {
+    const id = this.opts.holonsId;
+    if (!id || !code || !p.idVerifier) throw new Error('Holons ID sent no code.');
+    let res: globalThis.Response;
+    try {
+      res = await withTimeout(
+        (this.opts.fetch ?? fetch)(new URL('/token', id.url), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            client_id: id.clientId,
+            redirect_uri: this.callbackUrl(),
+            code,
+            code_verifier: p.idVerifier,
+            client_pubkey: publicKeyOf(p.clientSecretKey),
+          }),
+        }),
+        SIGNER_TIMEOUT_MS,
+        'Holons ID',
+      );
+    } catch {
+      throw new Error('Holons ID could not be reached.');
+    }
+    const body = (await res.json().catch(() => ({}))) as { bunker?: unknown; pubkey?: unknown; expires_at?: unknown };
+    const pubkey = String(body.pubkey ?? '').toLowerCase();
+    if (!res.ok || typeof body.bunker !== 'string' || !/^[0-9a-f]{64}$/.test(pubkey)) {
+      throw new Error('Holons ID did not connect a signer.');
+    }
+    const exp = Number(body.expires_at);
+    return { bunker: body.bunker, pubkey, ...(Number.isInteger(exp) ? { expiresAt: exp } : {}) };
+  }
+
   /** The routes a browser sees while connecting a signer. */
   connectRouter(): Router {
     const router = express.Router();
@@ -390,64 +435,53 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
     const gone = (res: Response) =>
       res.status(404).type('html').send(page('This sign-in has expired', '<p>Go back to your app and connect again.</p>'));
 
-    router.get('/oauth/connect/:id', async (req, res) => {
-      const p = find(req.params.id);
-      if (!p) return gone(res);
-      if (p.state === 'connected' && p.redirect) return res.redirect(302, p.redirect);
-      res.set('Cache-Control', 'no-store').type('html').send(await connectPage(p, this.opts.webUrl));
-    });
-
-    router.get('/oauth/connect/:id/status', (req, res) => {
-      const p = find(req.params.id);
-      res.set('Cache-Control', 'no-store');
-      if (!p) return res.status(404).json({ state: 'expired' });
-      res.json({ state: p.state, redirect: p.redirect, error: p.error });
-    });
-
-    // What the web app shows on its consent page. It asks here, server to
-    // server, rather than trusting anything in the link it was sent.
-    router.get('/oauth/connect/:id/info', (req, res) => {
-      const p = find(req.params.id);
-      res.set('Cache-Control', 'no-store');
-      if (!p || p.state !== 'waiting') return res.status(404).json({ error: 'expired' });
-      res.json({
-        clientName: p.client.client_name ?? 'An MCP client',
-        redirectHost: new URL(p.params.redirectUri).host,
-        clientPubkey: pubkeyOf(p.clientSecretKey),
-      });
-    });
-
-    // "Sign in with Holons": hand the browser to the web app. It carries only
-    // where to come back; the web app looks the rest up at /info.
+    // "Sign in with Holons ID": send the browser there with PKCE. The code
+    // comes back to /oauth/connect/callback, and only this server can use it.
     router.get('/oauth/connect/:id/holons', (req, res) => {
       const p = find(req.params.id);
-      if (!p || !this.opts.webUrl) return gone(res);
-      const to = new URL('/mcp/connect', this.opts.webUrl);
-      to.searchParams.set('return_to', new URL(`/oauth/connect/${p.id}/bunker`, this.opts.publicUrl).href);
+      const id = this.opts.holonsId;
+      if (!p || !id || p.state !== 'waiting') return gone(res);
+      p.idVerifier = token();
+      p.idState = token();
+      const to = new URL('/authorize', id.url);
+      to.search = new URLSearchParams({
+        client_id: id.clientId,
+        redirect_uri: this.callbackUrl(),
+        response_type: 'code',
+        code_challenge: createHash('sha256').update(p.idVerifier).digest('base64url'),
+        code_challenge_method: 'S256',
+        state: p.idState,
+      }).toString();
       res.redirect(302, to.href);
     });
 
-    // The web app sends the browser back here with the tenant signer's bunker
-    // URL. One attempt per sign-in, only on the relays this server uses.
-    router.get('/oauth/connect/:id/bunker', async (req, res) => {
-      const p = find(req.params.id);
-      if (!p) return gone(res);
+    // Back from Holons ID. One attempt per sign-in; the bunker must be on the
+    // relays this server uses.
+    router.get('/oauth/connect/callback', async (req, res) => {
+      const state = String(req.query.state ?? '');
+      const p = state ? [...this.pending.values()].find((x) => x.idState === state && find(x.id)) : undefined;
+      if (!p || !p.idVerifier) return gone(res);
       if (p.state === 'connected' && p.redirect) return res.redirect(302, p.redirect);
       const retry = `<p><a href="/oauth/connect/${esc(p.id)}">Back</a></p>`;
       if (p.state !== 'waiting' || p.bunkerTried) {
         return res.status(409).type('html').send(page('This sign-in was already tried', '<p>Go back to your app and connect again.</p>'));
       }
+      if (req.query.error) {
+        return res.status(400).type('html').send(page('Holons ID did not sign you in', retry));
+      }
       p.bunkerTried = true;
-      // Only ever shortens the grant, so it is safe to take from the redirect.
-      const exp = Number(req.query.expires_at);
-      if (Number.isInteger(exp) && exp > this.now()) p.signerExpiresAt = exp;
       try {
-        const raw = String(req.query.bunker ?? '');
-        const bp = parseBunkerUrl(raw);
-        if (!bp) throw new Error('That is not a bunker:// link.');
+        const answer = await this.exchangeWithHolonsId(p, String(req.query.code ?? ''));
+        if (answer.expiresAt && answer.expiresAt > this.now()) p.signerExpiresAt = answer.expiresAt;
+        const bp = parseBunkerUrl(answer.bunker);
+        if (!bp) throw new Error('Holons ID sent no signer connection.');
         const allowed = new Set(this.opts.connectRelays.map(normRelay));
         if (!bp.relays.every((r) => allowed.has(normRelay(r)))) throw new Error('That signer is on a relay this server does not use.');
-        const signer = await withTimeout(this.connector.bunker(raw, p.clientSecretKey), SIGNER_TIMEOUT_MS, 'The signer');
+        const signer = await withTimeout(this.connector.bunker(answer.bunker, p.clientSecretKey), SIGNER_TIMEOUT_MS, 'The signer');
+        if (signer.pubkey.toLowerCase() !== answer.pubkey) {
+          void signer.close().catch(() => {});
+          throw new Error('The signer answers for another key than Holons ID named.');
+        }
         await this.complete(p, signer);
         if (!p.redirect) throw new Error('The signer did not finish connecting.');
         res.redirect(302, p.redirect);
@@ -455,6 +489,20 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
         this.fail(p, err);
         res.status(400).type('html').send(page('Could not reach your signer', `<p>${esc((err as Error).message)}</p>${retry}`));
       }
+    });
+
+    router.get('/oauth/connect/:id', async (req, res) => {
+      const p = find(req.params.id);
+      if (!p) return gone(res);
+      if (p.state === 'connected' && p.redirect) return res.redirect(302, p.redirect);
+      res.set('Cache-Control', 'no-store').type('html').send(await connectPage(p, !!this.opts.holonsId));
+    });
+
+    router.get('/oauth/connect/:id/status', (req, res) => {
+      const p = find(req.params.id);
+      res.set('Cache-Control', 'no-store');
+      if (!p) return res.status(404).json({ state: 'expired' });
+      res.json({ state: p.state, redirect: p.redirect, error: p.error });
     });
 
     return router;
@@ -476,13 +524,13 @@ code{word-break:break-all;font-size:.8rem}.muted{opacity:.7;font-size:.9rem}hr{b
 </style></head><body><h1>${esc(title)}</h1>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 }
 
-async function connectPage(p: Pending, webUrl?: URL): Promise<string> {
+async function connectPage(p: Pending, holonsId: boolean): Promise<string> {
   const name = p.client.client_name ?? 'An MCP client';
   const host = new URL(p.params.redirectUri).host;
   const qr = (p.qr ??= await QRCode.toString(p.uri, { type: 'svg', margin: 1 }));
-  const holons = webUrl
-    ? `<hr><h2>Or sign in with Holons</h2><p>If your Holons server keeps your key for you, sign in there instead.</p>
-<p><a class="btn" href="/oauth/connect/${esc(p.id)}/holons">Sign in with Holons</a></p>`
+  const holons = holonsId
+    ? `<hr><h2>Or sign in with Holons ID</h2><p>By email, Google, Telegram or WhatsApp. Holons ID signs for you, and you can cut this app off from your account page there.</p>
+<p><a class="btn" href="/oauth/connect/${esc(p.id)}/holons">Sign in with Holons ID</a></p>`
     : '';
   const body = `<div class="who"><strong>${esc(name)}</strong> wants to act as you in Holons.<br><span class="muted">It will return to <strong>${esc(host)}</strong>. Continue only if you started this from that app.</span></div>
 <h2>Connect your signer</h2>

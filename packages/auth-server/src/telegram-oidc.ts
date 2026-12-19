@@ -152,9 +152,12 @@ export async function verifyIdToken(
   // `id` claim; the standard `sub` is a separate opaque subject identifier.
   // We namespace each holon by the Telegram user id (so it matches the user's
   // pre-existing data and the bot's view of them), so read `id` — never `sub`.
-  // Fall back to `sub` only if `id` is somehow absent.
-  const telegramId = (payload.id as string | number | undefined) ?? payload.sub;
-  if (telegramId == null) throw new Error("id_token missing id/sub");
+  // A token without `id` signs nobody in: `sub` is another number space, and
+  // one that happened to be numeric would be someone else's Telegram id (and,
+  // where keys are imported by Telegram id, someone else's key).
+  const telegramId = payload.id as string | number | undefined;
+  if (telegramId == null || !/^\d+$/.test(String(telegramId)))
+    throw new Error("id_token carries no Telegram user id");
   return {
     id: String(telegramId),
     // OIDC `profile` scope: name (full), preferred_username, picture.

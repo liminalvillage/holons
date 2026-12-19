@@ -446,7 +446,8 @@ export function createRelayTransport(holo, {
           ...authParams,
           onevent(event) { events.push(event); },
           onclose(reasons) {
-            const eose = (reasons || []).some((r) => String(r) === EOSE_CLOSE_REASON);
+            // nostr-tools ≥ 2.24 gives each close as { url, reason }, before that a string.
+            const eose = (reasons || []).some((r) => String(r?.reason ?? r) === EOSE_CLOSE_REASON);
             resolve({ events, eose, answered: eose && Date.now() - started < syncTimeoutMs });
           },
         });
@@ -1099,7 +1100,7 @@ export function createRelayTransport(holo, {
           // out) or we replaced the REQ. Reopen with backoff, pulling the
           // watched pairs from their cursors first.
           if (closed || gen !== live.gen) return;
-          if ((reasons || []).every((r) => /closed by caller/i.test(String(r)))) return;
+          if ((reasons || []).every((r) => /closed by caller/i.test(String(r?.reason ?? r)))) return;
           const delay = REOPEN_BACKOFF_MS[Math.min(live.reopenAttempts++, REOPEN_BACKOFF_MS.length - 1)];
           live.covers = new Set();
           live.sig = '';

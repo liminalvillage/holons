@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Server-side sign-in for the Holons SvelteKit apps (web, kiosk, wequest): the Telegram OIDC flow and the code that needs Node, jose or a network round trip. Rules that browsers share live in @holons/core/auth.",
+  "description": "Server-side sign-in for the Holons SvelteKit apps (web, kiosk, wequest): the Telegram OIDC flow, Holons ID (apps, accounts, email codes) and the code that needs Node, jose or a network round trip. Rules that browsers share live in @holons/core/auth.",
   "license": "AGPL-3.0-or-later",
   "types": "src/index.ts",
   "exports": {
@@ -15,10 +15,13 @@
   },
   "dependencies": {
     "@holons/core": "workspace:*",
-    "jose": "^6.2.3"
+    "jose": "^6.2.3",
+    "nostr-tools": "^2.23.5",
+    "nodemailer": "^6.10.1"
   },
   "devDependencies": {
     "@types/node": "^22.15.17",
+    "@types/nodemailer": "^8.0.2",
     "typescript": "^5.7.3",
     "vitest": "^4.0.18"
   }

@@ -409,8 +409,12 @@ export class SignalUI {
   // ── Direct messages ──────────────────────────────────────────────────
 
   private async handleDirectMessage(msg: SignalMessage): Promise<void> {
-    if (isDirectCommand(msg.text)) {
-      // What anyone may send privately (/linkcode, login <code>); the ACI, as in groups.
+    if (
+      isDirectCommand(msg.text) ||
+      this.sandbox.isLoginAnswer({ id: msg.sourceUuid }, msg.text)
+    ) {
+      // What anyone may send privately (/linkcode, login <code>, and the YES
+      // or NO the bot asked for after it); the ACI, as in groups.
       const out = await this.sandbox.directMessage({
         participant: { id: msg.sourceUuid },
         text: msg.text,

@@ -7,9 +7,10 @@
 //
 // Community edition (default — no env set) is exactly today's behaviour:
 // every method available, key export allowed, 30-day sliding sessions.
-// Org (Business) edition (HOLONS_EDITION=org) is custodial-only: users sign in
-// with email / OIDC (Telegram opt-in), never see an nsec, and cannot sign in
-// with a raw key, passkey PRF or wallet.
+// Org (Business) edition (HOLONS_EDITION=org): people sign in through Holons
+// ID, which hands their key to the device, or with a passkey or their own
+// key. Telegram, chat apps and wallets are off unless a deployment opts in.
+// AUTH_CUSTODIAL_ONLY=true still turns the self-custody methods off.
 
 import { parseEdition, type Edition } from '../edition/features.js';
 import type { EnvLike } from './custody.js';
@@ -47,7 +48,7 @@ export interface AuthPolicy {
    * Where custodial keys live:
    *  - `derived` (community default): the web server derives the key with
    *    its KeyCustody and hands it to the browser;
-   *  - `signer` (org default): the tenant NIP-46 signer holds it; the
+   *  - `signer`: a NIP-46 signer holds it (Holons ID's vault); the
    *    browser gets a client key the signer authorized, never the user key.
    */
   keyCustody: KeyCustodyMode;
@@ -76,12 +77,13 @@ export function resolveAuthPolicy(input: AuthPolicyInput = {}): AuthPolicy {
     // Chat apps sign in through the deployment's bot, like Telegram: opt-in on org.
     whatsapp: !org,
     signal: !org,
-    passkey: !org,
-    nostr: !org,
+    // The key is the person's in every edition (Holons ID gives it to the device).
+    passkey: true,
+    nostr: true,
     ethereum: !org,
     ...(input.methods ?? {}),
   };
-  const custodialOnly = input.custodialOnly ?? org;
+  const custodialOnly = input.custodialOnly ?? false;
   if (custodialOnly) for (const m of SELF_CUSTODY_METHODS) methods[m] = false;
   const base = org ? BUSINESS_SESSION_POLICY : COMMUNITY_SESSION_POLICY;
   return {
@@ -90,7 +92,9 @@ export function resolveAuthPolicy(input: AuthPolicyInput = {}): AuthPolicy {
     custodialOnly,
     allowKeyExport: input.allowKeyExport ?? !custodialOnly,
     emailDomains: (input.emailDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean),
-    keyCustody: input.keyCustody ?? (org ? 'signer' : 'derived'),
+    // Keys are the person's (Holons ID hands them to the device); a server
+    // derives only its own. Holons ID pins `signer` for its vault.
+    keyCustody: input.keyCustody ?? 'derived',
     session: {
       idleTtlS: positive(input.session?.idleTtlS) ?? base.idleTtlS,
       absoluteTtlS: nonNegative(input.session?.absoluteTtlS) ?? base.absoluteTtlS,
@@ -120,14 +124,14 @@ function num(v: string | undefined): number | undefined {
  *                           VITE_HOLONS_EDITION so one variable sets both
  *                           the edition's UI and its auth policy
  *   AUTH_METHODS            explicit allow-list, e.g. "email,oidc,telegram,whatsapp"
- *   AUTH_CUSTODIAL_ONLY     true|false (org default true)
+ *   AUTH_CUSTODIAL_ONLY     true|false (default false)
  *   AUTH_ALLOW_KEY_EXPORT   true|false (default = !custodialOnly)
  *   AUTH_EMAIL_DOMAINS      "acme.coop,acme.it"
  *   AUTH_SESSION_IDLE_TTL_S, AUTH_SESSION_MAX_AGE_S (0 = no absolute cap)
  *   KEY_CUSTODY             signer → keys live in the tenant NIP-46 signer;
  *                           env | aws-kms | gcp-kms → derived here by that
  *                           adapter (custodyFromEnv). Unset → edition default
- *                           (org: signer, community: env).
+ *                           (default: derived, env).
  */
 export function authPolicyFromEnv(env: EnvLike): AuthPolicy {
   const edition = parseEdition((env.HOLONS_EDITION || env.VITE_HOLONS_EDITION || '').trim().toLowerCase());

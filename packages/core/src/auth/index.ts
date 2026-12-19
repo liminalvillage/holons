@@ -118,15 +118,36 @@ export {
   chatLoginSealKey,
   confirmChatLogin,
   openChatLogin,
+  openChatLoginAmong,
   isChatLoginRecord,
   storeChatLogin,
   readChatLogin,
+  readChatLogins,
   type ChatLoginTicket,
   type ChatLoginTicketVerdict,
   type ChatLoginGrant,
   type ChatLoginRecord,
   type ChatLoginOpenVerdict,
 } from './chat-login.js';
+
+export {
+  HOLOSPHERE_RECORD_KIND,
+  DEFAULT_HOLONS_APP,
+  holosphereRecordFilter,
+  chatLoginFilter,
+  recordOfEvents,
+  recordsOfEvents,
+  RECORD_READ_LIMIT,
+  relayRecordReader,
+  chatRelaysFromEnv,
+} from './chat-login-wire.js';
+
+export {
+  SIGNER_SHARED_CONTEXTS,
+  SIGNER_SHARED_KEY_PATH,
+  isSignerSharedContext,
+  signerSharedCustody,
+} from './signer-shared.js';
 
 export {
   COMMUNITY_SESSION_POLICY,
@@ -202,6 +223,20 @@ export {
 } from './policy.js';
 
 export {
+  passkeySignIn,
+  parsePasskeySignIn,
+  isPasskeySignIn,
+  passkeyLinkTemplates,
+  signPasskeyLink,
+  verifyPasskeyLink,
+  passkeyOpenTemplate,
+  signPasskeyOpen,
+  verifyPasskeyOpen,
+  type PasskeyLinkVerdict,
+  type PasskeyOpenVerdict,
+} from './passkey-signin.js';
+
+export {
   NIP46_KIND,
   SIGNER_DEFAULT_KINDS,
   SIGNER_ROLE_KINDS,
@@ -220,6 +255,23 @@ export {
   keyRotationTemplate,
   verifyKeyRotationProof,
   createSignerControlClient,
+  ACCOUNT_SUBJECT_PREFIX,
+  isAccountSubjectId,
+  isSignerSubjectId,
+  newAccountSubjectId,
+  sealReleasedKey,
+  openReleasedKey,
+  sealAdoptedKey,
+  openAdoptedKey,
+  SEALED_KEY_PLAINTEXT,
+  type AdoptedKey,
+  type SignerAccount,
+  type SignerOpenRefusal,
+  type SignerOpenResponse,
+  type SignerLinkResponse,
+  type SignerUnlinkResponse,
+  type SignerSignIn,
+  type SignerReleaseResponse,
   type SignerControlClient,
   type SignerRotateResponse,
   type SignerRole,
@@ -242,3 +294,54 @@ export {
   type BackupPasswordProblem,
   type KeyBackup,
 } from './keyexport.js';
+
+export {
+  EMAIL_CODE_TTL_S,
+  EMAIL_CODE_ATTEMPTS,
+  EMAIL_CODE_DIGITS,
+  newEmailCode,
+  normalizeEmailCode,
+  startEmailCode,
+  verifyEmailCodeTicket,
+  emailCodeMatches,
+  emailCodeEmail,
+  emailCodeLanguage,
+  type EmailCodeTicket,
+  type EmailCodeTicketVerdict,
+  type EmailCodeLanguage,
+} from './email-code.js';
+
+export {
+  emailSignIn,
+  provenByEmailCode,
+  provenByOidc,
+  provenByTelegram,
+  provenByChat,
+  withProvenEmail,
+  planSignIn,
+  planAddSignIn,
+  type ProvenSignIn,
+  type KnownAccount,
+  type JoinPlan,
+  type AddPlan,
+} from './joining.js';
+
+// ── Holons ID: the client half, for apps that keep the key on the device ──
+export {
+  holonsIdOrigin,
+  beginHolonsIdTrip,
+  readHolonsIdReturn,
+  tripFor,
+  readHolonsIdToken,
+  holonsIdTokenRequest,
+  finishHolonsIdTrip,
+  readHolonsIdConfig,
+  pkceChallenge,
+  HolonsIdError,
+  HOLONS_ID_TRIP_TTL_MS,
+  type HolonsIdTrip,
+  type HolonsIdStart,
+  type HolonsIdProblem,
+  type HolonsIdKey,
+  type HolonsIdConfig,
+} from './holons-id.js';

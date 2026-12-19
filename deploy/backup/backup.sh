@@ -3,8 +3,11 @@
 # SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 #
 # Encrypted, deduplicated, off-site backup of:
-#   - the strfry relay database (streamed `strfry export` -> JSONL), and
-#   - the Blossom blob directory (BLOSSOM_DIR).
+#   - the strfry relay database (streamed `strfry export` -> JSONL),
+#   - the Blossom blob directory (BLOSSOM_DIR), and
+#   - any other state on the host (BACKUP_EXTRA_PATHS: a signer's store, a
+#     proxy's configuration). Never a file of secrets: those are kept by
+#     hand, away from the copies they open.
 # Encryption is client-side (restic, AES-256 + Poly1305) BEFORE anything leaves
 # the host; the off-site store only ever sees ciphertext.
 #
@@ -16,7 +19,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
-[ -f "${BACKUP_ENV_FILE:-/etc/holons/backup.env}" ] && . "${BACKUP_ENV_FILE:-/etc/holons/backup.env}"
+# Exported as it is read: restic takes its repository and credentials from
+# the environment.
+# shellcheck disable=SC1090
+[ -f "${BACKUP_ENV_FILE:-/etc/holons/backup.env}" ] && { set -a; . "${BACKUP_ENV_FILE:-/etc/holons/backup.env}"; set +a; }
 
 trap 'ping_fail; log "backup FAILED"' ERR
 
@@ -51,9 +57,24 @@ else
   log "BLOSSOM_DIR unset — skipping blobs"
 fi
 
-# 3. Retention, then a cheap integrity probe of a random 2% of pack data.
+# 3. Other state on the host, as files. Right for stores that replace their
+#    files whole (write, then rename); a database that writes in place needs
+#    its own export, like strfry above.
+KINDS="strfry blossom"
+if [ -n "$BACKUP_EXTRA_PATHS" ]; then
+  # shellcheck disable=SC2086  # a list of paths, split on purpose
+  set -- $BACKUP_EXTRA_PATHS
+  if [ "$DRY_RUN" != 1 ]; then
+    for p in "$@"; do [ -e "$p" ] || die "BACKUP_EXTRA_PATHS: no such path: $p"; done
+  fi
+  log "other state ($# paths) -> restic"
+  run restic backup "$@" --tag "$BACKUP_TAG_PREFIX-state"
+  KINDS="$KINDS state"
+fi
+
+# 4. Retention, then a cheap integrity probe of a random 2% of pack data.
 log "retention: daily=$KEEP_DAILY weekly=$KEEP_WEEKLY monthly=$KEEP_MONTHLY"
-for kind in strfry blossom; do
+for kind in $KINDS; do
   run restic forget --tag "$BACKUP_TAG_PREFIX-$kind" --group-by tags \
     --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" --prune
 done

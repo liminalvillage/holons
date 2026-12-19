@@ -36,20 +36,22 @@ describe('community edition (default)', () => {
 });
 
 describe('org (business) edition', () => {
-  it('is custodial-only, hides key export and shortens sessions', () => {
+  it('signs in by key (Holons ID, passkey, own key), allows key export and shortens sessions', () => {
     const p = authPolicyFromEnv({ HOLONS_EDITION: 'org' });
-    expect(p.custodialOnly).toBe(true);
-    expect(p.allowKeyExport).toBe(false);
+    expect(p.custodialOnly).toBe(false);
+    expect(p.allowKeyExport).toBe(true);
     expect(p.session).toEqual(BUSINESS_SESSION_POLICY);
-    expect(p.keyCustody).toBe('signer');
-    expect(isMethodAllowed(p, 'nostr')).toBe(false);
+    expect(p.keyCustody).toBe('derived');
+    expect(isMethodAllowed(p, 'nostr')).toBe(true);
+    expect(isMethodAllowed(p, 'passkey')).toBe(true);
     expect(isMethodAllowed(p, 'telegram')).toBe(false);
+    expect(isMethodAllowed(p, 'ethereum')).toBe(false);
     expect(publicAuthConfig(p, allConfigured)).toEqual({
       edition: 'org',
-      methods: ['email', 'oidc'],
+      methods: ['email', 'oidc', 'passkey', 'nostr'],
       oidcProviders: [{ id: 'google', label: 'Google' }],
-      allowKeyExport: false,
-      custodialOnly: true,
+      allowKeyExport: true,
+      custodialOnly: false,
     });
   });
 
@@ -59,34 +61,30 @@ describe('org (business) edition', () => {
     expect(authPolicyFromEnv({ HOLONS_EDITION: 'enterprise' }).edition).toBe('community');
   });
 
-  it('custodial-only beats an explicit method list', () => {
-    const p = authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_METHODS: 'email,telegram,nostr' });
+  it('custodial-only, when a deployment asks for it, beats an explicit method list', () => {
+    const p = authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_CUSTODIAL_ONLY: 'true', AUTH_METHODS: 'email,telegram,nostr' });
+    expect(p.allowKeyExport).toBe(false);
     expect(publicAuthConfig(p, allConfigured).methods).toEqual(['telegram', 'email']);
   });
 
-  it('can opt back into self-custody and key export explicitly', () => {
-    const p = authPolicyFromEnv({
-      HOLONS_EDITION: 'org',
-      AUTH_CUSTODIAL_ONLY: 'false',
-      AUTH_ALLOW_KEY_EXPORT: 'yes',
-      AUTH_METHODS: 'email,passkey',
-    });
+  it('an explicit method list narrows the defaults', () => {
+    const p = authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_METHODS: 'email,passkey' });
     expect(isMethodAllowed(p, 'passkey')).toBe(true);
+    expect(isMethodAllowed(p, 'nostr')).toBe(false);
     expect(isMethodAllowed(p, 'ethereum')).toBe(false);
-    expect(p.allowKeyExport).toBe(true);
   });
 });
 
 describe('key custody mode', () => {
-  it('org keys live in the NIP-46 signer unless a deployment opts back into derivation', () => {
-    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org' }).keyCustody).toBe('signer');
+  it('derives in every edition; only a signer that asks for it (Holons ID) keeps keys', () => {
+    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org' }).keyCustody).toBe('derived');
     expect(authPolicyFromEnv({}).keyCustody).toBe('derived');
     // KEY_CUSTODY is the one switch: an adapter name derives here, `signer` doesn't.
     for (const k of ['env', 'aws-kms', 'gcp-kms'])
       expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', KEY_CUSTODY: k }).keyCustody).toBe('derived');
     expect(authPolicyFromEnv({ KEY_CUSTODY: 'signer' }).keyCustody).toBe('signer');
     // The retired AUTH_KEY_CUSTODY is not read.
-    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_KEY_CUSTODY: 'derived' }).keyCustody).toBe('signer');
+    expect(authPolicyFromEnv({ AUTH_KEY_CUSTODY: 'signer' }).keyCustody).toBe('derived');
   });
 });
 

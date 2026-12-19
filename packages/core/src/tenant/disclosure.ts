@@ -54,7 +54,7 @@ export function sharedTierDisclosure(tenant: TenantProfile): TierDisclosure | nu
       'This organisation runs on a shared relay. The content of your records is encrypted; the metadata around it is not.',
     encrypted: [
       'The content of every record in every lens that can be sealed: tasks, events, expenses, notes, inventory, roles, and so on.',
-      'The signing key of each member: it stays in your tenant signer and never reaches a browser.',
+      'The signing key of each member never reaches the relay: it is on their own device, and a copy is kept sealed in their Holons ID account.',
     ],
     visible: [
       'Which holon and which lens a record belongs to, its record id, the namespace, who signed it and when (event tags, pubkeys and timestamps).',

@@ -25,13 +25,17 @@ Claude ──https──▶ Caddy (relay droplet) ──▶ 127.0.0.1:3300 holon
   then `caddy adapt … > caddy.json`. The snap starts from `caddy.json` on a
   restart, so a stale one drops sites.
 
-## "Sign in with Holons" (business.holons.io)
+## "Sign in with Holons ID" (id.holons.io)
 
-`HOLONS_WEB_URL=https://business.holons.io` in `/etc/holons-mcp.env` puts
-the button on the connect page. The business web app serves `/mcp/connect`
-and `/api/auth/mcp`, and its `HOLONS_MCP_PUBLIC_URL=https://mcp.holons.io`
-(in `/root/holons-business-env/web.env`) is the only MCP server it sends
-bunker URLs to.
+`HOLONS_ID_URL=https://id.holons.io` in `/etc/holons-mcp.env` puts the
+button on the connect page. Holons ID must list this server in its
+`HOLONS_APP_CLIENTS` (`deploy/id/web.env.example`):
+`"mcp":{"name":"Holons MCP","redirects":["https://mcp.holons.io/oauth/connect/callback"],"custody":"signer"}`.
+The person signs in there and allows the connection; this server exchanges
+the code for a NIP-46 connection to the Holons ID signer, which must answer
+on a relay in `HOLONS_MCP_CONNECT_RELAYS`. Until 2026-12-19 this went
+through business.holons.io (`/mcp/connect`, `/api/auth/mcp`), which the web
+app no longer serves.
 
 business.holons.io is pm2 `business-web`, started with
 `node --env-file=/root/holons-business-env/web.env`. Its build was made

@@ -56,7 +56,7 @@ function eventsHook(userIdFor) {
     },
     merge(current, r) {
       if (r.rsvp) {
-        if (r.rsvp.userId === undefined) return null;
+        if (r.rsvp.userId === undefined) r = { ...r, rsvp: { ...r.rsvp, userId: r.rsvp.pubkey } };
         const ps = Array.isArray(current.participants) ? current.participants : [];
         const has = ps.some((p) => String(p.id) === String(r.rsvp.userId));
         if (r.rsvp.status === 'accepted') return has ? null : { ...current, participants: [...ps, { id: r.rsvp.userId }] };
@@ -143,13 +143,22 @@ describe('reverse sync on the wire', () => {
     await eventually(() => seen.includes('Dinner (moved)'));
     expect(seen.filter((t) => t === 'Dinner (moved)').length).toBe(1);
 
-    // 2. member RSVP accepted → participant added; declined → removed; untrusted key → ignored.
+    // 2. member RSVP accepted → participant added; declined → removed; an
+    //    untrusted key's RSVP that doesn't name the holon → ignored; one that
+    //    does → that key takes part (going is going), and can leave again.
     const a = `31923:${getPublicKey(holonSk)}:${dTag('events', id)}`;
     await foreign({ kind: 31925, content: '', tags: [['a', a], ['d', `rsvp-${id}`], ['status', 'accepted']] }, bobSk);
     await eventually(async () => (await sphere.get(HOLON, 'events', id))?.participants?.some((p) => String(p.id) === '7'));
     expect((await sphere.get(HOLON, 'events', id)).participants.map((p) => String(p.id))).toEqual(['7']);
     await foreign({ kind: 31925, content: '', tags: [['a', a], ['status', 'accepted']] }, mallorySk);
     await wait(400);
+    expect((await sphere.get(HOLON, 'events', id)).participants.map((p) => String(p.id))).toEqual(['7']);
+    const stranger = getPublicKey(mallorySk);
+    await foreign({ kind: 31925, content: '', tags: [['a', a], ['h', HOLON], ['t', `group-${HOLON}`], ['status', 'accepted']], created_at: Math.floor(Date.now() / 1000) + 6 }, mallorySk);
+    await eventually(async () => (await sphere.get(HOLON, 'events', id))?.participants?.some((p) => p.id === stranger));
+    expect((await sphere.get(HOLON, 'events', id)).participants.map((p) => String(p.id))).toEqual(['7', stranger]);
+    await foreign({ kind: 31925, content: '', tags: [['a', a], ['h', HOLON], ['t', `group-${HOLON}`], ['status', 'declined']], created_at: Math.floor(Date.now() / 1000) + 7 }, mallorySk);
+    await eventually(async () => !(await sphere.get(HOLON, 'events', id))?.participants?.some((p) => p.id === stranger));
     expect((await sphere.get(HOLON, 'events', id)).participants.map((p) => String(p.id))).toEqual(['7']);
     await foreign({ kind: 31925, content: '', tags: [['a', a], ['status', 'declined']], created_at: Math.floor(Date.now() / 1000) + 10 }, bobSk);
     await eventually(async () => !(await sphere.get(HOLON, 'events', id))?.participants?.length);

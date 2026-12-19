@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
-// Where the signer keeps its rows. Three tables:
+// Where the signer keeps its rows. Four tables:
 //
 //   subjects  one row per user subject: pubkey + the envelope-sealed key
 //             (and the keys it rotated away from, still sealed)
+//   signins   (Holons ID) which account a sign-in opens: many sign-ins, one
+//             `account:<id>` subject. A tenant signer has none: there a
+//             sign-in IS the subject.
 //   clients   one row per authorized NIP-46 client key: whose it is, its
 //             role, a hash of its single-use connect secret, expiry, revocation
 //   audit     append-only, hash-chained: who signed what kind when (no content)
@@ -21,16 +24,29 @@ import type { SealedSecret } from './envelope.js';
 export type SubjectStatus = 'active' | 'suspended';
 
 export interface SubjectRecord {
-  /** `telegram:<id>` | `email:<addr>` | `oidc:<iss|sub>`. */
+  /** `telegram:<id>` | `email:<addr>` | `oidc:<iss|sub>`, or `account:<id>` (Holons ID). */
   subject: string;
   pubkey: string;
   sealed: SealedSecret;
-  /** `imported`: carried over from the frozen derivation (same npub). */
-  origin: 'random' | 'imported';
+  /**
+   * `imported`: carried over from the frozen derivation (same npub).
+   * `adopted`: a key the person already held and brought to their account.
+   */
+  origin: 'random' | 'imported' | 'adopted';
   status: SubjectStatus;
   createdAt: number;
   /** Keys rotated away from, newest first — still sealed, for the re-seat. */
   previous?: { pubkey: string; sealed: SealedSecret; retiredAt: number }[];
+}
+
+/** One way into an account: the sign-in a provider vouched for → the account it opens. */
+export interface SignInRecord {
+  /** `email:<addr>` | `oidc:<iss|sub>` | `telegram:<id>` … (the session `sub` spelling). */
+  signIn: string;
+  /** `account:<id>`. */
+  account: string;
+  /** Unix seconds. */
+  linkedAt: number;
 }
 
 export interface ClientGrant {
@@ -71,6 +87,10 @@ export interface SignerStore {
   getClient(clientPubkey: string): Promise<ClientGrant | null>;
   putClient(grant: ClientGrant): Promise<void>;
   listClients(subject: string): Promise<ClientGrant[]>;
+  getSignIn(signIn: string): Promise<SignInRecord | null>;
+  putSignIn(rec: SignInRecord): Promise<void>;
+  deleteSignIn(signIn: string): Promise<void>;
+  listSignIns(account: string): Promise<SignInRecord[]>;
   /** Append one audit entry (hash-chained to the previous). */
   appendAudit(entry: AuditInput): Promise<AuditEntry>;
   readAudit(opts?: { subject?: string; limit?: number }): Promise<AuditEntry[]>;
@@ -98,6 +118,7 @@ export function verifyAuditChain(entries: readonly AuditEntry[]): number {
 interface State {
   subjects: Record<string, SubjectRecord>;
   clients: Record<string, ClientGrant>;
+  signins: Record<string, SignInRecord>;
 }
 
 function core(state: State, onChange: () => void, audit: { entries: AuditEntry[]; onAppend: (e: AuditEntry) => void }): SignerStore {
@@ -127,6 +148,24 @@ function core(state: State, onChange: () => void, audit: { entries: AuditEntry[]
     async listClients(subject) {
       return Object.values(state.clients).filter((c) => c.subject === subject).map(clone);
     },
+    async getSignIn(signIn) {
+      return clone(Object.hasOwn(state.signins, signIn) ? state.signins[signIn] : null);
+    },
+    async putSignIn(rec) {
+      state.signins[rec.signIn] = clone(rec);
+      onChange();
+    },
+    async deleteSignIn(signIn) {
+      if (!Object.hasOwn(state.signins, signIn)) return;
+      delete state.signins[signIn];
+      onChange();
+    },
+    async listSignIns(account) {
+      return Object.values(state.signins)
+        .filter((s) => s.account === account)
+        .sort((a, b) => a.linkedAt - b.linkedAt || (a.signIn < b.signIn ? -1 : 1))
+        .map(clone);
+    },
     async appendAudit(input) {
       const last = audit.entries[audit.entries.length - 1];
       const prev = last ? last.hash : GENESIS;
@@ -147,7 +186,7 @@ function core(state: State, onChange: () => void, audit: { entries: AuditEntry[]
 
 /** In-memory store (tests, embedded dev). Lost on exit. */
 export function createMemoryStore(): SignerStore {
-  return core({ subjects: {}, clients: {} }, () => {}, { entries: [], onAppend: () => {} });
+  return core({ subjects: {}, clients: {}, signins: {} }, () => {}, { entries: [], onAppend: () => {} });
 }
 
 /**
@@ -161,9 +200,10 @@ export function createJsonFileStore(dir: string): SignerStore {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const state: State = existsSync(statePath)
     ? (JSON.parse(readFileSync(statePath, 'utf8')) as State)
-    : { subjects: {}, clients: {} };
+    : { subjects: {}, clients: {}, signins: {} };
   state.subjects ??= {};
   state.clients ??= {};
+  state.signins ??= {};
   const entries: AuditEntry[] = existsSync(auditPath)
     ? readFileSync(auditPath, 'utf8')
         .split('\n')

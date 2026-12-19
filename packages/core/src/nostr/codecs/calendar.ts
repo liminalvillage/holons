@@ -174,6 +174,46 @@ function retractCalendar(lens: string, holon: string, id: string, ctx: Projectio
   ];
 }
 
+/**
+ * A person's own RSVP to a quest or event of `holon`, to be signed by THEIR
+ * key: `accepted` to take part, `declined` to leave. It needs no seat in the
+ * holon — any app reading the holon folds it into the record's participants
+ * (reverse sync), the signer's key standing for them when the holon doesn't
+ * know it. Addressed to the record's NIP-52 event (31923 when it has a time,
+ * else 31922) under `ctx.holonPubkey`; one per person and record (`d`), so a
+ * later answer replaces the earlier one.
+ */
+/** What an RSVP needs of its record: which one, and whether it has a time. */
+export interface RsvpTarget {
+  id?: string | number;
+  when?: string | null;
+  date?: string | null;
+}
+
+export function calendarRsvpTemplate(
+  ctx: ProjectionCtx,
+  holon: string,
+  lens: 'quests' | 'events',
+  item: RsvpTarget,
+  going: boolean,
+): EventTemplate {
+  const id = item.id as string | number;
+  const when = item.when ?? item.date;
+  const kind = when && !isDateOnly(when) ? CALENDAR_TIME_KIND : CALENDAR_DATE_KIND;
+  const dTag = projectionDTag(lens, holon, id);
+  return {
+    kind: CALENDAR_RSVP_KIND,
+    created_at: nowOf(ctx),
+    tags: [
+      ['a', projectionAddress(kind, ctx.holonPubkey, dTag)],
+      ['d', projectionDTag('rsvp', holon, id)],
+      ['status', going ? 'accepted' : 'declined'],
+      ...commonTags(ctx, holon, 'rsvp', id),
+    ],
+    content: '',
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Reverse: external 31923/31922 edits and 31925 RSVPs → record claims.
 // ---------------------------------------------------------------------------
@@ -244,8 +284,10 @@ function mergeCalendar(current: CalendarRecord, r: Reversed<CalendarRecord>, ctx
     return has ? (removeAppreciation(quest, uid) as unknown as CalendarRecord) : null;
   }
   if (r.rsvp) {
-    const uid = r.rsvp.userId;
-    if (uid === undefined || uid === null) return null; // unknown signer — nothing to toggle
+    // A key the holon doesn't know takes part as itself (its pubkey is its
+    // id, as in a key-founded holon): going is going, no seat needed.
+    const uid = r.rsvp.userId ?? r.rsvp.pubkey;
+    if (uid === undefined || uid === null || uid === '') return null;
     const quest = current as unknown as Quest;
     const has = (Array.isArray(quest.participants) ? quest.participants : []).some((p) => p && String(p.id) === String(uid));
     if (r.rsvp.status === 'accepted') {

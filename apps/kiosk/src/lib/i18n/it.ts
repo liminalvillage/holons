@@ -670,6 +670,9 @@ export const it: Record<MessageKey, Msg> = {
   "hub.hereTitleKey": "{@g:Nuovo|Nuova} {@holon}",
   "hub.hereBodyKey":
     "Creat{@g:o|a} con la tua chiave, adesso — senza Telegram.",
+  "login.holonsId": "Continua con Holons ID",
+  "login.holonsIdHint": "Email, Google, Telegram o WhatsApp",
+  "login.holonsIdBusy": "Apertura di Holons ID…",
   "login.nostrLead": "Accedi con la tua chiave",
   "login.orOther": "oppure accedi in un altro modo",
   "login.telegramTile": "Telegram",
@@ -691,7 +694,7 @@ export const it: Record<MessageKey, Msg> = {
   "login.chatOpenSignal": "Apri Signal",
   "login.chatScan": "Oppure inquadralo con il telefono.",
   "login.chatNumber":
-    "Il numero del bot: +{number}. La pagina prosegue da sola appena arriva il messaggio. Non mandare mai un codice che ti ha dato qualcun altro.",
+    "Il numero del bot: +{number}. Il bot ti chiede conferma: rispondi SÌ, e la pagina prosegue da sola. Non mandare mai un codice che ti ha dato qualcun altro.",
   "login.chatWaiting": "In attesa del tuo messaggio…",
   "login.chatDone": "Accesso fatto. Un attimo…",
   "login.chatStarting": "Avvio…",

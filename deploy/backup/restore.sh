@@ -18,7 +18,10 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
-[ -f "${BACKUP_ENV_FILE:-/etc/holons/backup.env}" ] && . "${BACKUP_ENV_FILE:-/etc/holons/backup.env}"
+# Exported as it is read: restic takes its repository and credentials from
+# the environment.
+# shellcheck disable=SC1090
+[ -f "${BACKUP_ENV_FILE:-/etc/holons/backup.env}" ] && { set -a; . "${BACKUP_ENV_FILE:-/etc/holons/backup.env}"; set +a; }
 
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' | head -16; exit 2; }
 

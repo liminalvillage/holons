@@ -59,9 +59,11 @@ describe("buildAuthContext", () => {
   });
 
   it("follows the env's edition unless the app pins one", () => {
-    expect(build(base).policy.keyCustody).toBe("derived");
-    expect(build({ ...base, HOLONS_EDITION: "org" }).policy.keyCustody).toBe("signer");
-    expect(build({ ...base, HOLONS_EDITION: "community" }, web, { edition: "org" }).policy.keyCustody).toBe("signer");
+    expect(build(base).policy.edition).toBe("community");
+    expect(build({ ...base, HOLONS_EDITION: "org" }).policy.edition).toBe("org");
+    expect(build({ ...base, HOLONS_EDITION: "community" }, web, { edition: "org" }).policy.edition).toBe("org");
+    // Keys are derived in either edition unless KEY_CUSTODY names the signer.
+    expect(build({ ...base, HOLONS_EDITION: "org" }).policy.keyCustody).toBe("derived");
   });
 
   it("refuses signer custody on a surface that signs as members", () => {

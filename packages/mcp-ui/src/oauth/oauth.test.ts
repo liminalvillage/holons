@@ -61,6 +61,22 @@ function fakeConnector() {
   return { connector, keys, answer: () => answered.resolve(connected) };
 }
 
+/** Holons ID, as this server meets it at /token: answers what the test says, and remembers what it was sent. */
+const ID = new URL('https://id.example');
+const idSeen: Record<string, unknown>[] = [];
+let idAnswer: { status: number; body: Record<string, unknown> } = { status: 200, body: {} };
+const fakeIdFetch = (async (url: URL | string, init?: RequestInit) => {
+  expect(String(url)).toBe(new URL('/token', ID).href);
+  idSeen.push(JSON.parse(String(init?.body)));
+  return new Response(JSON.stringify(idAnswer.body), { status: idAnswer.status });
+}) as unknown as typeof fetch;
+const bunkerOn = (relay: string, secret: string) =>
+  `bunker://${signerPubkey}?relay=${encodeURIComponent(relay)}&secret=${secret}`;
+const signerAnswer = (bunker: string, extra: Record<string, unknown> = {}) => ({
+  status: 200,
+  body: { custody: 'signer', bunker, pubkey: user.pubkey, ...extra },
+});
+
 const verifier = randomBytes(32).toString('base64url');
 const challenge = createHash('sha256').update(verifier).digest('base64url');
 const REDIRECT = 'http://localhost:9999/callback';
@@ -94,7 +110,8 @@ describe('OAuth in front of /mcp', () => {
       store: new OAuthStore(),
       publicUrl: base,
       connectRelays: RELAYS,
-      webUrl: new URL('https://web.example'),
+      holonsId: { url: ID, clientId: 'mcp' },
+      fetch: fakeIdFetch,
       connector: fake.connector,
     });
     pool = new IdentityPool({
@@ -258,7 +275,16 @@ describe('OAuth in front of /mcp', () => {
     await client.close().catch(() => {});
   });
 
-  it('signs in with Holons: hands the client key to the web app and takes the bunker back', async () => {
+  /** Leave the connect page for Holons ID: the state it was given. */
+  async function toHolonsId(pageUrl: URL): Promise<URL> {
+    const res = await fetch(`${pageUrl.href}/holons`, { redirect: 'manual' });
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get('location')!);
+  }
+  const callback = (state: string, extra = 'code=c1') =>
+    fetch(at(`/oauth/connect/callback?${extra}&state=${encodeURIComponent(state)}`), { redirect: 'manual' });
+
+  it('signs in with Holons ID: PKCE there, the code exchanged here for a signer on its own client key', async () => {
     const q = new URLSearchParams({
       response_type: 'code',
       client_id: clientId,
@@ -268,33 +294,33 @@ describe('OAuth in front of /mcp', () => {
       state: 'abc',
     });
     const pageUrl = new URL((await fetch(at(`/authorize?${q}`), { redirect: 'manual' })).headers.get('location')!);
-    const toWeb = await fetch(`${pageUrl.href}/holons`, { redirect: 'manual' });
-    const web = new URL(toWeb.headers.get('location')!);
-    expect(web.origin + web.pathname).toBe('https://web.example/mcp/connect');
-    // The link carries only where to return; the web app asks /info for the rest.
-    expect([...web.searchParams.keys()]).toEqual(['return_to']);
-    const returnTo = new URL(web.searchParams.get('return_to')!);
-    expect(returnTo.href).toBe(`${pageUrl.href}/bunker`);
-    const info = await (await fetch(`${pageUrl.href}/info`)).json();
-    expect(info).toEqual({
-      clientName: 'Test Client',
-      redirectHost: 'localhost:9999',
-      clientPubkey: remoteSignerFromSecretKey(fake.keys.nostrconnect!).pubkey,
-    });
+    const page = await (await fetch(pageUrl)).text();
+    expect(page).toContain('Sign in with Holons ID');
+    const id = await toHolonsId(pageUrl);
+    expect(id.origin + id.pathname).toBe(`${ID.origin}/authorize`);
+    expect(id.searchParams.get('client_id')).toBe('mcp');
+    expect(id.searchParams.get('redirect_uri')).toBe(at('/oauth/connect/callback').href);
+    expect(id.searchParams.get('response_type')).toBe('code');
+    expect(id.searchParams.get('code_challenge_method')).toBe('S256');
 
-    const bunker = `bunker://${signerPubkey}?relay=wss%3A%2F%2Frelay.example&secret=once`;
-    returnTo.searchParams.set('bunker', bunker);
-    // The tenant signer's authorization ends in two minutes: so must the grant.
-    returnTo.searchParams.set('expires_at', String(Math.floor(Date.now() / 1000) + 120));
-    const back = await fetch(returnTo, { redirect: 'manual' });
+    const bunker = bunkerOn('wss://relay.example', 'once');
+    // The signer's authorization ends in two minutes: so must the grant.
+    idAnswer = signerAnswer(bunker, { expires_at: Math.floor(Date.now() / 1000) + 120 });
+    idSeen.length = 0;
+    const back = await callback(id.searchParams.get('state')!);
     expect(back.status).toBe(302);
     const code = new URL(back.headers.get('location')!);
     expect(code.searchParams.get('state')).toBe('abc');
     expect(code.searchParams.get('code')).toBeTruthy();
+    // Server to server: the verifier behind the challenge, and the client key held here.
+    const sent = idSeen[0]!;
+    expect(sent).toMatchObject({ client_id: 'mcp', redirect_uri: at('/oauth/connect/callback').href, code: 'c1' });
+    expect(createHash('sha256').update(String(sent.code_verifier)).digest('base64url')).toBe(id.searchParams.get('code_challenge'));
+    expect(sent.client_pubkey).toBe(remoteSignerFromSecretKey(fake.keys.nostrconnect!).pubkey);
     expect(fake.keys.bunkerUrl).toBe(bunker);
     expect(Buffer.from(fake.keys.bunker!).equals(Buffer.from(fake.keys.nostrconnect!))).toBe(true);
-    // Done: /info no longer answers, and a second bunker attempt is refused.
-    expect((await fetch(`${pageUrl.href}/info`)).status).toBe(404);
+    // Done: the same return again only finds the finished sign-in.
+    expect((await callback(id.searchParams.get('state')!)).status).toBe(302);
     const t = await (
       await fetch(at('/token'), {
         method: 'POST',
@@ -311,19 +337,42 @@ describe('OAuth in front of /mcp', () => {
     return new URL((await fetch(at(`/authorize?${q}`), { redirect: 'manual' })).headers.get('location')!);
   }
 
-  it('takes one bunker attempt per sign-in, only on its own relays', async () => {
-    const pageUrl = await startSignIn();
-    const elsewhere = `bunker://${signerPubkey}?relay=ws%3A%2F%2F10.0.0.1%3A7777&secret=x`;
-    const r1 = await fetch(`${pageUrl.href}/bunker?bunker=${encodeURIComponent(elsewhere)}`, { redirect: 'manual' });
+  it('takes one return per sign-in, with a signer only on its own relays', async () => {
+    const state = (await toHolonsId(await startSignIn())).searchParams.get('state')!;
+    idAnswer = signerAnswer(bunkerOn('ws://10.0.0.1:7777', 'x'));
+    const r1 = await callback(state);
     expect(r1.status).toBe(400);
     expect(await r1.text()).toContain('relay this server does not use');
-    const ok = `bunker://${signerPubkey}?relay=wss%3A%2F%2Frelay.example&secret=y`;
-    const r2 = await fetch(`${pageUrl.href}/bunker?bunker=${encodeURIComponent(ok)}`, { redirect: 'manual' });
-    expect(r2.status).toBe(409);
+    idAnswer = signerAnswer(bunkerOn('wss://relay.example', 'y'));
+    expect((await callback(state)).status).toBe(409);
+  });
+
+  it('knows only the states it sent, and says so when Holons ID refused', async () => {
+    expect((await callback('never-sent')).status).toBe(404);
+    const state = (await toHolonsId(await startSignIn())).searchParams.get('state')!;
+    const res = await callback(state, 'error=access_denied');
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('did not sign you in');
+  });
+
+  it('refuses a refusal or a malformed answer at /token', async () => {
+    const state = (await toHolonsId(await startSignIn())).searchParams.get('state')!;
+    idAnswer = { status: 400, body: { error: 'invalid_grant' } };
+    const res = await callback(state);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('did not connect a signer');
+  });
+
+  it('refuses a signer that answers for another key than Holons ID named', async () => {
+    const state = (await toHolonsId(await startSignIn())).searchParams.get('state')!;
+    idAnswer = signerAnswer(bunkerOn('wss://relay.example', 'w'), { pubkey: signerPubkey });
+    const res = await callback(state);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('another key');
   });
 
   it('refuses a signer that cannot prove the key it claims', async () => {
-    const pageUrl = await startSignIn();
+    const state = (await toHolonsId(await startSignIn())).searchParams.get('state')!;
     const liar = remoteSignerFromSecretKey(randomBytes(32));
     const original = fake.connector.bunker;
     fake.connector.bunker = async () => ({
@@ -333,8 +382,8 @@ describe('OAuth in front of /mcp', () => {
       close: async () => {},
     });
     try {
-      const ok = `bunker://${signerPubkey}?relay=wss%3A%2F%2Frelay.example&secret=z`;
-      const res = await fetch(`${pageUrl.href}/bunker?bunker=${encodeURIComponent(ok)}`, { redirect: 'manual' });
+      idAnswer = signerAnswer(bunkerOn('wss://relay.example', 'z'));
+      const res = await callback(state);
       expect(res.status).toBe(400);
       expect(await res.text()).toContain('prove');
     } finally {

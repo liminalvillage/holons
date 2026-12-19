@@ -3,12 +3,12 @@
 //
 // POST /api/auth/key — mint a session for a key-based identity.
 //
-// The browser already holds a Nostr key (from a passkey, an imported nsec, or
-// an Ethereum wallet signature). It proves ownership with a NIP-98 event
-// bound to this URL; we verify the signature + freshness and set the same
-// session cookie a Telegram login gets, with a `nostr:<pubkey>` subject.
-// Stateless: no challenge store, no user table. Refused when the deployment
-// policy is custodial-only (business edition) or disables that method.
+// The browser already holds a Nostr key: the one Holons ID handed over, a
+// passkey's, or the person's own. It proves ownership with a NIP-98 event
+// bound to this URL; we verify the signature + freshness and set the session
+// cookie, with a `nostr:<pubkey>` subject. This is the only way a session
+// starts here. Stateless: no challenge store, no user table. Refused when
+// the deployment policy disables that method.
 
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
@@ -22,7 +22,7 @@ import {
 import { authContext } from "$lib/server/auth/context";
 import { isNativeOrigin } from "@holons/auth-server";
 
-const PROVIDERS: KeyProvider[] = ["passkey", "nostr", "ethereum"];
+const PROVIDERS: KeyProvider[] = ["passkey", "nostr"];
 
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
   const ctx = authContext();

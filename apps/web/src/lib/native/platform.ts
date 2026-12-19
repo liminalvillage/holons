@@ -7,18 +7,18 @@
 //  - Status bar: drawn over the page (capacitor.config.ts) in light text on
 //    the dashboard's dark chrome; the page is padded clear of the notch and
 //    the home indicator with env(safe-area-inset-*) (`html.native`).
-//  - Deep links: `it.rigenerativa.holons://auth/callback` finishes a login
-//    (login.ts); any other `…://<path>` opens that page. Universal / App
-//    Links on the deploy (https://business.holons.io/…, see
-//    routes/.well-known): `/auth/app#magic=…` is an emailed sign-in link,
-//    handed to Splash through the fragment; any other path opens that page.
+//  - Deep links: `it.rigenerativa.holons://<path>` opens that page, and so
+//    does a Universal / App Link on the deploy (https://business.holons.io/…,
+//    see routes/.well-known). The app signs in with a key for now; Holons ID
+//    comes to it with a verified return address (as in KronOS).
 //  - Android Back: back through the history, else put the app aside.
 //  - Keyboard: the webview resizes natively; `html.keyboard-open` while typing.
 
 import { goto } from "$app/navigation";
-import { NATIVE_MAGIC_PATH } from "@holons/core/auth";
 import { API_BASE, isNative } from "./api";
-import { APP_SCHEME, completeLogin, isLoginCallback } from "./login";
+
+/** The app's own URL scheme (its bundle id). */
+const APP_SCHEME = "it.rigenerativa.holons";
 
 const SAFE_AREA_CSS = `
 html.native body {
@@ -50,14 +50,8 @@ export async function startNative(): Promise<() => void> {
   void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
 
   const onUrl = (url: string) => {
-    if (isLoginCallback(url)) return void completeLogin(url);
     if (API_BASE && url.startsWith(`${API_BASE}/`)) {
       const u = new URL(url);
-      if (u.pathname.startsWith(NATIVE_MAGIC_PATH)) {
-        // Splash shows "Finish signing in" for it (it listens for the hash).
-        if (/^#magic=[\w.-]+$/.test(u.hash)) location.hash = u.hash;
-        return;
-      }
       void goto(u.pathname + u.search + u.hash);
       return;
     }

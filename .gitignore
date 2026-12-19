@@ -61,6 +61,9 @@ docs/api/*
 
 # Local Business edition state (dev secrets, signer store) — scripts/dev-business.mjs
 .business-dev/
+# Local Holons ID state (scripts/dev-id.mjs): dev secrets and the dev vault.
+# A second copy keeps its own folder (ID_STATE_DIR=.id-dev-<name>).
+.id-dev*/
 
 # Store videos are regenerated from store/source (see store/README.md).
 apps/kiosk/store/video/

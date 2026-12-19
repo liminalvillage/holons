@@ -18,6 +18,18 @@ import { nameParts, realName, userName, type NameOptions, type NameParts, type N
 
 export { nameParts, realName, userName, type NameOptions, type NameParts, type NameRecord };
 
+export {
+  DID_NOSTR_PREFIX,
+  didOf,
+  pubkeyOfDid,
+  publicKeyMultibaseOf,
+  didDocument,
+  didDocumentPath,
+  pubkeyOfDidDocumentFile,
+  type DidDocument,
+  type DidService,
+} from './did.js';
+
 /**
  * id → real name from quest participants and initiators. Only ids carrying an
  * actual first/last name are included, so this never downgrades a better name

@@ -1,0 +1,18 @@
+# Appended to /var/snap/caddy/common/Caddyfile on the relay droplet
+# (provision.sh does it, then reloads and re-adapts caddy.json).
+id.holons.io {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3200 {
+        header_up X-Real-IP {remote_host}
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+    }
+    log {
+        output file /var/snap/caddy/common/id-holons.io.log
+        format json
+    }
+}

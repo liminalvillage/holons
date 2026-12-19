@@ -7,7 +7,7 @@
 // The secret itself lives in nostrStore (as it always has); this store only
 // remembers provider + label so a reload can restore a key-based session
 // without any network round-trip, and so menus can say "Passkey" or
-// "0x12…abcd" instead of a bare npub.
+// a name instead of a bare npub.
 
 import { apiFetch, apiUrl, isNative, setNativeSession } from "$lib/native/api";
 import { writable, derived, get } from "svelte/store";
@@ -16,22 +16,9 @@ import type { AuthIdentity, AuthProvider } from "@holons/core/auth";
 
 import { signAuthEvent } from "@holons/core/auth";
 import { nostrStore } from "./nostr";
-import { remoteSignerStore } from "./remoteSigner";
-import {
-  connectSessionSigner,
-  forgetSessionClient,
-  sessionClientPubkey,
-} from "$lib/auth/remoteSigner";
 import type { ProviderLogin } from "$lib/auth/types";
 
 const STORAGE_KEY = "holons_auth";
-
-/** Providers whose key the server holds: restored via the session cookie. */
-const CUSTODIAL: ReadonlySet<AuthProvider> = new Set([
-  "telegram",
-  "email",
-  "oidc",
-]);
 
 export interface AuthState {
   provider: AuthProvider | null;
@@ -105,50 +92,24 @@ function createAuthStore() {
       await mintServerSession(login);
     },
 
-    /** Record that a Telegram session is active (key handled by telegramStore). */
-    markTelegram(identity: AuthIdentity) {
-      const state = { provider: "telegram" as const, identity };
-      store.set(state);
-      persist(state);
-    },
-
     /**
-     * Adopt an email / OIDC session the server restored: its custodial key
-     * goes to nostrStore, exactly like Telegram's.
-     */
-    adoptCustodial(identity: AuthIdentity, privateKey: string) {
-      nostrStore.setSessionKey(privateKey);
-      const state = { provider: identity.provider, identity };
-      store.set(state);
-      persist(state);
-    },
-
-    /**
-     * Adopt a session whose key the tenant NIP-46 signer holds (org
-     * edition): connect this tab's client key; no secret reaches the browser.
-     */
-    async adoptRemote(identity: AuthIdentity): Promise<void> {
-      const signer = await connectSessionSigner(identity.pubkey);
-      remoteSignerStore.set(signer);
-      nostrStore.setSessionPubkey(identity.pubkey);
-      const state = { provider: identity.provider, identity };
-      store.set(state);
-      persist(state);
-    },
-
-    /**
-     * Restore a key-based session from local state alone. Returns the identity
-     * when the persisted provider is key-based AND nostrStore holds the
-     * matching key; otherwise null (Telegram restores via the cookie).
+     * Restore a session from local state alone. Returns the identity when
+     * nostrStore holds the key it names; otherwise null (sign in again).
      */
     restore(): AuthIdentity | null {
       const saved = readPersisted();
-      if (!saved.identity || !saved.provider || CUSTODIAL.has(saved.provider))
-        return null;
+      if (!saved.identity || !saved.provider) return null;
       const key = nostrStore.getState();
       if (!key.privateKey || key.publicKey !== saved.identity.pubkey)
         return null;
       store.set(saved);
+      // The key is here for good, the server's session is not (Business
+      // sessions are short): start a fresh one in the background.
+      void mintServerSession({
+        privateKey: key.privateKey,
+        publicKey: key.publicKey,
+        identity: saved.identity,
+      });
       return saved.identity;
     },
 
@@ -159,27 +120,15 @@ function createAuthStore() {
      */
     async logout(opts: { everywhere?: boolean } = {}): Promise<void> {
       if (!browser) return;
-      // Signer custody: name this tab's client key so the signer revokes it.
-      const client = sessionClientPubkey();
-      const q = new URLSearchParams();
-      if (opts.everywhere) q.set("scope", "all");
-      if (client) q.set("client", client);
       try {
         await apiFetch(
-          `/api/auth/session${q.toString() ? `?${q.toString()}` : ""}`,
+          `/api/auth/session${opts.everywhere ? "?scope=all" : ""}`,
           { method: "DELETE" },
         );
         await setNativeSession(null);
       } catch {
         /* best effort */
       }
-      try {
-        await get(remoteSignerStore)?.close?.();
-      } catch {
-        /* already closed */
-      }
-      remoteSignerStore.set(null);
-      forgetSessionClient();
       nostrStore.clearKey();
       persist({ provider: null, identity: null });
       store.set({ provider: null, identity: null });

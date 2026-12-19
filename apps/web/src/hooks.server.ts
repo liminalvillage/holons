@@ -80,14 +80,6 @@ export const handle: Handle = async ({ event, resolve }) => {
     if (blocked) return withCors(blocked, cors);
     return withCors(await resolve(event), cors);
   }
-  if (path.startsWith("/mcp/")) {
-    // Consent pages (/mcp/connect): never inside another site's frame, on
-    // any host (netlify.toml covers Netlify; this covers adapter-node).
-    return withHeaders(await resolve(event), {
-      "X-Frame-Options": "DENY",
-      "Content-Security-Policy": "frame-ancestors 'none'",
-    });
-  }
   return resolve(event);
 };
 

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 //
 // Which ways of signing in this kiosk offers. `VITE_KIOSK_LOGIN` lists them
-// (comma- or space-separated: telegram, nostr, ethereum, whatsapp, signal);
+// (comma- or space-separated: holons-id, telegram, nostr, ethereum, whatsapp,
+// signal);
 // unset, empty or nonsense means all of them. WhatsApp and Signal show only
 // where the server also offers them (a bot number, GET /api/auth/chat). `VITE_KIOSK_LOGIN=telegram` is the switch for a
 // hub that wants Telegram logins only — backward compatible because the
@@ -10,6 +11,7 @@
 // linked wherever their chat is (see src/routes/api/auth/session).
 
 export type LoginProvider =
+  | "holons-id"
   | "telegram"
   | "nostr"
   | "ethereum"
@@ -17,6 +19,8 @@ export type LoginProvider =
   | "signal";
 
 export const ALL_LOGIN_PROVIDERS: readonly LoginProvider[] = [
+  // Shown where the build names a service (VITE_HOLONS_ID_URL).
+  "holons-id",
   "nostr",
   "telegram",
   "ethereum",

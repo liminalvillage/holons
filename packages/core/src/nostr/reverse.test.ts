@@ -97,10 +97,10 @@ describe('calendar reverse', () => {
     const decline = quests.parse!(ev(CALENDAR_RSVP_KIND, [['a', a], ['status', 'declined']], '', ALICE), ctx)!;
     expect(quests.merge!(record, decline, ctx)!.participants).toEqual([]);
     expect(quests.merge!({ ...record, participants: [] }, decline, ctx)).toBeNull();
-    // unknown signer → nothing to toggle; bad status → not a claim
+    // a key the holon doesn't know takes part as itself; bad status → not a claim
     const stranger = quests.parse!(ev(CALENDAR_RSVP_KIND, [['a', a], ['status', 'accepted']], '', 'd'.repeat(64)), ctx)!;
     expect(stranger.rsvp!.userId).toBeUndefined();
-    expect(quests.merge!(record, stranger, ctx)).toBeNull();
+    expect(quests.merge!(record, stranger, ctx)!.participants).toEqual([{ id: 42, first_name: 'A' }, { id: 'd'.repeat(64) }]);
     expect(quests.parse!(ev(CALENDAR_RSVP_KIND, [['a', a], ['status', 'tentative']]), ctx)).toBeNull();
   });
   it('routes 30402 edits of need quests through the classified codec', () => {

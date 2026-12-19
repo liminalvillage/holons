@@ -71,6 +71,23 @@ describe("session round-trip", () => {
     expect(read?.claims.jti).toBeTruthy();
   });
 
+  it("carries the address an OIDC sign-in proved, apart from the one its provider reports", async () => {
+    const c = ctx();
+    const proved: SessionIdentity = {
+      ...oidc,
+      vouchedEmail: " Ann@Example.org ",
+    } as SessionIdentity;
+    const read = await readSession((await mintSession(proved, c)).token, c);
+    expect(read?.identity).toMatchObject({
+      vouchedEmail: "ann@example.org",
+      profile: { email: "ann@acme.coop" },
+    });
+    // Not an address: dropped, never passed on as proof.
+    const junk = { ...oidc, vouchedEmail: "not an address" } as SessionIdentity;
+    const readJunk = await readSession((await mintSession(junk, c)).token, c);
+    expect(readJunk?.identity).not.toHaveProperty("vouchedEmail");
+  });
+
   it("uses distinct subjects per provider", () => {
     expect(sessionSubject(tg)).toBe("telegram:42");
     expect(sessionSubject(email)).toBe("email:ann@acme.coop");

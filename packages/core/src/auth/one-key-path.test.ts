@@ -26,6 +26,7 @@ const SECRET_READERS = new Set([
   'packages/signer/src/config.ts', // SIGNER_LAZY_IMPORT, the same migration
   'scripts/check-custody-parity.mjs', // compares the custody path with the old derivation
   'scripts/dev-business.mjs', // removes the secret from a signer-mode dev env
+  'scripts/dev-id.mjs', // the same, for the local Holons ID
 ]);
 
 /** May call the secret-taking derivation functions. */

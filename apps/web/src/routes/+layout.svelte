@@ -295,7 +295,7 @@
 			const currentPath = $page.url.pathname;
 			const pathParts = currentPath.split('/').filter(Boolean);
 			const holonIdInUrl = pathParts.length > 0 &&
-				!['federated', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
+				!['federated', 'qr', 'demo', 'badges-demo', 'mcp', 'apps'].includes(pathParts[0])
 				? pathParts[0]
 				: null;
 
@@ -328,7 +328,7 @@
 			const currentPath = $page.url.pathname;
 			const pathParts = currentPath.split('/').filter(Boolean);
 			const holonIdInUrl = pathParts.length > 0 &&
-				!['federated', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
+				!['federated', 'qr', 'demo', 'badges-demo', 'mcp', 'apps'].includes(pathParts[0])
 				? pathParts[0]
 				: null;
 
@@ -366,7 +366,7 @@
 		const currentPath = $page.url.pathname;
 		const pathParts = currentPath.split('/').filter(Boolean);
 		const holonIdInUrl = pathParts.length > 0 &&
-			!['federated', 'qr', 'demo', 'badges-demo'].includes(pathParts[0])
+			!['federated', 'qr', 'demo', 'badges-demo', 'mcp', 'apps'].includes(pathParts[0])
 			? pathParts[0]
 			: null;
 

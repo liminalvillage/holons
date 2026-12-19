@@ -10,7 +10,7 @@
 export * from './types.js';
 export * from './tags.js';
 export * from './projections.js';
-export { calendarCodec, CALENDAR_TIME_KIND, CALENDAR_DATE_KIND, CALENDAR_RSVP_KIND, type CalendarRecord } from './codecs/calendar.js';
+export { calendarCodec, calendarRsvpTemplate, CALENDAR_TIME_KIND, CALENDAR_DATE_KIND, CALENDAR_RSVP_KIND, type CalendarRecord, type RsvpTarget } from './codecs/calendar.js';
 export { classifiedCodec, classifiedStatus, CLASSIFIED_KIND, type ClassifiedRecord } from './codecs/classified.js';
 export { profileCodec, profileContent, profileOver, PROFILE_FIELDS, PROFILE_KIND, type UserRecord } from './codecs/profile.js';
 export { setCodec, SET_KIND, type SetRecord } from './codecs/sets.js';

@@ -7,18 +7,14 @@
 // The client then restores through /api/auth/session as after any login.
 
 import { json } from "@sveltejs/kit";
-import { env } from "$env/dynamic/private";
 import { chatSignInStatus, isNativeOrigin } from "@holons/auth-server";
-import type { HoloSphere } from "holosphere";
 import type { RequestHandler } from "./$types";
-import { deployedHolosphere } from "$lib/server/front";
+import { chatLoginLimits, chatLoginReader } from "$lib/server/chatLogin";
 import {
   authContext,
   setSessionCookie,
   type KioskIdentity,
 } from "$lib/server/telegramAuth";
-
-let reader: HoloSphere | null = null;
 
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
   let body: { ticket?: unknown };
@@ -27,11 +23,10 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
   } catch {
     return json({ error: "Expected a JSON body" }, { status: 400 });
   }
-  reader ??= deployedHolosphere(env);
-  const hs = reader;
   const out = await chatSignInStatus(authContext(), {
     ticket: body.ticket,
-    reader: { get: (holon, lens, key) => hs.get(holon, lens, key) },
+    reader: chatLoginReader(),
+    limits: chatLoginLimits,
   });
   if (!out.ok) return json({ error: out.error }, { status: out.status });
   if (out.state === "pending")
