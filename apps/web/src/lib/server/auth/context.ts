@@ -8,9 +8,10 @@
 //
 //   - the edition is pinned to org (the dashboard IS the Business edition),
 //   - the session realm (./session.ts),
-//   - the mail transport for magic links:
-//     SMTP_HOST | EMAIL_WEBHOOK_URL (EMAIL_TRANSPORT=console in dev) → ./email.ts
 //   - KMS SDK clients a deployment registers at startup.
+//
+// Nobody signs in here but by key (Holons ID, passkey, own key): the custody
+// left here derives only the server's own keys (premium billing).
 //
 // Lives under $lib/server, so it is never bundled into the client.
 
@@ -26,7 +27,6 @@ import type {
   SessionRevocationStore,
 } from "@holons/core/auth";
 import { EDITION } from "$lib/editionEnv";
-import { emailTransportFromEnv } from "./email";
 import { SESSION_REALM } from "./session";
 
 export { custodyReady, publicConfigOf } from "@holons/auth-server";
@@ -55,13 +55,31 @@ export function buildAuthContext(
     clients?: CustodyClients;
   },
 ): AuthContext {
-  return buildSharedAuthContext(raw, {
+  return buildSharedAuthContext(keyMethodsOnly(raw), {
     realm: SESSION_REALM,
     edition: EDITION,
     store: opts.store,
     clients: opts.clients,
-    email: emailTransportFromEnv(raw, { production: opts.production }),
   });
+}
+
+/** The ways in this server has routes for: a key proof (`/api/auth/key`). */
+const KEY_METHODS = ["passkey", "nostr"];
+
+/**
+ * Whatever AUTH_METHODS lists, only key sign-in exists here: email, OIDC,
+ * Telegram and the chat apps are Holons ID's. A list narrows the two.
+ */
+function keyMethodsOnly(raw: EnvLike): EnvLike {
+  const listed = String(raw.AUTH_METHODS ?? "")
+    .split(/[\s,]+/)
+    .map((m) => m.trim().toLowerCase())
+    .filter(Boolean);
+  const keep = listed.length
+    ? KEY_METHODS.filter((m) => listed.includes(m))
+    : KEY_METHODS;
+  // An empty list would mean "the defaults": name none of them instead.
+  return { ...raw, AUTH_METHODS: keep.length ? keep.join(",") : "-" };
 }
 
 let store: SessionRevocationStore | null = null;

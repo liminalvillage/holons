@@ -48,7 +48,7 @@ export interface AuthPolicy {
    * Where custodial keys live:
    *  - `derived` (community default): the web server derives the key with
    *    its KeyCustody and hands it to the browser;
-   *  - `signer` (org default): the tenant NIP-46 signer holds it; the
+   *  - `signer`: a NIP-46 signer holds it (Holons ID's vault); the
    *    browser gets a client key the signer authorized, never the user key.
    */
   keyCustody: KeyCustodyMode;
@@ -92,7 +92,9 @@ export function resolveAuthPolicy(input: AuthPolicyInput = {}): AuthPolicy {
     custodialOnly,
     allowKeyExport: input.allowKeyExport ?? !custodialOnly,
     emailDomains: (input.emailDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean),
-    keyCustody: input.keyCustody ?? (org ? 'signer' : 'derived'),
+    // Keys are the person's (Holons ID hands them to the device); a server
+    // derives only its own. Holons ID pins `signer` for its vault.
+    keyCustody: input.keyCustody ?? 'derived',
     session: {
       idleTtlS: positive(input.session?.idleTtlS) ?? base.idleTtlS,
       absoluteTtlS: nonNegative(input.session?.absoluteTtlS) ?? base.absoluteTtlS,
@@ -129,7 +131,7 @@ function num(v: string | undefined): number | undefined {
  *   KEY_CUSTODY             signer → keys live in the tenant NIP-46 signer;
  *                           env | aws-kms | gcp-kms → derived here by that
  *                           adapter (custodyFromEnv). Unset → edition default
- *                           (org: signer, community: env).
+ *                           (default: derived, env).
  */
 export function authPolicyFromEnv(env: EnvLike): AuthPolicy {
   const edition = parseEdition((env.HOLONS_EDITION || env.VITE_HOLONS_EDITION || '').trim().toLowerCase());

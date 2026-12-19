@@ -6,9 +6,8 @@
 // policy; this store only lets the UI render it (which sign-in buttons, whether
 // "Export key" / "Switch identity" exist).
 //
-// Until the config arrives the UI assumes the org (Business) edition's strict
-// policy — the web app is always that edition — so a key-export button never
-// flashes up.
+// Until the config arrives the UI offers no key option and no key export, so
+// neither flashes up on a server that turned them off.
 
 import { apiFetch } from "$lib/native/api";
 import { derived, get, writable } from "svelte/store";

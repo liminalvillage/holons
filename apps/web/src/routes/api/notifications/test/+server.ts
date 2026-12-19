@@ -26,13 +26,10 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
     cookies.get(SESSION_COOKIE),
     authContext().session,
   );
-  if (!identity) return json({ error: "not signed in" }, { status: 401 });
-  const who =
-    identity.kind === "telegram"
-      ? String(identity.profile.id)
-      : identity.kind === "custodial"
-        ? identity.subject
-        : identity.pubkey;
+  // Every session here is a key's (see /api/auth/session).
+  if (identity?.kind !== "key")
+    return json({ error: "not signed in" }, { status: 401 });
+  const who = identity.pubkey;
 
   const body = (await request.json().catch(() => ({}))) as { email?: unknown };
   if (!isValidEmail(body.email)) {

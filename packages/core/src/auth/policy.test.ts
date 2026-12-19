@@ -41,7 +41,7 @@ describe('org (business) edition', () => {
     expect(p.custodialOnly).toBe(false);
     expect(p.allowKeyExport).toBe(true);
     expect(p.session).toEqual(BUSINESS_SESSION_POLICY);
-    expect(p.keyCustody).toBe('signer');
+    expect(p.keyCustody).toBe('derived');
     expect(isMethodAllowed(p, 'nostr')).toBe(true);
     expect(isMethodAllowed(p, 'passkey')).toBe(true);
     expect(isMethodAllowed(p, 'telegram')).toBe(false);
@@ -76,15 +76,15 @@ describe('org (business) edition', () => {
 });
 
 describe('key custody mode', () => {
-  it('org keys live in the NIP-46 signer unless a deployment opts back into derivation', () => {
-    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org' }).keyCustody).toBe('signer');
+  it('derives in every edition; only a signer that asks for it (Holons ID) keeps keys', () => {
+    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org' }).keyCustody).toBe('derived');
     expect(authPolicyFromEnv({}).keyCustody).toBe('derived');
     // KEY_CUSTODY is the one switch: an adapter name derives here, `signer` doesn't.
     for (const k of ['env', 'aws-kms', 'gcp-kms'])
       expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', KEY_CUSTODY: k }).keyCustody).toBe('derived');
     expect(authPolicyFromEnv({ KEY_CUSTODY: 'signer' }).keyCustody).toBe('signer');
     // The retired AUTH_KEY_CUSTODY is not read.
-    expect(authPolicyFromEnv({ HOLONS_EDITION: 'org', AUTH_KEY_CUSTODY: 'derived' }).keyCustody).toBe('signer');
+    expect(authPolicyFromEnv({ AUTH_KEY_CUSTODY: 'signer' }).keyCustody).toBe('derived');
   });
 });
 
