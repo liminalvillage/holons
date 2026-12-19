@@ -609,9 +609,7 @@
       // the length drawn.
       const ends = s.moved
         ? toStoredInstant(
-            new Date(
-              atMinute(s.day, s.min).getTime() + s.durMin * 60000,
-            ),
+            new Date(atMinute(s.day, s.min).getTime() + s.durMin * 60000),
           )
         : undefined;
       void createAt(s.day, s.min, ends);
@@ -632,7 +630,10 @@
   }
 
   function fmtMin(min: number): string {
-    return atMinute("2000-01-01", min).toLocaleTimeString($locale, { hour: "2-digit", minute: "2-digit" });
+    return atMinute("2000-01-01", min).toLocaleTimeString($locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   }
 
   function fmtDur(min: number): string {
@@ -665,10 +666,7 @@
       type: "event",
     });
     draft.id = newId();
-    draft.when =
-      min != null
-        ? toStoredInstant(atMinute(day, min))
-        : day;
+    draft.when = min != null ? toStoredInstant(atMinute(day, min)) : day;
     if (ends) draft.ends = ends;
     editOnOpen.set(true); // open straight in edit mode
     selection.set({ kind: "task", quest: draft, isNew: true });

@@ -400,7 +400,7 @@ export class HolonsOAuthProvider implements OAuthServerProvider {
             redirect_uri: this.callbackUrl(),
             code,
             code_verifier: p.idVerifier,
-            client_pubkey: publicKeyOf(p.clientSecretKey),
+            client_pubkey: pubkeyOf(p.clientSecretKey),
           }),
         }),
         SIGNER_TIMEOUT_MS,

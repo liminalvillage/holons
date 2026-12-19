@@ -48,8 +48,7 @@ export type DropSlot = number | null | "allDay";
  */
 export function dropWhen(q: Quest, day: string, min: DropSlot): string {
   if (min === "allDay") return day;
-  if (min != null)
-    return toStoredInstant(atMinute(day, min));
+  if (min != null) return toStoredInstant(atMinute(day, min));
   if (q.when && /T\d\d:/.test(String(q.when))) {
     const old = parseInstant(String(q.when));
     if (old)
