@@ -7,6 +7,14 @@
   import { createEdgeScroll } from "$lib/edgescroll";
   import { createMoment, type DayWindow } from "$lib/calendarcreate";
   import {
+    dropTiming,
+    isoDay,
+    localDateTime,
+    resizeTiming,
+    sameTiming,
+    writeQuest,
+  } from "$lib/schedule";
+  import {
     events as questEvents,
     backlog,
     now,
@@ -29,15 +37,12 @@
   }
   import { isLoggedIn, loginOpen, currentUser } from "$lib/auth";
   import { setCalendarView, type CalendarMode } from "$lib/config";
-  import { getWriter } from "$lib/holosphere";
   import { t, locale, type MessageKey } from "$lib/i18n";
   import {
     createTask,
     isQuestCompleted,
     localDayNumber,
-    moveOccurrence,
     setQuestFrequency,
-    shiftSchedule,
     type Quest,
   } from "@holons/core/tasks";
   import { toStoredInstant } from "@holons/core/datetime";
@@ -46,7 +51,6 @@
     noteColor,
     noteTilt,
     parseWhen,
-    sourceRef,
     type CalendarEvent,
     holoSeed,
   } from "$lib/data";
@@ -104,41 +108,15 @@
   // original), the UI-only provenance tags are stripped, and any denial or
   // error surfaces as an on-screen notice — a wall display has no console, so
   // a silent failure is indistinguishable from a dead app.
-  async function saveQuest(q: Quest, updated: Quest, verbKey: MessageKey) {
-    const hid = get(holonId);
-    if (!hid) return;
-    // A hologram card is written at its LOCAL path with the `_hologram`
-    // envelope intact: HoloSphere both redirects the write to the source holon
-    // AND refreshes the local pointer, so this board re-resolves and updates
-    // live. Pre-routing it to the owner would skip that pointer refresh — the
-    // move would only show up after a reload. A federation-envelope card has
-    // no local record to refresh, so its write IS routed to the owner holon
-    // explicitly; its live update arrives through the partner-lens
-    // subscription instead.
-    const isHologramCard = !!(q as { _hologram?: { isHologram?: boolean } })
-      ._hologram?.isHologram;
-    const ref = isHologramCard
-      ? undefined
-      : sourceRef(q, String(q.id ?? q.title));
-    const writer = await getWriter(ref?.holon ?? hid, (m) =>
-      showNotice($t("cal.actionFailed", { verb: $t(verbKey), reason: m })),
-    );
-    const clean: Record<string, unknown> = { ...updated };
-    if (ref) clean.id = ref.key;
-    delete clean._holon;
-    delete clean._federation;
-    try {
-      await writer.put("quests", clean);
-    } catch (err) {
-      console.error(`[kiosk] calendar ${verbKey} failed`, err);
+  function saveQuest(q: Quest, updated: Quest, verbKey: MessageKey) {
+    return writeQuest(q, updated, (reason) =>
       showNotice(
         $t("cal.actionFailed", {
           verb: $t(verbKey),
-          reason:
-            err instanceof Error ? err.message : $t("clipboard.writeFailed"),
+          reason: reason ?? $t("clipboard.writeFailed"),
         }),
-      );
-    }
+      ),
+    );
   }
 
   function open(ev: CalendarEvent) {
@@ -237,17 +215,6 @@
   function pad2(n: number): string {
     return String(n).padStart(2, "0");
   }
-  function isoDay(d: Date): string {
-    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-  }
-  // Build a local Date from a "YYYY-MM-DD" day + hours/minutes (used when a drag
-  // or create picks a wall-clock slot). The store is always UTC, so callers pass
-  // the result through `toStoredInstant` to serialize it as a UTC instant.
-  function localDateTime(day: string, h: number, m: number): Date {
-    const [y, mo, d] = day.split("-").map(Number);
-    return new Date(y, (mo ?? 1) - 1, d ?? 1, h, m);
-  }
-
   // Which day — and, over the hour timeline, which 15-minute slot — is under
   // the pointer right now.
   function computeDrop(x: number, y: number) {
@@ -436,20 +403,6 @@
     }
   }
 
-  /** Whether a planned timing leaves the card's schedule as it is (same
-   *  instants, whatever spelling the stored value uses). */
-  function sameTiming(q: Quest, timing: Partial<Quest>): boolean {
-    return Object.entries(timing).every(([k, v]) => {
-      const was = (q as Record<string, unknown>)[k];
-      if (was === v || ((was ?? "") === "" && (v ?? "") === "")) return true;
-      if (typeof was !== "string" || typeof v !== "string") return false;
-      if (/T\d\d:/.test(was) !== /T\d\d:/.test(v)) return false;
-      const a = parseWhen(was)?.getTime();
-      const b = parseWhen(v)?.getTime();
-      return a != null && !Number.isNaN(a) && a === b;
-    });
-  }
-
   async function applyDrop(id: string, day: string, min: number | null) {
     const hid = get(holonId);
     if (!hid) return;
@@ -460,31 +413,12 @@
       loginOpen.set(true);
       return;
     }
-    const oldStart = parseWhen(q.when) ?? new Date(NaN);
-    let when: string;
-    if (min != null) {
-      // Dropped on the hour timeline → that day at that wall-clock time.
-      when = toStoredInstant(
-        localDateTime(day, Math.floor(min / 60), min % 60),
-      );
-    } else if (q.when && /T\d\d:/.test(String(q.when))) {
-      // Dropped on a day cell (or the year window), but it already had a
-      // time → keep the time.
-      when = toStoredInstant(
-        localDateTime(day, oldStart.getHours(), oldStart.getMinutes()),
-      );
-    } else {
-      when = day; // all-day (bare date)
-    }
-
     // Moving the whole card shifts the start — core carries the end along so
-    // the span keeps its length AND its form (an all-day range stays bare
-    // dates; only a timed one becomes instants). Dragging one occurrence of a
+    // the span keeps its length AND its form. Dragging one occurrence of a
     // recurring series moves the SERIES by that much: the meeting moved, not
-    // just this week's.
-    const timing = occurrence
-      ? moveOccurrence(q, occurrence.when, when)
-      : shiftSchedule(q, when);
+    // just this week's. The year window has no clock, so it works like a
+    // month cell: the day changes, a time the card already had stays.
+    const timing = dropTiming(q, day, min, occurrence?.when);
     if (!timing) return;
     // Dropped back where it was (a lift that settles on its own slot): the
     // card snaps home, and nothing is written.
@@ -897,10 +831,9 @@
       loginOpen.set(true);
       return;
     }
-    const start = parseWhen(q.when);
-    if (!start || Number.isNaN(start.getTime())) return;
-    const ends = toStoredInstant(new Date(start.getTime() + durMin * 60000));
-    await saveQuest(q, { ...q, ends }, "cal.verbResize");
+    const timing = resizeTiming(q, durMin);
+    if (!timing) return;
+    await saveQuest(q, { ...q, ...timing }, "cal.verbResize");
   }
 
   // Navigation offset, in units of the current mode (days / weeks / months).

@@ -6,7 +6,12 @@ A minimal, touch-first **kiosk PWA** for the entrance of the hub. One vertical
 screen with a tab strip, auto-rotating between tabs unless someone is
 interacting:
 
-- **Tasks** — the backlog, as a wall of sticky notes (list, swipe and graph layouts).
+- **Tasks** — the backlog, as a wall of sticky notes (list, swipe and graph
+  layouts), and the board's resting view. Beside the wall and list a small
+  day rail shows today's hours: drop a note on an hour (or on its all-day
+  strip) to schedule it, drag a card on the rail to move it, drag its bottom
+  edge to change how long it lasts, and step through the days with ‹ › (hold
+  a dragged card on them to carry it to another day).
 - **Calendar** — the month at a glance, with post-it notes for what's coming up.
 - **Shifts** — community shifts in the Elinor format, read live from the relay.
 - **Library** — the library of things, and what's available to borrow.

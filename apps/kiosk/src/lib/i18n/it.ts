@@ -165,6 +165,11 @@ export const it: Record<MessageKey, Msg> = {
   "cal.verbMove": "spostare",
   "cal.verbUnschedule": "rimuovere dal calendario",
   "cal.verbResize": "ridimensionare",
+  "today.title": "Oggi",
+  "today.dropHint":
+    "Rilascia su un'ora per programmarlo, o fermati su ‹ › per cambiare giorno",
+  "today.recurring": "Questo compito si ripete: spostalo nel Calendario",
+  "today.verbSchedule": "programmare",
   "cal.allDay": "tutto il giorno",
   "cal.dayOfSpan": "giorno {span}",
   "cal.moreEvents": { one: "+{n} altro", other: "+{n} altri" },

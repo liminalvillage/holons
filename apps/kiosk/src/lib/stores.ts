@@ -1122,12 +1122,13 @@ const initialPin: TabId | null = TABS.some((t) => t.id === savedPin)
 
 /**
  * The view a board rests on when nothing picked one: no pin, no deep link,
- * or the active tab just vanished. The calendar — what a hub's members and
- * visitors most want at a glance — rather than the first tab on the strip.
+ * or the active tab just vanished. The Tasks wall — the work at hand, with
+ * today's hours beside it to schedule into — rather than whatever tab
+ * happens to lead the strip.
  */
-export const DEFAULT_TAB: TabId = "calendar";
+export const DEFAULT_TAB: TabId = "tasks";
 
-/** The active view — the kiosk opens on its pinned tab, else the Calendar. */
+/** The active view — the kiosk opens on its pinned tab, else the Tasks wall. */
 export const activeTab = writable<TabId>(initialPin ?? DEFAULT_TAB);
 
 /**

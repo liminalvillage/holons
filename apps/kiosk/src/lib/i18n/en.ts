@@ -163,6 +163,11 @@ export const en = {
   "cal.verbMove": "move",
   "cal.verbUnschedule": "unschedule",
   "cal.verbResize": "resize",
+  "today.title": "Today",
+  "today.dropHint":
+    "Drop on an hour to schedule it, or hold on ‹ › to change the day",
+  "today.recurring": "This task repeats — move it on the Calendar",
+  "today.verbSchedule": "schedule",
   "cal.allDay": "all day",
   "cal.dayOfSpan": "day {span}",
   "cal.moreEvents": { one: "+{n} more", other: "+{n} more" },

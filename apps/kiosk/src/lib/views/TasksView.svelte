@@ -62,6 +62,11 @@
   import Avatars from "$lib/components/Avatars.svelte";
   import VoiceButtons from "$lib/components/VoiceButtons.svelte";
   import TaskListView from "./TaskListView.svelte";
+  import TodayRail, {
+    railDropAt,
+    type RailDrop,
+  } from "$lib/components/TodayRail.svelte";
+  import { dropTiming, type DropSlot, writeQuest } from "$lib/schedule";
 
   // ── Privacy ──────────────────────────────────────────────────────────
   // Which cards are sealed on the relays: the whole board (every card), or
@@ -289,6 +294,12 @@
     grabY: number;
   } | null = null;
   let justDragged = false;
+  // The Today rail beside the wall: the slot a dragged card is over (null off
+  // the rail), and the wall's order when the card was lifted — a card carried
+  // across the wall to the rail reshuffles it on the way, and a drop on the
+  // rail puts it back as it was.
+  let todayDrop: RailDrop | null = null;
+  let orderAtLift: string[] | null = null;
   // How long a displaced card's glide lasts (animate:glide duration plus a
   // frame of slack) — the swap-cooldown window in onMove.
   const FLIP_SETTLE_MS = 260;
@@ -370,9 +381,14 @@
         grabX,
         grabY,
       };
+      orderAtLift = order.slice();
     }
     e.preventDefault();
     drag = { ...drag, x: e.clientX - drag.grabX, y: e.clientY - drag.grabY };
+
+    // Over the Today rail: the card is being scheduled, not reordered.
+    todayDrop = railDropAt(e.clientX, e.clientY);
+    if (todayDrop) return;
 
     // The card under the finger (the clone has pointer-events: none) is the drop
     // target — move the dragged id to its slot and let FLIP animate the rest.
@@ -416,11 +432,21 @@
     holdTimer = null;
     armed = false;
     const moved = drag != null;
+    const dropped = drag?.task ?? null;
+    const today = todayDrop;
+    const lifted = orderAtLift;
     drag = null;
+    todayDrop = null;
+    orderAtLift = null;
     lastSwap = null;
     pendingId = null;
     pendingRect = null;
-    if (moved) {
+    if (moved && dropped && today) {
+      justDragged = true; // swallow the click that follows pointerup
+      setTimeout(() => (justDragged = false), 0);
+      if (lifted) order = lifted;
+      void scheduleOn(dropped, today.day, today.min);
+    } else if (moved) {
       touched = true; // keep the local order; don't let live updates reshuffle
       justDragged = true; // swallow the click that follows pointerup
       setTimeout(() => (justDragged = false), 0);
@@ -429,6 +455,34 @@
       setSort("manual");
       void persistOrder();
     }
+  }
+
+  /**
+   * A card dropped on the day rail: the day it shows, at the hour it landed
+   * on, or all day on its all-day strip. A repeating task is one card for the
+   * whole series, so it is moved on the Calendar, where each date shows.
+   */
+  async function scheduleOn(task: BacklogTask, day: string, min: DropSlot) {
+    if (task.frequency) {
+      showNotice($t("today.recurring"));
+      return;
+    }
+    if (!get(isLoggedIn)) {
+      loginOpen.set(true);
+      return;
+    }
+    const q = questFor(task.id);
+    if (!q) return;
+    const timing = dropTiming(q, day, min);
+    if (!timing) return;
+    await writeQuest(q, { ...q, ...timing }, (reason) =>
+      showNotice(
+        $t("cal.actionFailed", {
+          verb: $t("today.verbSchedule"),
+          reason: reason ?? $t("clipboard.writeFailed"),
+        }),
+      ),
+    );
   }
 
   async function persistOrder() {
@@ -848,221 +902,233 @@
 
 <!-- The graph drawer's live size (0 in every other layout), so the floating
      buttons can ride clear of it — same contract as the calendar. -->
-<div class="board" style="--tray-h: {graphTrayH}px; --tray-w: {graphTrayW}px;">
-  <!-- The Choose deck's door, at the head of the board: the backlog one card
+<!-- The wall and, beside it, today's hours: drop a note on an hour to do it
+     today. The graph layout has its own drag (linking), so it goes without. -->
+<div class="taskpane">
+  <div
+    class="board"
+    style="--tray-h: {graphTrayH}px; --tray-w: {graphTrayW}px;"
+  >
+    <!-- The Choose deck's door, at the head of the board: the backlog one card
        at a time, full screen (also a direct link, `/<holon>/choose`). -->
-  {#if chooseCount}
-    <div class="choosebar">
-      <button
-        type="button"
-        class="choosebtn"
-        aria-haspopup="dialog"
-        aria-label={$t("choose.openAria")}
-        title={$t("choose.openAria")}
-        on:click={(e) => openChoose(e.currentTarget)}
-      >
-        <span class="cards" aria-hidden="true"><Icon name="card" /></span>
-        <span class="txt">{$t("choose.open")}</span>
-        <span class="n">{$t("choose.waiting", { n: chooseCount })}</span>
-        <span class="go" aria-hidden="true"><Icon name="chevron-right" /></span>
-      </button>
-    </div>
-  {/if}
-  {#if $taskViewMode === "graph" && shownTasks.length}
-    <!-- The graph pans/zooms itself, so it takes the whole board area (no
+    {#if chooseCount}
+      <div class="choosebar">
+        <button
+          type="button"
+          class="choosebtn"
+          aria-haspopup="dialog"
+          aria-label={$t("choose.openAria")}
+          title={$t("choose.openAria")}
+          on:click={(e) => openChoose(e.currentTarget)}
+        >
+          <span class="cards" aria-hidden="true"><Icon name="card" /></span>
+          <span class="txt">{$t("choose.open")}</span>
+          <span class="n">{$t("choose.waiting", { n: chooseCount })}</span>
+          <span class="go" aria-hidden="true"
+            ><Icon name="chevron-right" /></span
+          >
+        </button>
+      </div>
+    {/if}
+    {#if $taskViewMode === "graph" && shownTasks.length}
+      <!-- The graph pans/zooms itself, so it takes the whole board area (no
          scroll pane). Empty states fall through below. -->
-    <TaskGraphView
-      tasks={shownTasks}
-      colorFor={noteColorFor}
-      {dueLabel}
-      {completing}
-      onOpen={openTask}
-      onLink={linkDependency}
-      onDetach={detachTask}
-      {canLink}
-      bind:trayHeight={graphTrayH}
-      bind:trayWidth={graphTrayW}
-    />
-  {:else}
-    <div class="tasks scroll" bind:this={scrollEl}>
-      {#if $taskViewMode === "list"}
-        <TaskListView
-          tasks={shownTasks}
-          {lockedIds}
-          colorFor={noteColorFor}
-          {dueLabel}
-          {completing}
-          onOpen={openTask}
-          {onComplete}
-          {onDelete}
-          onToggleAppreciate={toggleAppr}
-          onRowPointerDown={onPointerDown}
-          dragId={drag?.id ?? null}
-        />
-      {:else if shownTasks.length}
-        <div class="wall">
-          {#each shownTasks as task (task.id)}
-            <div
-              class="note-wrap"
-              class:ghost={drag?.id === task.id}
-              class:done={completing[task.id]}
-              class:completed={!!task.completed}
-              data-task={task.id}
-              animate:glide={{ duration: 220 }}
-            >
-              <span class="lift">
-                <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
-                <article
-                  class="note tilt"
-                  class:risen={!!risen[task.id]}
-                  class:is-foreign={!!task.sourceColor}
-                  class:holo={!!task.hologram}
-                  style:--holo-seed={holoSeed(task.id)}
-                  style="--tilt: {noteTilt(
-                    task.id,
-                  )}deg; --rise-delay: {noteRiseDelay(
-                    task.id,
-                  )}s; --rise-rot: {noteRiseRot(
-                    task.id,
-                  )}deg; background: {noteColorFor(
-                    task.category,
-                  )}; --glow: {task.sourceColor ?? 'transparent'};"
-                  role="button"
-                  tabindex="0"
-                  on:pointerdown={(e) => onPointerDown(e, task)}
-                  on:click={() => openTask(task.id)}
-                  on:keydown={(e) => onKey(e, task.id)}
-                  on:animationend={(e) => onNoteAnimEnd(e, task.id)}
-                >
-                  <div class="tools left">
-                    <button
-                      class="tool del"
-                      on:pointerdown|stopPropagation
-                      on:click|stopPropagation={() => onDelete(task)}
-                      aria-label={$t("tasks.deleteTask")}
-                      title={$t("tasks.deleteTask")}
-                    >
-                      <Icon name="close" />
-                    </button>
-                  </div>
-                  {#if !task.completed}
-                    <div class="tools">
+      <TaskGraphView
+        tasks={shownTasks}
+        colorFor={noteColorFor}
+        {dueLabel}
+        {completing}
+        onOpen={openTask}
+        onLink={linkDependency}
+        onDetach={detachTask}
+        {canLink}
+        bind:trayHeight={graphTrayH}
+        bind:trayWidth={graphTrayW}
+      />
+    {:else}
+      <div class="tasks scroll" bind:this={scrollEl}>
+        {#if $taskViewMode === "list"}
+          <TaskListView
+            tasks={shownTasks}
+            {lockedIds}
+            colorFor={noteColorFor}
+            {dueLabel}
+            {completing}
+            onOpen={openTask}
+            {onComplete}
+            {onDelete}
+            onToggleAppreciate={toggleAppr}
+            onRowPointerDown={onPointerDown}
+            dragId={drag?.id ?? null}
+          />
+        {:else if shownTasks.length}
+          <div class="wall">
+            {#each shownTasks as task (task.id)}
+              <div
+                class="note-wrap"
+                class:ghost={drag?.id === task.id}
+                class:done={completing[task.id]}
+                class:completed={!!task.completed}
+                data-task={task.id}
+                animate:glide={{ duration: 220 }}
+              >
+                <span class="lift">
+                  <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
+                  <article
+                    class="note tilt"
+                    class:risen={!!risen[task.id]}
+                    class:is-foreign={!!task.sourceColor}
+                    class:holo={!!task.hologram}
+                    style:--holo-seed={holoSeed(task.id)}
+                    style="--tilt: {noteTilt(
+                      task.id,
+                    )}deg; --rise-delay: {noteRiseDelay(
+                      task.id,
+                    )}s; --rise-rot: {noteRiseRot(
+                      task.id,
+                    )}deg; background: {noteColorFor(
+                      task.category,
+                    )}; --glow: {task.sourceColor ?? 'transparent'};"
+                    role="button"
+                    tabindex="0"
+                    on:pointerdown={(e) => onPointerDown(e, task)}
+                    on:click={() => openTask(task.id)}
+                    on:keydown={(e) => onKey(e, task.id)}
+                    on:animationend={(e) => onNoteAnimEnd(e, task.id)}
+                  >
+                    <div class="tools left">
                       <button
-                        class="tool check"
+                        class="tool del"
                         on:pointerdown|stopPropagation
-                        on:click|stopPropagation={() => onComplete(task)}
-                        aria-label={$t("tasks.markComplete")}
-                        title={$t("tasks.markComplete")}
+                        on:click|stopPropagation={() => onDelete(task)}
+                        aria-label={$t("tasks.deleteTask")}
+                        title={$t("tasks.deleteTask")}
                       >
-                        <Icon name="check" />
+                        <Icon name="close" />
                       </button>
                     </div>
-                  {/if}
-                  <h3 title={task.title}>{headline(task.title)}</h3>
-                  {#if task.initiator}
-                    <div
-                      class="initiator"
-                      title={$t("tasks.proposedBy", {
-                        name: task.initiator.name,
-                      })}
-                    >
-                      <span class="bulb" aria-hidden="true"
-                        ><Icon name="bulb" /></span
-                      >
-                      <Avatars people={[task.initiator]} size="1.3rem" />
-                      <span class="iname">{task.initiator.name}</span>
-                    </div>
-                  {/if}
-                  {#if task.picture}
-                    <img
-                      class="thumb"
-                      src={pictureUrl(task.picture)}
-                      alt=""
-                      loading="lazy"
-                      on:error={hideImg}
-                    />
-                  {/if}
-                  <div class="meta">
-                    {#if lockedIds.has(String(task.id))}<span
-                        class="locked"
-                        title={$t("tasks.locked")}><Icon name="lock" /></span
-                      >{/if}
-                    {#if task.category}<span class="tag">{task.category}</span
-                      >{/if}
-                    {#if task.source}<button
-                        type="button"
-                        class="src"
-                        title={$t("source.open", { name: task.source })}
-                        on:pointerdown|stopPropagation
-                        on:click|stopPropagation={() =>
-                          jumpToSource(task.sourceId, task.source)}
-                        ><Icon name="swap" /> {task.source}</button
-                      >{/if}
-                    {#if dueLabel(task)}<span class="due"
-                        >{#if task.frequency}<Icon name="repeat" />
-                        {/if}{dueLabel(task)}</span
-                      >{/if}
-                    {#if task.unmetDeps > 0}<span
-                        class="waits"
-                        title={$t("tasks.waitsTitle", { n: task.unmetDeps })}
-                        ><Icon name="link" />
-                        {$t("tasks.waitsOn", { n: task.unmetDeps })}</span
-                      >{/if}
-                  </div>
-                  <div class="cardfoot">
-                    <button
-                      class="heart"
-                      class:on={amAppreciating(task)}
-                      on:pointerdown|stopPropagation
-                      on:click|stopPropagation={() => toggleAppr(task)}
-                      aria-label={$t("tasks.appreciate")}
-                      aria-pressed={amAppreciating(task)}
-                      title={$t("tasks.appreciate")}
-                    >
-                      <span class="glyph" aria-hidden="true"
-                        ><Icon name="heart" /></span
-                      >
-                      {#if task.appreciation}
-                        <span class="count">{task.appreciation}</span>
-                      {/if}
-                    </button>
-                    {#if task.people.length}
-                      <Avatars people={task.people} />
+                    {#if !task.completed}
+                      <div class="tools">
+                        <button
+                          class="tool check"
+                          on:pointerdown|stopPropagation
+                          on:click|stopPropagation={() => onComplete(task)}
+                          aria-label={$t("tasks.markComplete")}
+                          title={$t("tasks.markComplete")}
+                        >
+                          <Icon name="check" />
+                        </button>
+                      </div>
                     {/if}
+                    <h3 title={task.title}>{headline(task.title)}</h3>
+                    {#if task.initiator}
+                      <div
+                        class="initiator"
+                        title={$t("tasks.proposedBy", {
+                          name: task.initiator.name,
+                        })}
+                      >
+                        <span class="bulb" aria-hidden="true"
+                          ><Icon name="bulb" /></span
+                        >
+                        <Avatars people={[task.initiator]} size="1.3rem" />
+                        <span class="iname">{task.initiator.name}</span>
+                      </div>
+                    {/if}
+                    {#if task.picture}
+                      <img
+                        class="thumb"
+                        src={pictureUrl(task.picture)}
+                        alt=""
+                        loading="lazy"
+                        on:error={hideImg}
+                      />
+                    {/if}
+                    <div class="meta">
+                      {#if lockedIds.has(String(task.id))}<span
+                          class="locked"
+                          title={$t("tasks.locked")}><Icon name="lock" /></span
+                        >{/if}
+                      {#if task.category}<span class="tag">{task.category}</span
+                        >{/if}
+                      {#if task.source}<button
+                          type="button"
+                          class="src"
+                          title={$t("source.open", { name: task.source })}
+                          on:pointerdown|stopPropagation
+                          on:click|stopPropagation={() =>
+                            jumpToSource(task.sourceId, task.source)}
+                          ><Icon name="swap" /> {task.source}</button
+                        >{/if}
+                      {#if dueLabel(task)}<span class="due"
+                          >{#if task.frequency}<Icon name="repeat" />
+                          {/if}{dueLabel(task)}</span
+                        >{/if}
+                      {#if task.unmetDeps > 0}<span
+                          class="waits"
+                          title={$t("tasks.waitsTitle", { n: task.unmetDeps })}
+                          ><Icon name="link" />
+                          {$t("tasks.waitsOn", { n: task.unmetDeps })}</span
+                        >{/if}
+                    </div>
+                    <div class="cardfoot">
+                      <button
+                        class="heart"
+                        class:on={amAppreciating(task)}
+                        on:pointerdown|stopPropagation
+                        on:click|stopPropagation={() => toggleAppr(task)}
+                        aria-label={$t("tasks.appreciate")}
+                        aria-pressed={amAppreciating(task)}
+                        title={$t("tasks.appreciate")}
+                      >
+                        <span class="glyph" aria-hidden="true"
+                          ><Icon name="heart" /></span
+                        >
+                        {#if task.appreciation}
+                          <span class="count">{task.appreciation}</span>
+                        {/if}
+                      </button>
+                      {#if task.people.length}
+                        <Avatars people={task.people} />
+                      {/if}
+                    </div>
+                  </article>
+                </span>
+                {#if completing[task.id]}
+                  <div class="confetti" aria-hidden="true">
+                    {#each completing[task.id] as c, i (i)}
+                      <span
+                        style="--x: {c.x}px; --rot: {c.rot}deg; --delay: {c.delay}ms; --dur: {c.dur}ms; --hue: {c.hue}; --size: {c.size}px;"
+                      ></span>
+                    {/each}
                   </div>
-                </article>
-              </span>
-              {#if completing[task.id]}
-                <div class="confetti" aria-hidden="true">
-                  {#each completing[task.id] as c, i (i)}
-                    <span
-                      style="--x: {c.x}px; --rot: {c.rot}deg; --delay: {c.delay}ms; --dur: {c.dur}ms; --hue: {c.hue}; --size: {c.size}px;"
-                    ></span>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <p class="empty">
-          {$t($questsPulled ? "tasks.emptyBacklog" : "tasks.loadingBacklog")}
-        </p>
-      {/if}
-    </div>
-  {/if}
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="empty">
+            {$t($questsPulled ? "tasks.emptyBacklog" : "tasks.loadingBacklog")}
+          </p>
+        {/if}
+      </div>
+    {/if}
 
-  <div class="fabrow">
-    <VoiceButtons />
-    <button
-      class="fab"
-      on:click={openAdd}
-      aria-label={$t("tasks.addTask")}
-      title={$t("tasks.addTask")}
-    >
-      ＋
-    </button>
+    <div class="fabrow">
+      <VoiceButtons />
+      <button
+        class="fab"
+        on:click={openAdd}
+        aria-label={$t("tasks.addTask")}
+        title={$t("tasks.addTask")}
+      >
+        ＋
+      </button>
+    </div>
   </div>
+  {#if $taskViewMode !== "graph"}
+    <TodayRail drop={todayDrop} dragging={drag != null} />
+  {/if}
 </div>
 
 <!-- Full screen over the board (portalled to <body>), so it lives here only
@@ -1150,7 +1216,8 @@
 {#if drag}
   <div
     class="drag-clone"
-    style="left: {drag.x}px; top: {drag.y}px; width: {drag.w}px;"
+    class:scheduling={todayDrop != null}
+    style="--grab-x: {drag.grabX}px; --grab-y: {drag.grabY}px; left: {drag.x}px; top: {drag.y}px; width: {drag.w}px;"
     aria-hidden="true"
   >
     {#if $taskViewMode === "list"}
@@ -1229,7 +1296,20 @@
     width: 0.85em;
     height: 0.85em;
   }
+  .taskpane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  /* The Today rail needs room beside the wall: on a phone the wall keeps the
+     whole width (the Calendar tab still schedules there). */
+  @media (max-width: 640px) {
+    .taskpane > :global(.rail) {
+      display: none;
+    }
+  }
   .board {
+    min-width: 0;
     position: relative;
     flex: 1;
     min-height: 0;
@@ -1688,6 +1768,13 @@
     position: fixed;
     z-index: 60;
     pointer-events: none;
+  }
+  /* Over the Today rail the note shrinks toward the pointer, so the slot it
+     will land in stays in view. */
+  .drag-clone.scheduling {
+    transform-origin: var(--grab-x) var(--grab-y);
+    transform: scale(0.45);
+    opacity: 0.85;
   }
   .drag-clone .note {
     animation: none;
