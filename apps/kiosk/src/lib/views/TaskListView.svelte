@@ -1,6 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   import Icon from "$lib/components/Icon.svelte";
+  import { headline } from "$lib/headline";
   // Compact list mode for the Tasks view: one row per backlog task, same data
   // and action handlers as the post-it wall (TasksView owns those — this
   // component only renders). Rows share the wall's drag-to-reorder machinery:
@@ -84,7 +85,7 @@
             />
           {/if}
           <div class="text">
-            <h3>{task.title}</h3>
+            <h3>{headline(task.title)}</h3>
             <div class="meta">
               {#if lockedIds.has(String(task.id))}<span
                   class="locked"
@@ -262,15 +263,9 @@
     font-size: 0.98rem;
     line-height: 1.3;
     color: var(--ink);
-    /* Wrap to two clamped lines rather than nowrap-ellipsis: a nowrap title's
-       full width counts as min-content and propagates up the flex ancestors,
-       overflowing a phone viewport; wrapped text only contributes its longest
-       word. */
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    /* Wraps rather than nowrap-ellipsis: a nowrap title's full width counts
+       as min-content and propagates up the flex ancestors, overflowing a
+       phone viewport. The whole first sentence shows (see headline.ts). */
     overflow-wrap: anywhere;
   }
   .meta {

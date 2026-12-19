@@ -1,6 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   import Icon from "$lib/components/Icon.svelte";
+  import { headline } from "$lib/headline";
   // Graph mode for the Tasks view: the backlog as its dependency DAG, arranged
   // automatically — predecessors above, the tasks that wait on them below, one
   // arrow per dependency. With the Done switch on, completed tasks come along
@@ -62,7 +63,25 @@
   // these are a fixed drawing unit, not a screen size — a wall display shows
   // the same arrangement a phone does, just larger.
   const NODE_W = 168;
-  const NODE_H = 92;
+  /** The note's height with a title of up to three lines and its foot. */
+  const NODE_H_MIN = 92;
+  /** One more line of title: 0.82rem at a 1.22 line height. */
+  const TITLE_LINE = 16;
+  /** Characters of bold 0.82rem title that fit across a note, with slack for wrapping. */
+  const TITLE_CHARS = 18;
+  /**
+   * Every note is as tall as the longest headline needs, so a whole first
+   * sentence shows on each card while the rows still line up for the arrows.
+   */
+  $: NODE_H =
+    NODE_H_MIN +
+    TITLE_LINE *
+      Math.max(
+        0,
+        ...tasks.map(
+          (task) => Math.ceil(headline(task.title).length / TITLE_CHARS) - 3,
+        ),
+      );
   const COL_GAP = 26;
   /**
    * Gap between different breakdowns sharing a row — wide enough that a long
@@ -719,7 +738,7 @@
           title={task.title}
           on:click={() => onNodeClick(task.id)}
         >
-          <h3>{task.title}</h3>
+          <h3>{headline(task.title)}</h3>
           <!-- Rendered only when it has something to say: an empty foot would
              still claim its row and hang the title from the top edge. -->
           {#if task.unmetDeps > 0 || dueLabel(task) || task.appreciation || task.people.length}
@@ -819,7 +838,7 @@
             on:click={() =>
               task.completed ? onOpen(task.id) : onChipClick(task.id)}
             on:keydown={(e) => e.key === "Enter" && onOpen(task.id)}
-            >{task.title}</span
+            >{headline(task.title)}</span
           >
         {/each}
         {#if !loose.length}
@@ -838,7 +857,7 @@
     style="left: {chip.x}px; top: {chip.y}px;"
     aria-hidden="true"
   >
-    {chip.task.title}
+    {headline(chip.task.title)}
   </div>
 {/if}
 
@@ -1016,11 +1035,7 @@
     line-height: 1.22;
     font-weight: 700;
     color: var(--ink);
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    /* The whole first sentence shows (see headline.ts); the note grows to fit. */
     overflow-wrap: anywhere;
   }
   .foot {
@@ -1096,9 +1111,8 @@
     font-weight: 700;
     color: var(--ink);
     box-shadow: var(--shadow-soft);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    /* Wraps so the whole first sentence shows. */
+    overflow-wrap: anywhere;
     /* Swipes scroll the drawer; a drag lifts a chip out onto the board. */
     touch-action: pan-x;
     cursor: grab;
@@ -1146,9 +1160,7 @@
     font-size: 0.9rem;
     font-weight: 700;
     box-shadow: var(--shadow-note);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .drag-ghost.armed {
     box-shadow:

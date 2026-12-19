@@ -1,6 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   import Icon from "$lib/components/Icon.svelte";
+  import { headline } from "$lib/headline";
   import { glide } from "$lib/glide";
   import { get } from "svelte/store";
   import { onDestroy, onMount } from "svelte";
@@ -957,7 +958,7 @@
                       </button>
                     </div>
                   {/if}
-                  <h3 title={task.title}>{task.title}</h3>
+                  <h3 title={task.title}>{headline(task.title)}</h3>
                   {#if task.initiator}
                     <div
                       class="initiator"
@@ -1162,7 +1163,7 @@
           .sourceColor ?? 'transparent'};"
       >
         <span class="rowdot"></span>
-        <span class="rowtitle">{drag.task.title}</span>
+        <span class="rowtitle">{headline(drag.task.title)}</span>
         <span class="rowside">
           {#if drag.task.appreciation}
             <span class="rowheart" aria-hidden="true"
@@ -1183,7 +1184,7 @@
         style="background: {noteColorFor(drag.task.category)}; --glow: {drag
           .task.sourceColor ?? 'transparent'};"
       >
-        <h3>{drag.task.title}</h3>
+        <h3>{headline(drag.task.title)}</h3>
         <div class="meta">
           {#if drag.task.category}<span class="tag">{drag.task.category}</span
             >{/if}
@@ -1440,24 +1441,9 @@
     font-size: 0.82rem;
     line-height: 1.25;
     color: var(--ink);
-    /* Long titles clamp to three lines so more notes fit on the wall; the
-       full text shows on hover/focus (and in the native tooltip). */
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    overflow: hidden;
+    /* The note shows the title's whole first sentence (see headline.ts);
+       the rest of a long message is in the detail view. */
     overflow-wrap: anywhere;
-  }
-  @media (hover: hover) {
-    .note:hover h3 {
-      -webkit-line-clamp: unset;
-      line-clamp: none;
-    }
-  }
-  .note:focus-visible h3 {
-    -webkit-line-clamp: unset;
-    line-clamp: none;
   }
 
   /* Initiator chip — who proposed the idea: a lightbulb, their avatar, name. */
