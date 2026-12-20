@@ -122,7 +122,7 @@ function stewardMemory(): Record<string, string[]> {
 export function rememberSteered(selfId: string, holon: string): void {
   try {
     const doc = stewardMemory();
-    doc[selfId] = [...new Set([holon, ...(doc[selfId] ?? [])])].slice(0, 24);
+    doc[selfId] = [...new Set([holon, ...(doc[selfId] ?? [])])].slice(0, 60);
     localStorage.setItem(STEWARD_KEY, JSON.stringify(doc));
   } catch {
     /* private mode: the account is still reachable by search */

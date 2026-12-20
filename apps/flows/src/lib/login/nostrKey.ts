@@ -63,3 +63,8 @@ export function generateNostrKey(): ProviderLogin & { nsec: string } {
     },
   };
 }
+
+/** A secret key (hex) as the nsec its holder copies out. */
+export function nsecOf(secretHex: string): string {
+  return hexToNsec(secretHex);
+}

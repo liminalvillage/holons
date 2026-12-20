@@ -1,34 +1,113 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
-  // Bring-your-own Nostr key: paste an nsec (or hex), or create a fresh one
-  // with a one-time backup step. Emits `login` with a ProviderLogin.
+  // Bring-your-own Nostr key: create a fresh one (the way in for someone
+  // new: a name, the key to copy, and a PIN that keeps it on this device),
+  // or paste an nsec (or hex). Emits `login` with a ProviderLogin, plus the
+  // PIN to seal it under and the person's name. Everyone has one: a new key
+  // is not made without it, and a key brought in is asked what it has
+  // published — found, it is used without a word; not found, it is asked
+  // for here (`fill`: published only if the key really has none).
   // (Kiosk-styled port of the web app's NostrKeySheet.)
-  import { createEventDispatcher } from "svelte";
+  import { createEventDispatcher, onMount } from "svelte";
+  import { isPin } from "@holons/core/auth";
   import {
     importNostrKey,
     generateNostrKey,
     previewNostrKey,
   } from "$lib/login/nostrKey";
   import type { ProviderLogin } from "$lib/login/types";
+  import type { KeyLoginOptions } from "$lib/auth";
+  import { lookupName } from "$lib/names";
+  import { noteKeyBackedUp } from "$lib/rememberKey";
   import { t } from "$lib/i18n";
 
+  /** The tab to open on; unset: "create", unless this device held a key before. */
+  export let start: "import" | "create" | undefined = undefined;
+  /** The way back out, when the sheet is not already inside something closable. */
+  export let back = true;
+  /** The caller is working on the login just emitted. */
+  export let busy = false;
+  /** What the Continue button says (default: "Continue"). */
+  export let go = "";
+
   const dispatch = createEventDispatcher<{
-    login: ProviderLogin;
+    login: ProviderLogin & KeyLoginOptions;
     back: void;
   }>();
 
+  const HAD_KEY = "flows_had_key";
   type Tab = "import" | "create";
-  let tab: Tab = "import";
+  let tab: Tab = "create";
+  onMount(() => {
+    let had = false;
+    try {
+      had = localStorage.getItem(HAD_KEY) === "1";
+    } catch {
+      /* private mode: a newcomer, as far as this device knows */
+    }
+    if ((start ?? (had ? "import" : "create")) === "import") tab = "import";
+    else selectCreate();
+  });
+  function noteHad() {
+    try {
+      localStorage.setItem(HAD_KEY, "1");
+    } catch {
+      /* private mode */
+    }
+  }
+
+  // Staying signed in: the key sealed on this device under a PIN.
+  let stay = true;
+  let pin = "";
+  $: pinOk = !stay || isPin(pin);
+  const extras = (): KeyLoginOptions => ({
+    ...(stay && isPin(pin) ? { pin } : {}),
+    ...(name.trim() ? { name: name.trim() } : {}),
+  });
+
+  // What the pasted key's holder has published as their name.
+  let lookedUp = "";
+  let looking = false;
+  let found = "";
+  async function lookUp(pubkey: string) {
+    lookedUp = pubkey;
+    looking = true;
+    found = "";
+    const name = await lookupName(pubkey);
+    if (lookedUp !== pubkey) return;
+    found = name;
+    looking = false;
+  }
 
   // Import
   let input = "";
   let showInput = false;
   $: preview = input.trim() ? previewNostrKey(input) : null;
   $: importInvalid = input.trim().length > 0 && !preview;
-
+  $: if (preview && preview.publicKey !== lookedUp)
+    void lookUp(preview.publicKey);
+  $: if (!preview && lookedUp) {
+    lookedUp = "";
+    looking = false;
+    found = "";
+  }
+  /** The key has published no name: its holder gives one before going on. */
+  $: nameAsked = !!preview && !looking && !found;
+  $: importReady =
+    !!preview && pinOk && !looking && (!nameAsked || !!name.trim());
   function submitImport() {
+    if (!preview || !importReady || busy) return;
     try {
-      dispatch("login", importNostrKey(input));
+      const login = importNostrKey(input);
+      // Brought in from a copy: there is one.
+      noteKeyBackedUp(login.publicKey);
+      noteHad();
+      dispatch("login", {
+        ...login,
+        ...extras(),
+        name: found || name.trim(),
+        fill: true,
+      });
     } catch (e) {
       error = (e as Error).message;
     }
@@ -36,10 +115,9 @@
 
   // Create
   let fresh: ReturnType<typeof generateNostrKey> | null = null;
-  let saved = false;
+  let name = "";
   let copied = false;
   let error = "";
-
   function selectCreate() {
     tab = "create";
     error = "";
@@ -49,6 +127,7 @@
     if (!fresh) return;
     try {
       await navigator.clipboard.writeText(fresh.nsec);
+      noteKeyBackedUp(fresh.publicKey);
       copied = true;
       setTimeout(() => (copied = false), 1800);
     } catch {
@@ -56,26 +135,36 @@
     }
   }
   function submitCreate() {
-    if (fresh && saved) dispatch("login", fresh);
+    if (!fresh || !pinOk || !name.trim() || busy) return;
+    noteHad();
+    dispatch("login", { ...fresh, ...extras() });
   }
 </script>
 
 <div class="sheet">
   <div class="head">
-    <button
-      class="back"
-      on:click={() => dispatch("back")}
-      aria-label={$t("common.close")}
-    >
-      <svg
-        viewBox="0 0 20 20"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"><path d="M12 4l-6 6 6 6" /></svg
+    {#if back}
+      <button
+        class="back"
+        on:click={() => dispatch("back")}
+        aria-label={$t("nav.back")}
       >
-    </button>
+        <svg
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          aria-hidden="true"><path d="M12 4l-6 6 6 6" /></svg
+        >
+      </button>
+    {/if}
     <div class="tabs" role="tablist">
+      <button
+        role="tab"
+        aria-selected={tab === "create"}
+        class:active={tab === "create"}
+        on:click={selectCreate}>{$t("login.createTab")}</button
+      >
       <button
         role="tab"
         aria-selected={tab === "import"}
@@ -85,68 +174,140 @@
           error = "";
         }}>{$t("login.importTab")}</button
       >
-      <button
-        role="tab"
-        aria-selected={tab === "create"}
-        class:active={tab === "create"}
-        on:click={selectCreate}>{$t("login.createTab")}</button
-      >
     </div>
   </div>
 
   {#if tab === "import"}
-    <label class="field">
-      <span class="field__label">{$t("login.keyField")}</span>
-      <span class="field__row">
-        {#if showInput}
-          <input
-            type="text"
-            bind:value={input}
-            placeholder="nsec1…"
-            autocomplete="off"
-            spellcheck="false"
-          />
-        {:else}
-          <input
-            type="password"
-            bind:value={input}
-            placeholder="nsec1…"
-            autocomplete="off"
-          />
+    <form class="pane" on:submit|preventDefault={submitImport}>
+      <label class="field">
+        <span class="field__label">{$t("login.keyField")}</span>
+        <span class="field__row">
+          {#if showInput}
+            <input
+              type="text"
+              bind:value={input}
+              placeholder="nsec1…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          {:else}
+            <input
+              type="password"
+              bind:value={input}
+              placeholder="nsec1…"
+              autocomplete="off"
+            />
+          {/if}
+          <button
+            type="button"
+            class="eye"
+            on:click={() => (showInput = !showInput)}
+          >
+            {showInput ? $t("login.hide") : $t("login.show")}
+          </button>
+        </span>
+      </label>
+      {#if preview}
+        <p class="preview" aria-live="polite">
+          {#if found}
+            {$t("login.signsInAsName", { name: found })}
+          {:else}
+            {$t("login.signsInAs", {
+              npub: `${preview.npub.slice(0, 12)}…${preview.npub.slice(-6)}`,
+            })}
+            {#if looking}<span class="note">{$t("login.lookingUp")}</span>{/if}
+          {/if}
+        </p>
+        {#if nameAsked}
+          <label class="field">
+            <span class="field__label">{$t("login.nameField")}</span>
+            <input
+              type="text"
+              bind:value={name}
+              maxlength="60"
+              placeholder={$t("login.namePlaceholder")}
+              autocomplete="name"
+              required
+            />
+            <span class="note">{$t("login.nameNeeded")}</span>
+          </label>
         {/if}
-        <button class="eye" on:click={() => (showInput = !showInput)}>
-          {showInput ? $t("login.hide") : $t("login.show")}
-        </button>
-      </span>
-    </label>
-    {#if preview}
-      <p class="preview">
-        {$t("login.signsInAs", {
-          npub: `${preview.npub.slice(0, 12)}…${preview.npub.slice(-6)}`,
-        })}
-      </p>
-    {:else if importInvalid}
-      <p class="preview bad">{$t("login.invalidKey")}</p>
-    {/if}
-    <p class="note">{$t("login.keyStays")}</p>
-    <button class="primary" disabled={!preview} on:click={submitImport}
-      >{$t("login.continue")}</button
-    >
-  {:else if fresh}
-    <p class="warn">{$t("login.saveWarn")}</p>
-    <div class="keybox">
-      <code>{fresh.nsec}</code>
-      <button class="copy" on:click={copyNsec}
-        >{copied ? $t("login.copied") : $t("login.copy")}</button
+      {:else if importInvalid}
+        <p class="preview bad">{$t("login.invalidKey")}</p>
+      {/if}
+      <label class="check">
+        <input type="checkbox" bind:checked={stay} />
+        <span>{$t("login.stay")}</span>
+      </label>
+      {#if stay}
+        <label class="field">
+          <span class="field__label">{$t("login.pinInline")}</span>
+          <input
+            class="pin"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength="12"
+            bind:value={pin}
+          />
+          <span class="note">{$t("login.pinInlineHint")}</span>
+        </label>
+      {:else}
+        <p class="note">{$t("login.keyStays")}</p>
+      {/if}
+      <button class="primary" type="submit" disabled={!importReady || busy}
+        >{busy ? $t("login.working") : go || $t("login.continue")}</button
       >
-    </div>
-    <label class="check">
-      <input type="checkbox" bind:checked={saved} />
-      <span>{$t("login.savedCheck")}</span>
-    </label>
-    <button class="primary" disabled={!saved} on:click={submitCreate}
-      >{$t("login.continue")}</button
-    >
+    </form>
+  {:else if fresh}
+    <form class="pane" on:submit|preventDefault={submitCreate}>
+      <label class="field">
+        <span class="field__label">{$t("login.nameField")}</span>
+        <input
+          type="text"
+          bind:value={name}
+          maxlength="60"
+          placeholder={$t("login.namePlaceholder")}
+          autocomplete="name"
+          required
+        />
+        <span class="note">{$t("login.nameHint")}</span>
+      </label>
+      <div class="field">
+        <span class="field__label">{$t("login.yourKey")}</span>
+        <div class="keybox">
+          <code>{fresh.nsec}</code>
+          <button type="button" class="copy" on:click={copyNsec}
+            >{copied ? $t("login.copied") : $t("login.copy")}</button
+          >
+        </div>
+        <span class="note">{$t("login.saveWarn")}</span>
+      </div>
+      <label class="check">
+        <input type="checkbox" bind:checked={stay} />
+        <span>{$t("login.stay")}</span>
+      </label>
+      {#if stay}
+        <label class="field">
+          <span class="field__label">{$t("login.pinInline")}</span>
+          <input
+            class="pin"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength="12"
+            bind:value={pin}
+          />
+          <span class="note">{$t("login.pinInlineHint")}</span>
+        </label>
+      {/if}
+      <button
+        class="primary"
+        type="submit"
+        disabled={!pinOk || !name.trim() || busy}
+        >{busy ? $t("login.working") : go || $t("login.continue")}</button
+      >
+    </form>
   {/if}
 
   {#if error}
@@ -168,10 +329,16 @@
     align-items: center;
     gap: 0.5rem;
   }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
   .back {
     display: inline-flex;
-    width: 2.4rem;
-    height: 2.4rem;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
     align-items: center;
     justify-content: center;
     border-radius: 12px;
@@ -183,21 +350,27 @@
     height: 1rem;
   }
   .tabs {
-    display: flex;
-    gap: 0.35rem;
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--paper-deep);
   }
   .tabs button {
-    min-height: 2.4rem;
+    min-height: 44px;
     padding: 0 0.9rem;
-    border-radius: 12px;
+    border-radius: 11px;
     font-weight: 700;
     font-size: 0.9rem;
     color: var(--ink-soft);
     background: transparent;
   }
   .tabs button.active {
-    background: var(--paper-deep);
+    background: var(--card);
     color: var(--ink);
+    box-shadow: var(--shadow-soft);
   }
   .field__label {
     display: block;
@@ -210,7 +383,15 @@
     display: flex;
     gap: 0.4rem;
   }
+  .field {
+    display: block;
+  }
+  .field > .note {
+    display: block;
+    margin-top: 0.3rem;
+  }
   .field input {
+    width: 100%;
     flex: 1;
     min-width: 0;
     min-height: 48px;
@@ -219,7 +400,13 @@
     border: 1px solid var(--line);
     background: var(--paper);
     color: var(--ink);
-    font-size: 0.95rem;
+    font: inherit;
+    font-size: 16px;
+  }
+  .field input.pin {
+    max-width: 12rem;
+    letter-spacing: 0.2em;
+    font-variant-numeric: tabular-nums;
   }
   .eye {
     min-height: 48px;
@@ -242,12 +429,6 @@
     margin: 0;
     font-size: 0.8rem;
     color: var(--muted);
-  }
-  .warn {
-    margin: 0;
-    font-size: 0.9rem;
-    color: var(--danger);
-    font-weight: 600;
   }
   .keybox {
     display: flex;
@@ -277,13 +458,16 @@
   .check {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9rem;
+    gap: 0.6rem;
+    min-height: 44px;
+    font-size: 0.95rem;
+    font-weight: 600;
     color: var(--ink);
   }
   .check input {
-    width: 1.2rem;
-    height: 1.2rem;
+    width: 1.35rem;
+    height: 1.35rem;
+    accent-color: var(--teal);
   }
   .primary {
     min-height: 48px;

@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it as spec } from "vitest";
 import {
   REMEMBER_KEY,
   forgetRememberedKey,
+  keyBackedUp,
+  noteKeyBackedUp,
   parseRememberedKey,
+  nameRememberedKey,
+  relabelRememberedKey,
   readRememberedKey,
   rememberKey,
   unlockRememberedKey,
@@ -96,5 +100,45 @@ describe("a remembered key", () => {
     mem.set(REMEMBER_KEY, "garbage");
     expect(readRememberedKey()).toBeNull();
     expect(mem.has(REMEMBER_KEY)).toBe(false); // cleaned up
+  });
+});
+
+describe("what is kept beside the sealed key", () => {
+  beforeEach(() => mem.clear());
+
+  spec("its label can change without touching the seal", () => {
+    const rec = rememberKey(
+      SK,
+      "2468",
+      { pubkey: PK, provider: "nostr", label: "npub1…" },
+      { logn: 4 },
+    );
+    relabelRememberedKey(PK.toUpperCase(), " Ada ");
+    expect(readRememberedKey()).toEqual({ ...rec, label: "Ada" });
+    expect(unlockRememberedKey("2468")).toBe(SK);
+    // Someone else's key, or no name: nothing changes.
+    relabelRememberedKey("cd".repeat(32), "Bo");
+    relabelRememberedKey(PK, "  ");
+    expect(readRememberedKey()?.label).toBe("Ada");
+  });
+
+  spec("a key kept without a name takes the one its holder has, once", () => {
+    // Brought in from a copy: sealed before anyone knew what they are called.
+    rememberKey(SK, "2468", { pubkey: PK, provider: "nostr" }, { logn: 4 });
+    nameRememberedKey("cd".repeat(32), "Bo");
+    expect(readRememberedKey()?.label).toBeUndefined();
+    nameRememberedKey(PK.toUpperCase(), "Ana");
+    expect(readRememberedKey()?.label).toBe("Ana");
+    // A name they chose here is not written over by one read later.
+    nameRememberedKey(PK, "Someone else");
+    expect(readRememberedKey()?.label).toBe("Ana");
+    expect(unlockRememberedKey("2468")).toBe(SK);
+  });
+
+  spec("a key counts as backed up once it was copied out, per key", () => {
+    expect(keyBackedUp(PK)).toBe(false);
+    noteKeyBackedUp(PK.toUpperCase());
+    expect(keyBackedUp(PK)).toBe(true);
+    expect(keyBackedUp("cd".repeat(32))).toBe(false);
   });
 });

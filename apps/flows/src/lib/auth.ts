@@ -23,12 +23,30 @@
 // key + `actingAs` after a reload, same as everyone else.
 
 import { writable, derived, get } from "svelte/store";
-import { isPlaceholderName, shortId, userName } from "@holons/core/identity";
+import {
+  cleanOwnName,
+  isPlaceholderName,
+  offeredName,
+  shortId,
+  userName,
+} from "@holons/core/identity";
 import { signAuthEvent } from "@holons/core/auth";
 import type { ProviderLogin } from "./login/types";
 import { importNostrKey } from "./login/nostrKey";
-import { forgetRememberedKey } from "./rememberKey";
+import {
+  forgetRememberedKey,
+  nameRememberedKey,
+  relabelRememberedKey,
+  rememberKey,
+} from "./rememberKey";
 import { labelOf } from "./graph";
+import {
+  flushMyName,
+  learnNames,
+  offerMyName,
+  ownName,
+  personNames,
+} from "./names";
 
 /** The signed-in editor: a Telegram profile, or a bare key identity whose
  *  id (= personal holon id) is the Nostr pubkey hex. */
@@ -78,16 +96,39 @@ function keyUser(
 
 /**
  * Name a key user from the map: a party the snapshot names is shown by that
- * name. Nothing is persisted here.
+ * name. A key remembered on this device without a name is given it too, so
+ * the next "Welcome back" greets its holder by name before any relay answers.
  */
 async function hydrateKeyUser(pubkey: string): Promise<void> {
-  const found = labelOf(pubkey);
-  if (!found || found === pubkey) return;
-  currentUser.update((u) => {
-    if (!u || String(u.id) !== pubkey || u.first_name) return u;
-    return { ...u, first_name: found };
-  });
+  const name = (found: string | undefined) => {
+    if (!found || isPlaceholderName(found, pubkey)) return;
+    nameRememberedKey(pubkey, found);
+    currentUser.update((u) => {
+      if (!u || String(u.id) !== pubkey || u.first_name) return u;
+      return { ...u, first_name: found };
+    });
+  };
+  name(labelOf(pubkey));
+  // Not on the map, or there by key alone: the name they published for it.
+  await learnNames([pubkey]);
+  name(get(personNames)[pubkey.toLowerCase()]);
 }
+
+// What the relays turned out to hold for the key signed in with: a name
+// only brought along gives way to the one its holder had published.
+ownName.subscribe((own) => {
+  if (!own?.name) return;
+  const me = get(currentUser);
+  if (!me || me.provider === "telegram") return;
+  if (String(me.id).toLowerCase() !== own.pubkey) return;
+  relabelRememberedKey(own.pubkey, own.name);
+  if (me.first_name === own.name && !me.last_name) return;
+  currentUser.update((u) =>
+    u && String(u.id).toLowerCase() === own.pubkey
+      ? { ...u, first_name: own.name, last_name: undefined }
+      : u,
+  );
+});
 
 /**
  * Resolve the current identity from the server session (or the dev-only
@@ -109,7 +150,11 @@ export async function initAuth(): Promise<void> {
       // Nothing is persisted here; the cookie re-derives it on every load.
       if (!key && typeof nostrPrivateKey === "string" && nostrPrivateKey) {
         const { adoptSessionKey } = await import("./sessionKey");
-        await adoptSessionKey(nostrPrivateKey);
+        const pubkey = await adoptSessionKey(nostrPrivateKey);
+        // They already have a name — Telegram's: it becomes the published
+        // name of the key they sign with, unless that key has one already.
+        const brought = offeredName(normalize(user));
+        if (pubkey && brought) offerMyName(pubkey, brought, "fill");
       }
       return;
     }
@@ -140,7 +185,24 @@ export function login(): void {
  */
 export async function loginWithKey(
   providerLogin: ProviderLogin,
+  opts: KeyLoginOptions = {},
 ): Promise<void> {
+  const called = cleanOwnName(opts.name, providerLogin.publicKey);
+  if (called)
+    providerLogin = {
+      ...providerLogin,
+      identity: { ...providerLogin.identity, label: called },
+    };
+  if (opts.pin) {
+    // Sealing is slow on purpose (scrypt): let the busy state paint first.
+    await new Promise((r) => setTimeout(r, 30));
+    rememberKey(providerLogin.privateKey, opts.pin, {
+      pubkey: providerLogin.publicKey,
+      provider:
+        providerLogin.identity.provider === "ethereum" ? "ethereum" : "nostr",
+      label: providerLogin.identity.label,
+    });
+  }
   try {
     const url = `${location.origin}/api/auth/key`;
     const event = signAuthEvent(
@@ -168,8 +230,55 @@ export async function loginWithKey(
   );
   const { adoptSessionKey } = await import("./sessionKey");
   await adoptSessionKey(providerLogin.privateKey);
+  // The name goes out as theirs (typed for a new key) or only if the key
+  // has none (asked for, or found, on a key brought in). A name typed on an
+  // earlier visit that no relay took yet goes out now too.
+  if (called)
+    offerMyName(
+      providerLogin.publicKey,
+      { first_name: called },
+      opts.fill ? "fill" : "set",
+    );
+  else void flushMyName();
   void hydrateKeyUser(providerLogin.publicKey);
   loginOpen.set(false);
+}
+
+/** What a key login may bring besides the key. */
+export interface KeyLoginOptions {
+  /** Seal the key on this device under this PIN, so a reload can bring it back. */
+  pin?: string;
+  /** What the person wants to be called: published as their name. */
+  name?: string;
+  /**
+   * The name is for a key brought in from before: it is published only if
+   * that key has no published name — theirs is never written over.
+   */
+  fill?: boolean;
+}
+
+/**
+ * Change what the signed-in person is called: on screen at once, on the key
+ * remembered here, and published as their name (kept on this device and
+ * tried again while no relay takes it). Needs their own key. `fill`: the
+ * name was asked for because none was found — one they had published stands.
+ */
+export async function renameMyself(
+  name: string,
+  opts: { fill?: boolean } = {},
+): Promise<void> {
+  const me = get(currentUser);
+  const { getSessionSecret, sessionKeyPub } = await import("./sessionKey");
+  const pubkey = get(sessionKeyPub);
+  const called = cleanOwnName(name, pubkey);
+  if (!called || !me || !getSessionSecret() || !pubkey)
+    throw new Error("no-key");
+  offerMyName(pubkey, { first_name: called }, opts.fill ? "fill" : "set");
+  if (me.provider === "telegram") return;
+  currentUser.update((u) =>
+    u ? { ...u, first_name: called, last_name: undefined } : u,
+  );
+  relabelRememberedKey(pubkey, called);
 }
 
 /**

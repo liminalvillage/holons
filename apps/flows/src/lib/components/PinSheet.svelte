@@ -15,6 +15,8 @@
   /** An error from the caller (a wrong PIN). */
   export let error = "";
   export let busy = false;
+  /** Inside a sheet that already carries the title. */
+  export let bare = false;
   /** After repeated wrong PINs: offer to forget the key instead. */
   export let canForget = false;
 
@@ -43,9 +45,11 @@
 </script>
 
 <form class="sheet" on:submit|preventDefault={submit}>
-  <h3>
-    {mode === "set" ? $t("login.pinSetTitle") : $t("login.pinEnterTitle")}
-  </h3>
+  {#if !bare}
+    <h3>
+      {mode === "set" ? $t("login.pinSetTitle") : $t("login.pinEnterTitle")}
+    </h3>
+  {/if}
   <p>
     {mode === "set"
       ? $t("login.pinSetBody")

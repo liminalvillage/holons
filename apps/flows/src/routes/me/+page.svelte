@@ -1,9 +1,9 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   //
-  // The front door. Signed in, it is MINE: where I am paid and what I can
-  // collect, then my own diagram — who my income comes through, what I pass
-  // on. Signed out, it is the way in: sign in, or go straight to a party by
+  // The front door. Signed in, it is MINE: the pots I run (and who waits
+  // to join them), then where I am paid and what I can collect, and my own
+  // diagram — who my income comes through, what I pass on. Signed out, it is the way in: sign in, or go straight to a party by
   // pasting a wallet address, an id or a name, or look at the whole map —
   // none of which needs an account.
   import { goto } from "$app/navigation";
@@ -14,18 +14,15 @@
   import SnapshotBadge from "$lib/components/SnapshotBadge.svelte";
   import SnapshotStatus from "$lib/components/SnapshotStatus.svelte";
   import WalletCard from "$lib/components/WalletCard.svelte";
-  import { currentUser, displayName } from "$lib/auth";
-  import { adopt, index, snapshot } from "$lib/graph";
+  import MeCard from "$lib/components/MeCard.svelte";
+  import MyPots from "$lib/components/MyPots.svelte";
+  import PotList from "$lib/components/PotList.svelte";
+  import MyRequests from "$lib/components/MyRequests.svelte";
+  import { currentUser } from "$lib/auth";
+  import { index, pots, snapshot } from "$lib/graph";
   import { t, pctOf } from "$lib/i18n";
   import { potLive } from "$lib/live";
-  import { canSteer } from "$lib/account";
-  import StartSheet from "$lib/components/StartSheet.svelte";
-  import {
-    loadPayout,
-    myParties,
-    quietWalletAddress,
-    steeredHolons,
-  } from "$lib/me";
+  import { loadPayout, myParties, quietWalletAddress } from "$lib/me";
   import { addressHref, hrefFor, parseTarget, searchHref } from "$lib/urls";
   import type { FlowListRow } from "$lib/viewTypes";
 
@@ -60,27 +57,11 @@
       }),
     );
   $: settled = $snapshot.status !== "loading";
+  /** More than one Pot opened on this device: the way back to each. */
+  $: severalPots =
+    new Set([$pots.home, ...$pots.visited.map((p) => p.id)].filter(Boolean))
+      .size > 1;
 
-  // A steward need not be seated: the accounts they look after are offered
-  // here, or the front page would have nothing for them.
-  let stewarded: FlowListRow[] = [];
-  let stewardFor = "";
-  $: if ($index && selfId && !meNode && stewardFor !== selfId) {
-    stewardFor = selfId;
-    void steeredHolons($index, selfId, canSteer, adopt).then((ids) => {
-      stewarded = ids
-        .map((id) => $index?.byId.get(id))
-        .filter((n): n is NonNullable<typeof n> => !!n)
-        .map((n) => ({
-          id: n.id,
-          label: n.label,
-          kind: n.kind,
-          value: $pctOf(n.share),
-        }));
-    });
-  }
-
-  let starting = false;
   let pasted = "";
   function go() {
     const target = parseTarget(pasted);
@@ -93,38 +74,25 @@
 <svelte:head><title>Flows</title></svelte:head>
 
 {#if $currentUser && selfId}
-  <SnapshotStatus />
+  <SnapshotStatus first={false} />
+
+  <MeCard />
+  <MyPots index={$index} {selfId} quiet={!!meNode} />
+  {#if severalPots}
+    <h2 class="section-title">{$t("pots.title")}</h2>
+    <PotList />
+  {/if}
 
   {#if meNode && $index}
-    <AccountScreen index={$index} id={meNode.id} own />
+    <AccountScreen index={$index} id={meNode.id} own headless />
   {:else if settled || $index}
-    <header class="hello">
-      <h1>{$t("me.hello", { name: displayName($currentUser) })}</h1>
-    </header>
-    {#if !others.length}
-      <div class="card nothing">
-        <h2>{$t("me.nothingTitle")}</h2>
-        <p class="muted">{$t("me.nothingBody")}</p>
-        <a class="btn" href={searchHref("", "pots")}
-          ><Icon name="search" />{$t("action.findFunds")}</a
-        >
-        <button class="btn quiet" on:click={() => (starting = true)}
-          ><Icon name="plus" />{$t("start.title")}</button
-        >
-      </div>
-    {/if}
-    {#if stewarded.length && $index}
-      <h2 class="section-title">{$t("account.others")}</h2>
-      <FlowList
-        rows={stewarded}
-        hrefOf={(r) => {
-          const n = $index?.byId.get(r.id);
-          return n ? hrefFor(n) : null;
-        }}
-      />
-    {/if}
+    <!-- Seated nowhere yet: what became of what they asked is still theirs to read. -->
+    <MyRequests index={$index} party={selfId} />
     <h2 class="section-title">{$t("wallet.title")}</h2>
     <WalletCard party={selfId} rest={0} editable />
+    <a class="more" href={searchHref("", "pots")}
+      ><Icon name="search" />{$t("account.findMore")}</a
+    >
   {/if}
 
   {#if others.length}
@@ -140,20 +108,13 @@
   {/if}
 
   {#if $index}<p class="foot"><SnapshotBadge /></p>{/if}
-  {#if starting}
-    <StartSheet
-      on:close={() => (starting = false)}
-      on:started={(e) => {
-        starting = false;
-        void goto(`/h/${encodeURIComponent(e.detail)}`);
-      }}
-    />
-  {/if}
 {:else}
   <header class="hero">
     <h1>{$t("landing.title")}</h1>
     <p class="muted">{$t("landing.lead")}</p>
   </header>
+
+  <div class="card login"><LoginCard /></div>
 
   <a class="btn wide" href="/eco"
     ><Icon name="globe" />{$t("landing.explore")}</a
@@ -183,13 +144,9 @@
       >{$t("landing.go")}</button
     >
   </form>
-
-  <h2 class="section-title">{$t("landing.signInTitle")}</h2>
-  <div class="card login"><LoginCard /></div>
 {/if}
 
 <style>
-  .hello h1,
   .hero h1 {
     font-size: 1.6rem;
     line-height: 1.2;
@@ -199,13 +156,17 @@
     gap: 8px;
     margin-bottom: 18px;
   }
-  .nothing {
-    display: grid;
-    gap: 6px;
-    margin-top: 14px;
-  }
-  .nothing h2 {
-    font-size: 1.1rem;
+  .more {
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    margin-top: 6px;
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--teal-ink);
+    text-decoration: none;
   }
   .lead {
     font-size: 0.9rem;
@@ -238,6 +199,7 @@
   }
   .login {
     padding: 18px 14px;
+    margin-bottom: 18px;
   }
   .foot {
     margin-top: 22px;

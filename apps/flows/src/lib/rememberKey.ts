@@ -10,6 +10,7 @@
 
 import { openSecretKey, sealSecretKey } from "@holons/core/auth";
 import type { AuthProvider } from "@holons/core/auth";
+import { isPlaceholderName } from "@holons/core/identity";
 
 export const REMEMBER_KEY = "flows_remembered_key";
 
@@ -106,5 +107,57 @@ export function forgetRememberedKey(): void {
     localStorage.removeItem(REMEMBER_KEY);
   } catch {
     /* ignore */
+  }
+}
+
+/** Change the name the remembered key greets its holder by. The seal is untouched. */
+export function relabelRememberedKey(pubkey: string, label: string): void {
+  const rec = readRememberedKey();
+  if (!rec || rec.pubkey !== pubkey.toLowerCase() || !label.trim()) return;
+  try {
+    localStorage.setItem(
+      REMEMBER_KEY,
+      JSON.stringify({ ...rec, label: label.trim() }),
+    );
+  } catch {
+    /* private mode */
+  }
+}
+
+/**
+ * Give the remembered key the name its holder turned out to have, when it
+ * was kept without one (a key brought in from a copy is sealed before its
+ * name is read): "Welcome back" then greets them by it at once.
+ */
+export function nameRememberedKey(pubkey: string, name: string): void {
+  const rec = readRememberedKey();
+  if (!rec || rec.pubkey !== pubkey.toLowerCase()) return;
+  if (rec.label && !isPlaceholderName(rec.label, rec.pubkey)) return;
+  relabelRememberedKey(pubkey, name);
+}
+
+const BACKED_UP = "flows_key_backed_up";
+
+/** Has the holder of `pubkey` copied their key out on this device? */
+export function keyBackedUp(pubkey: string): boolean {
+  try {
+    return (localStorage.getItem(BACKED_UP) ?? "")
+      .split(",")
+      .includes(pubkey.toLowerCase());
+  } catch {
+    return true;
+  }
+}
+
+/** Note that the key was copied out (or brought in from a copy): no reminder after this. */
+export function noteKeyBackedUp(pubkey: string): void {
+  try {
+    const all = new Set(
+      (localStorage.getItem(BACKED_UP) ?? "").split(",").filter(Boolean),
+    );
+    all.add(pubkey.toLowerCase());
+    localStorage.setItem(BACKED_UP, [...all].slice(-20).join(","));
+  } catch {
+    /* private mode: the reminder shows again */
   }
 }

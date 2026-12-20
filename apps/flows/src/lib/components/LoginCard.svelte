@@ -19,6 +19,7 @@
     resumeKeyLogin,
     displayName,
     currentUser,
+    type KeyLoginOptions,
   } from "$lib/auth";
   import { sessionKeyPub } from "$lib/sessionKey";
   import { isWalletAvailable, signInWithEthereum } from "$lib/login/ethereum";
@@ -96,6 +97,21 @@
     }
   }
 
+  /** The key sheet's own login: it brings its PIN and name along. */
+  async function keyed(d: ProviderLogin & KeyLoginOptions) {
+    if (busy) return;
+    busy = true;
+    error = "";
+    try {
+      await loginWithKey(d, { pin: d.pin, name: d.name, fill: d.fill });
+    } catch (e) {
+      error = (e as Error)?.message || "Sign-in failed.";
+      errorSoft = false;
+    } finally {
+      busy = false;
+    }
+  }
+
   // Sealing is slow on purpose (scrypt); let the busy state paint first.
   async function onPinSet(pin: string) {
     if (!pending || busy) return;
@@ -166,7 +182,8 @@
     <button class="logout" on:click={logout}>{$t("menu.logout")}</button>
   {:else if sheet === "nostr"}
     <NostrKeySheet
-      on:login={(e) => finish(() => e.detail)}
+      {busy}
+      on:login={(e) => keyed(e.detail)}
       on:back={() => {
         sheet = "none";
         error = "";
@@ -274,7 +291,8 @@
       {/if}
     </div>
 
-    {#if keysOffered}
+    <!-- A key login brings its own PIN step; this one is the wallet's. -->
+    {#if hasEth}
       <label class="stay">
         <input type="checkbox" bind:checked={stay} />
         <span>
