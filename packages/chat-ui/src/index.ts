@@ -87,6 +87,21 @@ export {
 } from './chatSandbox.js';
 export { isDirectMessageAllowed, shouldRespondInGroup } from './gating.js';
 export {
+  ADDRESS_JUDGE_MODEL,
+  ANSWER_WINDOW_MS,
+  FOLLOW_WINDOW_MS,
+  GroupAttention,
+  assistantNames,
+  chatAttention,
+  claudeAddressJudge,
+  judgePrompt,
+  namesAssistant,
+  type AddressJudge,
+  type AddressQuestion,
+  type Attention,
+  type GroupAttentionOptions,
+} from './addressing.js';
+export {
   createPremiumGate,
   premiumLinks,
   premiumStartParam,

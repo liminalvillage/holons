@@ -3,7 +3,8 @@
 
 /**
  * @fileoverview The Holons assistant in Telegram groups, on demand: mention
- * the bot (or reply to it) and ask in plain words — the same assistant the
+ * the bot (or reply to it, or name it in plain text, or carry on the
+ * exchange it just had — chat-ui `addressing.ts` decides) and ask in plain words — the same assistant the
  * WhatsApp and Signal bots are (`@holons/chat-ui` SandboxAgent: the Holons
  * tools, pinned to this group's holon, acting as the sender's own key, with
  * the turn harness that keeps it from claiming what it did not do).
@@ -22,11 +23,14 @@
 
 import type { Telegraf } from 'telegraf';
 import type {
+  AddressJudge,
   ChatReply,
+  GroupAttention,
   InboundAudio,
   InboundDocument,
   InboundPicture,
   QuotedContext,
+  RecentChatter,
   SandboxAgent,
   ToolSource,
   Transcriber,
@@ -78,6 +82,8 @@ export interface AIChatOptions {
   agent?: AIChatAgent;
   memberPubkey?: (telegramId: string) => string | null;
   fetchBytes?: (url: string) => Promise<Uint8Array>;
+  /** Decides whether a plain group message is for the assistant (default: Claude, see chat-ui addressing). */
+  judge?: AddressJudge | null;
   now?: () => number;
 }
 
@@ -93,6 +99,10 @@ export default class AIChat {
   private readonly env: NodeJS.ProcessEnv;
   private readonly now: () => number;
   private servers: string[] = [];
+  /** What members said to each other lately, per group (memory only). */
+  private recent: RecentChatter | null = null;
+  /** When the assistant last spoke in each group (built at the first group message: it needs the bot's names). */
+  private attention: GroupAttention | null = null;
 
   constructor(
     private readonly bot: Telegraf,
@@ -123,7 +133,10 @@ export default class AIChat {
         this.agent = null;
       }
     }
-    if (this.agent) this.register();
+    if (this.agent) {
+      this.recent = new chatUi!.RecentChatter({ now: () => this.now() });
+      this.register();
+    }
     return this;
   }
 
@@ -203,10 +216,77 @@ export default class AIChat {
   private register(): void {
     (this.bot as any).on('message', (ctx: Ctx, next: () => Promise<void>) => {
       this.report(ctx);
-      if (!this.isForMe(ctx)) return next();
+      if (!this.isForMe(ctx)) {
+        this.consider(ctx);
+        return next();
+      }
       this.enqueue(String(ctx.chat.id), () => this.handle(ctx));
       return undefined;
     });
+  }
+
+  /** The group's attention, with the names this bot answers to in text. */
+  private attentionFor(ctx: Ctx): GroupAttention {
+    if (this.attention) return this.attention;
+    const ui = chatUi!;
+    const { names, judge } = ui.chatAttention(
+      this.env,
+      ctx.botInfo?.username,
+      ctx.botInfo?.first_name
+    );
+    const chosen = this.options.judge !== undefined ? this.options.judge : judge;
+    this.attention = new ui.GroupAttention({
+      names,
+      ...(chosen ? { judge: chosen } : {}),
+      now: () => this.now(),
+    });
+    return this.attention;
+  }
+
+  /**
+   * A group message that does not @mention or reply to the bot: kept as
+   * recent conversation, unless it is for the assistant after all — the
+   * member answering its question, or (a small model decides, in a group
+   * with premium) naming it in plain text or carrying on the exchange it
+   * just had. Never waits: the rest of the bot gets the message at once.
+   */
+  private consider(ctx: Ctx): void {
+    const type = ctx.chat?.type;
+    if (type !== 'group' && type !== 'supergroup') return;
+    if (ctx.scene?.current || !this.recent || !chatUi) return;
+    const msg = ctx.message;
+    if (!msg || ctx.from?.is_bot || !ctx.botInfo) return;
+    const text = typeof msg.text === 'string' ? msg.text : msg.caption;
+    if (typeof text !== 'string' || !text.trim() || /^\//.test(text.trim()))
+      return;
+    const chat = String(ctx.chat.id);
+    const from = ctx.from?.first_name ?? ctx.from?.username;
+    const senderIds = [String(ctx.from?.id)];
+    const attention = this.attentionFor(ctx);
+    const kind = attention.attention(chat, senderIds, text);
+    if (kind === 'sure') {
+      this.enqueue(chat, () => this.handle(ctx));
+      return;
+    }
+    if (kind === 'no') {
+      this.recent.record(chat, text, from);
+      return;
+    }
+    const recent = this.recent.get(chat);
+    void (async () => {
+      const allowed =
+        !this.premium || (await this.premium.gate.allowed(chat));
+      const meant =
+        allowed &&
+        (await attention.decide(chat, {
+          text,
+          ...(from ? { from } : {}),
+          senderIds,
+          recent,
+        }));
+      if (meant) this.enqueue(chat, () => this.handle(ctx));
+      else this.recent!.record(chat, text, from);
+    })().catch(() => this.recent?.record(chat, text, from));
   }
 
   /**
@@ -332,15 +412,25 @@ export default class AIChat {
     const pictures = await this.inboundPictures(ctx);
     const documents = await this.inboundDocuments(ctx);
     const quoted = this.quoted(ctx);
-    if (!text && (audio.length || quoted?.text))
-      text = (await loadChatUi()).WORDLESS_REPLY_TEXT;
+    const ui = await loadChatUi();
+    // What the group said lately: a mention usually points at it.
+    const recent = isPrivate ? [] : (this.recent?.get(holonId) ?? []);
+    if (!text && (audio.length || quoted?.text)) text = ui.WORDLESS_REPLY_TEXT;
     if (!text && !pictures.length && !documents.length) {
-      await this.reply(ctx, {
-        text: (await loadChatUi()).BARE_MENTION_REPLY,
-        images: [],
-      });
-      return;
+      if (!recent.length) {
+        await this.reply(ctx, { text: ui.BARE_MENTION_REPLY, images: [] });
+        if (!isPrivate)
+          this.attentionFor(ctx).spoke(
+            holonId,
+            [String(ctx.from.id)],
+            ui.BARE_MENTION_REPLY,
+            { toName: ctx.from.first_name, asked: true }
+          );
+        return;
+      }
+      text = ui.BARE_MENTION_TEXT;
     }
+    if (!isPrivate) this.attention?.reset(holonId);
 
     const reply = await this.agent!.reply({
       chatId: holonId,
@@ -359,10 +449,34 @@ export default class AIChat {
       ...(documents.length ? { documents } : {}),
       ...(audio.length ? { audio } : {}),
       ...(quoted ? { quoted } : {}),
+      ...(recent.length ? { recent } : {}),
       stillMember: async () =>
         isPrivate || this.stillMember(ctx, holonId, ctx.from.id),
     });
     await this.reply(ctx, reply);
+    if (!isPrivate && reply.text) {
+      // The exchange is open: a follow-up may reach the assistant without a mention.
+      this.attentionFor(ctx).spoke(holonId, [String(ctx.from.id)], reply.text, {
+        toName: ctx.from.first_name ?? ctx.from.username,
+      });
+      this.heard(holonId, reply.text, ctx.botInfo?.first_name ?? 'Holons');
+    }
+  }
+
+  /** Tell a listening extension what the assistant itself said in a group. */
+  private heard(chat: string, text: string, name: string): void {
+    try {
+      this.tools?.observe?.({
+        platform: 'telegram',
+        chatId: chat,
+        holonId: chat,
+        text,
+        senderName: name,
+        at: this.now(),
+      });
+    } catch {
+      /* an observer never breaks the chat */
+    }
   }
 
   private async isAdmin(

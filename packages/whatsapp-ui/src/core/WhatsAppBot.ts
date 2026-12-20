@@ -28,6 +28,7 @@ import {
   type ChatKeys,
   type PremiumGate,
   type ToolSource,
+  chatAttention,
 } from '@holons/chat-ui';
 import {
   createBotHoloSphere,
@@ -226,6 +227,7 @@ export class WhatsAppBot {
           agent: deps.agent as SandboxAgent,
           premium: deps.premium as PremiumGate,
           observe: (deps.tools as ToolSource).observe,
+          ...chatAttention(process.env),
           transcriber: deps.transcriber as Awaited<
             ReturnType<typeof createTranscriber>
           >,

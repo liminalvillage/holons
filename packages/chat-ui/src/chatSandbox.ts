@@ -71,6 +71,11 @@ import {
 } from '@holons/core/sandbox';
 import { RecentChatter } from './recent.js';
 import {
+  ANSWER_WINDOW_MS,
+  GroupAttention,
+  type AddressJudge,
+} from './addressing.js';
+import {
   BARE_MENTION_REPLY,
   BARE_MENTION_TEXT,
   WORDLESS_REPLY_TEXT,
@@ -159,6 +164,17 @@ export interface ChatSandboxDeps {
    * nobody listens.
    */
   observe?: (heard: HeardInChat) => void;
+  /**
+   * The names the assistant answers to in plain text (`assistantNames`):
+   * "holons, what is left?" can reach it without an @mention.
+   */
+  names?: readonly string[];
+  /**
+   * Decides whether a plain message that names the assistant, or follows
+   * shortly after it spoke, is meant for it (`claudeAddressJudge`). Absent:
+   * only mentions, replies, commands and answers to its questions count.
+   */
+  judge?: AddressJudge | null;
   /**
    * Private chats → the personal holon the bot founded for the account
    * (`PERSONAL_HOLONS_LENS`). Absent: private chats answer only commands.
@@ -261,8 +277,7 @@ export function isDirectCommand(text: string): boolean {
   return isLinkCodeCommand(text) || isLoginCommand(text);
 }
 
-/** How long a question the bot asked waits for a plain (unmentioned) answer. */
-export const ANSWER_WINDOW_MS = 5 * 60 * 1000;
+export { ANSWER_WINDOW_MS };
 
 /** A group without premium hears the offer at most once per window. */
 const PREMIUM_OFFER_WINDOW_MS = 10 * 60 * 1000;
@@ -308,14 +323,8 @@ export class ChatSandbox {
   private readonly offered = new Map<string, number>();
   /** What members said without addressing the bot, per group (memory only). */
   private readonly recent: RecentChatter;
-  /**
-   * Who the bot just asked something, per group: their next message is the
-   * answer ("yes") even without a mention or a quote, until `until`.
-   */
-  private readonly awaiting = new Map<
-    string,
-    { ids: string[]; until: number }
-  >();
+  /** When the bot last spoke in each group, and whether a plain message continues it. */
+  private readonly attention: GroupAttention;
   private readonly b: (s: string) => string;
   private readonly policy: AutoFoundPolicy;
   private readonly now: () => number;
@@ -325,6 +334,11 @@ export class ChatSandbox {
     this.b = deps.bold ?? (s => s);
     this.policy = deps.autoFound ?? { enabled: deps.autoCreate ?? false };
     this.now = deps.now ?? Date.now;
+    this.attention = new GroupAttention({
+      names: deps.names ?? [],
+      ...(deps.judge ? { judge: deps.judge } : {}),
+      now: () => this.now(),
+    });
   }
 
   private refusal(r: LinkRefusal): string {
@@ -391,7 +405,7 @@ export class ChatSandbox {
   groupHelp(): string {
     const b = this.b;
     return (
-      'I am the Holons assistant for this group. Mention me and ask in plain words — ' +
+      'I am the Holons assistant for this group. Mention me (or just call me by name) and ask in plain words — ' +
       '"add a task to fix the gate", "what is on the shopping list?", "show the tasks". ' +
       'Send a photo with your request (or reply to one) to add it to something.\n' +
       `Commands: ${b('/holon')} shows this group's holon · ${b('/link <holon id>')} binds the group to an existing holon (group admin who is also an admin of that holon) · ` +
@@ -472,19 +486,40 @@ export class ChatSandbox {
   }
 
   /**
-   * Whether a group message is for the bot: the transport saw it mention or
-   * quote the bot (`mentioned`), it is a typed command (for the bot, mention
-   * or not), or the sender is the member the bot just asked a question.
+   * Whether a group message is for the bot (rule: `addressing.ts`). Sure:
+   * the transport saw it mention or quote the bot (`mentioned`), it is a
+   * typed command, or the sender answers the question the bot just asked.
+   * Maybe: it names the assistant in plain text, or follows shortly after
+   * the bot spoke — then, in a bound group with premium, a small model
+   * reads the conversation and decides. Unsure means silent.
    */
-  isAddressed(
+  async addressed(
     chatId: string,
     senderIds: readonly string[],
     text: string,
-    mentioned: boolean
-  ): boolean {
-    return (
-      mentioned || this.isCommand(text) || this.expectsAnswer(chatId, senderIds)
-    );
+    mentioned: boolean,
+    from?: string
+  ): Promise<boolean> {
+    if (mentioned || this.isCommand(text)) return true;
+    const attention = this.attention.attention(chatId, senderIds, text);
+    if (attention !== 'maybe') return attention === 'sure';
+    try {
+      const binding = await this.deps.bindings.get(chatId);
+      if (!binding) return false;
+      if (
+        this.deps.premium &&
+        !(await this.deps.premium.allowed(binding.holonId))
+      )
+        return false;
+    } catch {
+      return false;
+    }
+    return this.attention.decide(chatId, {
+      text,
+      ...(from ? { from } : {}),
+      senderIds,
+      recent: this.recent.get(chatId),
+    });
   }
 
   /**
@@ -493,30 +528,30 @@ export class ChatSandbox {
    * (`senderIds`: any of their ids on this transport).
    */
   expectsAnswer(chatId: string, senderIds: readonly string[]): boolean {
-    const wait = this.awaiting.get(chatId);
-    if (!wait) return false;
-    if (this.now() >= wait.until) {
-      this.awaiting.delete(chatId);
-      return false;
-    }
-    return senderIds.some(id => wait.ids.includes(id));
+    return this.attention.expectsAnswer(chatId, senderIds);
   }
 
   /**
    * Handle a group message. Returns what to answer, or null to stay silent.
    */
   async handleGroupMessage(turn: GroupTurn): Promise<ChatReply | null> {
-    this.awaiting.delete(turn.chatId);
+    this.attention.reset(turn.chatId);
     const reply = await this.groupTurn(turn);
-    // A question back ("Shall I?") waits for that member's plain answer.
-    if (
-      reply?.text &&
-      (/\?\s*$/.test(reply.text) || reply.text === BARE_MENTION_REPLY)
-    )
-      this.awaiting.set(turn.chatId, {
-        ids: [turn.participant.id, ...(turn.participant.aliases ?? [])],
-        until: this.now() + ANSWER_WINDOW_MS,
-      });
+    // A plain answer from the assistant opens the exchange: a question back
+    // ("Shall I?") waits for that member's answer, and for a little while a
+    // follow-up may reach it without a mention.
+    if (reply?.text && !this.isCommand(turn.text)) {
+      this.attention.spoke(
+        turn.chatId,
+        [turn.participant.id, ...(turn.participant.aliases ?? [])],
+        reply.text,
+        {
+          toName: turn.participant.name ?? turn.senderName,
+          asked: /\?\s*$/.test(reply.text) || reply.text === BARE_MENTION_REPLY,
+        }
+      );
+      this.report(turn.chatId, reply.text, this.deps.names?.[0] ?? 'Assistant');
+    }
     return reply;
   }
 

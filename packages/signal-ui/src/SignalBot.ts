@@ -19,6 +19,7 @@ import {
   chatKeys,
   type Log,
   type ToolSource,
+  chatAttention,
 } from '@holons/chat-ui';
 import {
   createBotHoloSphere,
@@ -82,6 +83,7 @@ export class SignalBot {
     const directory = new SignalGroupDirectory(api, log);
     const ui = new SignalUI({
       observe: this.tools.observe,
+      ...chatAttention(process.env),
       number: config.number,
       botAci: config.botAci,
       admins: config.admins,

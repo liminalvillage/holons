@@ -54,6 +54,7 @@ import {
   type MembershipSync,
   type PremiumGate,
   type Transcriber,
+  type AddressJudge,
   type HeardInChat,
 } from '@holons/chat-ui';
 import {
@@ -117,6 +118,10 @@ export interface SignalUIDeps {
   premium?: PremiumGate;
   /** A loaded extension that listens to group chats (`ToolSource.observe`). */
   observe?: (heard: HeardInChat) => void;
+  /** The names the assistant answers to in plain text (`assistantNames`). */
+  names?: readonly string[];
+  /** Decides whether a plain message naming or following the assistant is for it. */
+  judge?: AddressJudge | null;
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
   /** Host a received photo (Blossom); off when absent. */
@@ -170,6 +175,8 @@ export class SignalUI {
       agent: deps.agent,
       ...(deps.premium ? { premium: deps.premium } : {}),
       ...(deps.observe ? { observe: deps.observe } : {}),
+      ...(deps.names ? { names: deps.names } : {}),
+      ...(deps.judge ? { judge: deps.judge } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });
@@ -235,11 +242,12 @@ export class SignalUI {
     const photos = msg.attachments.filter(a => isImage(a) || isPdf(a));
     if (photos.length)
       this.recent.remember(groupId, msg.sourceUuid, msg.timestamp, photos);
-    const addressed = this.sandbox.isAddressed(
+    const addressed = await this.sandbox.addressed(
       groupId,
       [msg.sourceUuid],
       msg.text,
-      isAddressedToBot(msg, this.bot())
+      isAddressedToBot(msg, this.bot()),
+      msg.sourceName || undefined
     );
     if (
       !shouldRespondInGroup({

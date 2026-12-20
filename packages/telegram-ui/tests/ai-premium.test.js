@@ -121,7 +121,7 @@ function groupCtx(bot, text, extra = {}) {
   };
 }
 
-async function setup({ mode = 'required' } = {}) {
+async function setup({ mode = 'required', judge } = {}) {
   const hs = createHoloSphere({
     appName: 'tg-premium-test',
     store: { adapter: 'memory' },
@@ -150,6 +150,7 @@ async function setup({ mode = 'required' } = {}) {
   const ai = await new AIChat(bot, hs, premium, {
     agent,
     memberPubkey: id => `pub-${id}`,
+    judge: judge ?? null,
   }).init();
   return { hs, signer, bot, premium, ai, agent };
 }
@@ -413,6 +414,41 @@ describe('Premium (Stars)', () => {
       (await readPremium(t.hs, String(GROUP), [t.signer.pubkey])).grants
     ).toHaveLength(1);
     expect(await t.premium.gate.allowed(String(GROUP))).toBe(true);
+  });
+
+  it('joins the conversation without a mention only when the judge says so', async () => {
+    const judge = vi.fn(async q => /what/.test(q.text));
+    const t = await setup({ mode: 'off', judge });
+    t.agent.reply.mockResolvedValue({ text: 'Bread and milk.', images: [] });
+    const onMessage = t.bot.handlers.on.message.at(-1);
+    const next = vi.fn(async () => undefined);
+    const plain = text => groupCtx(t.bot, text, { entities: undefined, text });
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    // Plain talk: nobody is asked, the bot goes on, nothing answered.
+    await onMessage(plain('the gate is broken again'), next);
+    await settle();
+    expect(judge).not.toHaveBeenCalled();
+    expect(t.agent.reply).not.toHaveBeenCalled();
+    // Named in plain text and asked something: the agent answers, with the talk before it.
+    await onMessage(plain('holons, what is on the list?'), next);
+    await vi.waitFor(() => expect(t.agent.reply).toHaveBeenCalledTimes(1));
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(judge.mock.calls[0][0]).toMatchObject({ reason: 'named' });
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    expect(t.agent.reply.mock.calls[0][0]).toMatchObject({
+      text: 'holons, what is on the list?',
+      recent: [expect.objectContaining({ text: 'the gate is broken again' })],
+    });
+    // Right after its answer, a follow-up is judged; talk to each other stays theirs.
+    await vi.waitFor(() =>
+      expect(t.agent.reply.mock.results[0]?.type).toBe('return')
+    );
+    await settle();
+    await onMessage(plain('ok thanks everyone'), next);
+    await vi.waitFor(() => expect(judge).toHaveBeenCalledTimes(2));
+    expect(judge.mock.calls[1][0]).toMatchObject({ reason: 'following' });
+    expect(t.agent.reply).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledTimes(3);
   });
 
   it('other messages pass through', async () => {

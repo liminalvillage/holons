@@ -20,6 +20,7 @@ import { GroupHistories } from './history.js';
 import { MembershipSync, type MembershipOps } from './membership.js';
 import type { HeardInChat } from './toolSource.js';
 import { memoryStore } from './testing.js';
+import { FOLLOW_WINDOW_MS, type AddressJudge } from './addressing.js';
 
 const ADA: ChatParticipant = { id: 'ada', admin: true, name: 'Ada' };
 const BO: ChatParticipant = { id: 'bo' };
@@ -32,6 +33,8 @@ function setup(
     linkCodes?: ReturnType<typeof memoryStore>;
     keyOf?: (id: string) => string;
     observe?: (heard: HeardInChat) => void;
+    judge?: AddressJudge;
+    names?: string[];
   } = {}
 ) {
   const ops: MembershipOps = {
@@ -78,9 +81,22 @@ function setup(
     ...(personal ? { personal } : {}),
     ...(opts.linkCodes ? { linkCodes: opts.linkCodes } : {}),
     ...(opts.observe ? { observe: opts.observe } : {}),
+    ...(opts.judge ? { judge: opts.judge } : {}),
+    ...(opts.names ? { names: opts.names } : {}),
   });
   return { sandbox, ops, replies, agent, bindings, personal };
 }
+
+const bind = (bindings: HolosphereChatBindings) =>
+  bindings.set({
+    id: 'signal:g1',
+    provider: 'signal',
+    chatId: 'g1',
+    holonId: 'holon_1',
+    mode: 'linked',
+    chatName: 'Orto',
+    boundAt: 1,
+  } as never);
 
 const turn = (over: Partial<GroupTurn> = {}): GroupTurn => ({
   chatId: 'g1',
@@ -199,6 +215,8 @@ describe('ChatSandbox', () => {
       heard.map(h => [h.platform, h.chatId, h.holonId, h.senderName, h.text])
     ).toEqual([
       ['signal', 'g1', 'holon_1', undefined, 'add a task'],
+      // What the assistant answered is part of the conversation too.
+      ['signal', 'g1', 'holon_1', 'Assistant', 'ok holon_1'],
       ['signal', 'g1', 'holon_1', 'Ada', 'we are out of olive oil'],
     ]);
     // An observer that throws does not break the turn.
@@ -241,6 +259,77 @@ describe('ChatSandbox', () => {
     const t = setup();
     await t.sandbox.handleGroupMessage(turn({ text: '' }));
     expect(t.sandbox.expectsAnswer('g1', ['bo'])).toBe(true);
+  });
+
+  it('a plain message naming the assistant reaches it only when the judge says it is for it', async () => {
+    const judge = vi.fn(async (q: { text: string }) => /what/.test(q.text));
+    const t = setup({ judge, names: ['holons'] });
+    await bind(t.bindings);
+    t.sandbox.overhear('g1', 'the gate is broken', 'Ada');
+    expect(
+      await t.sandbox.addressed('g9', ['bo'], 'holons what is left?', false)
+    ).toBe(false); // unbound group: nobody is asked
+    expect(
+      await t.sandbox.addressed(
+        'g1',
+        ['bo'],
+        'Holons, what is left?',
+        false,
+        'Bo'
+      )
+    ).toBe(true);
+    expect(judge.mock.calls.at(-1)?.[0]).toMatchObject({
+      reason: 'named',
+      from: 'Bo',
+      recent: [{ from: 'Ada', text: 'the gate is broken' }],
+    });
+    expect(
+      await t.sandbox.addressed('g1', ['ada'], 'I told holons about it', false)
+    ).toBe(false);
+  });
+
+  it('stays quiet on plain talk that neither names it nor follows its answer', async () => {
+    const judge = vi.fn(async () => true);
+    const t = setup({ judge, names: ['holons'] });
+    expect(
+      await t.sandbox.addressed('g1', ['bo'], 'see you tomorrow', false)
+    ).toBe(false);
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('a follow-up right after its answer is judged; long after, it is not', async () => {
+    const now = { t: 0 };
+    const judge = vi.fn(async () => true);
+    const t = setup({ judge, names: ['holons'] });
+    (t.sandbox as unknown as { now: () => number }).now = () => now.t;
+    await t.sandbox.handleGroupMessage(turn({ text: 'add bread' }));
+    expect(await t.sandbox.addressed('g1', ['bo'], 'and milk too', false)).toBe(
+      true
+    );
+    expect(judge.mock.calls[0][0]).toMatchObject({
+      reason: 'following',
+      lastReply: { text: 'ok holon_1' },
+    });
+    now.t = FOLLOW_WINDOW_MS;
+    expect(await t.sandbox.addressed('g1', ['bo'], 'and eggs', false)).toBe(
+      false
+    );
+    expect(judge).toHaveBeenCalledTimes(1);
+  });
+
+  it('without premium nobody is judged (no cost, no offer)', async () => {
+    const judge = vi.fn(async () => true);
+    const t = setup({ judge, names: ['holons'] });
+    (t.sandbox as unknown as { deps: { premium: unknown } }).deps.premium = {
+      allowed: async () => false,
+      offer: () => 'buy',
+      describe: async () => '',
+    };
+    await bind(t.bindings);
+    expect(await t.sandbox.addressed('g1', ['bo'], 'holons, help', false)).toBe(
+      false
+    );
+    expect(judge).not.toHaveBeenCalled();
   });
 
   it('a reply that is not a question waits for nothing', async () => {

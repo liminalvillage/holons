@@ -50,6 +50,7 @@ import {
   type QuotedContext,
   type PremiumGate,
   type Transcriber,
+  type AddressJudge,
   type HeardInChat,
 } from '@holons/chat-ui';
 import {
@@ -161,6 +162,10 @@ export interface WhatsAppUIDeps {
   premium?: PremiumGate;
   /** A loaded extension that listens to group chats (`ToolSource.observe`). */
   observe?: (heard: HeardInChat) => void;
+  /** The names the assistant answers to in plain text (`assistantNames`). */
+  names?: readonly string[];
+  /** Decides whether a plain message naming or following the assistant is for it. */
+  judge?: AddressJudge | null;
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
@@ -210,6 +215,8 @@ export class WhatsAppUI {
       agent: deps.agent,
       ...(deps.premium ? { premium: deps.premium } : {}),
       ...(deps.observe ? { observe: deps.observe } : {}),
+      ...(deps.names ? { names: deps.names } : {}),
+      ...(deps.judge ? { judge: deps.judge } : {}),
       createHolon: deps.createHolon,
       log: deps.log,
     });
@@ -309,11 +316,12 @@ export class WhatsAppUI {
   ): Promise<void> {
     const ctx = contextInfoOf(msg.message);
     const botIds = this.botIds();
-    const addressed = this.sandbox.isAddressed(
+    const addressed = await this.sandbox.addressed(
       jid,
       idsOf(msg.key.participant, msg.key.participantAlt),
       extractText(msg.message),
-      isAddressedToBot(ctx, { ids: botIds })
+      isAddressedToBot(ctx, { ids: botIds }),
+      msg.pushName ?? undefined
     );
     if (
       !shouldRespondInGroup({
