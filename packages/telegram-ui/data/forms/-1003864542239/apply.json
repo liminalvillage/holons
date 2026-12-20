@@ -1,4 +1,6 @@
 {
+  "id": "apply",
+  "revision": 1,
   "version": "2.0.0",
   "metadata": {
     "title": "Liminal Village - Application",
@@ -270,6 +272,12 @@
       "storageKey": "visit"
     },
     {
+      "id": "event",
+      "type": "hidden",
+      "label": "Event (from the calendar)",
+      "storageKey": "event"
+    },
+    {
       "id": "section_dates",
       "type": "section",
       "title": "When would you like to come?",
@@ -417,6 +425,12 @@
       "title": "Contribution",
       "description": "How you’d like to take part in village life.\n\n🎬 Watch the 2030 Vision again before you answer: https://www.youtube.com/watch?v=XdhPXocPf9g — it shows the network you’d be contributing to; the roles and tasks below are how it comes to life.\n\nLiminal Village is part of a growing local-global regenerative network working toward a new way of living — more connected, balanced and life-supporting. During your stay, we ask you to contribute in ways that nourish yourself, the community, the commons and the village projects, keeping needs and yields in balance across personal, local and global scales.\n\n🌕 Volunteers stay at least one lunation (1 month), offering 20 hours a week.\n🤝 Shorter stays are asked for a financial contribution.\n🍲 Daily rhythm: everyone shares cooking, cleaning and recycling throughout their stay.\n\nMore in the Contribution Guidelines: https://docs.liminalvillage.com",
       "icon": "🌕"
+    },
+    {
+      "id": "watched",
+      "type": "hidden",
+      "label": "Rewatched the vision video",
+      "storageKey": "watched"
     },
     {
       "id": "tasks",

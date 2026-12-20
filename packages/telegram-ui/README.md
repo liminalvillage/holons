@@ -166,35 +166,46 @@ SHOW_QUESTS_AS_IMAGES=true       # Enable image mode
 QUEST_IMAGE_FAST_MODE=false      # Use simplified images
 NODE_ENV=development             # Environment mode
 APPLICATIONS_TOKEN=...           # Bearer secret for POST /applications (unset = refuse all)
-APPLICATIONS_HOLON=-1003864542239 # Holon that keeps web applications (default: Liminal Village)
+APPLICATIONS_HOLON=-1003864542239 # Holon a bare POST /applications means (its `apply` form)
 ```
 
-### Community applications
+### Applications and forms
 
-`/apply` runs the form in `data/booking.json` (a question with `showIf` is
-asked only when its condition holds — `{ "field": "visit", "in": [...] }`,
-`{ "field": …, "notIn": [...] }`, `{ "allEmpty": [...] }`, or a list of them
-— and a skipped question is not stored). Select answers are stored as option
-values (a list for `multi_select`, a string for `single_select`, with
-`other` among them when Other was chosen) and Other's text in
-`<storageKey>_other`.
+Every holon can have forms (an application, a pilot sign-up, an intake), and
+every one is handled the same way. A form is data, in
+`data/forms/<holon>/<form>.json` shipped with the bot or in the holon's own
+`forms/<form>` item (which wins when it's valid); its rules, conditions and
+summaries live in `@holons/core/forms`. Each surface renders it its own way:
+`/apply` asks Liminal Village's form here question by question, the websites
+show it as steps.
 
-The web form (liminalvillage.com/apply) posts each application to the bot's
-HTTP server:
+- A question with `showIf` is asked only when its condition holds
+  (`{ "field": …, "in": [...] }`, `{ "field": …, "notIn": [...] }`,
+  `{ "field": …, "gte": n }`, `{ "allEmpty": [...] }`, `{ "anyFilled": [...] }`,
+  or a list of them); a skipped question is not stored.
+- Select answers are option values (a list for `multi_select`), with `other`
+  among them when Other was chosen and its text in `<storageKey>_other`.
+- `hidden` fields are answers a surface fills in itself (the event an
+  applicant came from, a video watched): stored, never asked by the bot.
+
+Websites never write to Nostr themselves; they hand applications to the bot:
 
 ```
-POST /applications
-Authorization: Bearer <APPLICATIONS_TOKEN>
+GET  /forms/<holon>/<form>             the definition (without who gets notified)
+POST /applications/<holon>/<form>      Authorization: Bearer <APPLICATIONS_TOKEN>
+POST /applications                     the same, for APPLICATIONS_HOLON's `apply`
 { id, submittedAt, source: 'web', status: 'submitted', email, name, data }
-→ { ok: true, holon, lens: 'applications', id }
+→ { ok: true, holon, lens: 'applications', form, id, notified }
 ```
 
-The record goes to `APPLICATIONS_HOLON`'s `applications` lens, item id =
-`id` (a repeated id keeps the stored record). The lens is private: before the
-first write the bot locks it with `@holons/core/privacy` (audience: the holon
-itself, so its members read it), and it answers 503 rather than write in the
-clear if it cannot. Shape and sealing rules live in
-`@holons/core/applications`.
+Answers are checked against the form (unknown keys dropped, choices must be
+offered, required questions answered). The record keeps `form` and
+`revision` and goes to the holon's `applications` lens, item id = `id` (a
+repeated id keeps the stored record). The lens is private: before the first
+write the bot locks it with `@holons/core/privacy` (audience: the holon itself,
+so its members read it), and it answers 503 rather than write in the clear.
+A new application is posted, as a readable summary, to the form's
+`metadata.adminNotification.channel` (the bot must be able to post there).
 
 ## Commands Reference
 

@@ -556,7 +556,11 @@ export const serviceDefinitions = {
 
   bookingSystem: {
     factory: ({ telebot, database }) =>
-      new BookingSystem(telebot, database, './data/booking.json'),
+      new BookingSystem(
+        telebot,
+        database,
+        './data/forms/-1003864542239/apply.json'
+      ),
     singleton: true,
     dependencies: ['telebot', 'database'],
   },

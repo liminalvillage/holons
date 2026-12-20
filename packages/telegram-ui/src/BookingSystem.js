@@ -17,45 +17,13 @@ import InputScene from '../utils/InputScene.js';
 import NotificationService from '../utils/NotificationService.js';
 import { publishProfile } from './dna.js';
 import { normaliseLinkedin } from '../scenes/ikigaiScenes.js';
+import { fieldApplies } from '@holons/core/forms';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const isEmpty = v =>
-  Array.isArray(v) ? v.length === 0 : String(v ?? '').trim() === '';
-
-/**
- * Does a `showIf` condition hold for the answers so far? A condition is
- * - `{ field, in: [...] }`    — the answer (or any of a multi choice) is one of these
- * - `{ field, notIn: [...] }` — the answer is none of these
- * - `{ allEmpty: [...] }`     — every one of these fields is unanswered
- * - `{ anyFilled: [...] }`    — at least one of these fields is answered
- * - an array of conditions    — all of them hold
- * An unknown condition holds (the question is asked rather than lost).
- * @param {Object|Object[]} cond
- * @param {Object} data - answers keyed by storageKey
- * @returns {boolean}
- */
-export function conditionHolds(cond, data = {}) {
-  if (!cond) return true;
-  if (Array.isArray(cond)) return cond.every(c => conditionHolds(c, data));
-  if (Array.isArray(cond.allEmpty)) {
-    return cond.allEmpty.every(key => isEmpty(data[key]));
-  }
-  if (Array.isArray(cond.anyFilled)) {
-    return cond.anyFilled.some(key => !isEmpty(data[key]));
-  }
-  if (cond.field) {
-    const v = data[cond.field];
-    const values = Array.isArray(v) ? v : [v];
-    if (Array.isArray(cond.in)) return values.some(x => cond.in.includes(x));
-    if (Array.isArray(cond.notIn)) {
-      return !values.some(x => cond.notIn.includes(x));
-    }
-  }
-  console.warn('BookingSystem: unknown showIf condition', cond);
-  return true;
-}
+// Which questions are asked: one rule for the bot, the web and the intake.
+export { conditionHolds, fieldApplies } from '@holons/core/forms';
 
 /**
  * The answers that go on the applicant's public profile, per the form's
@@ -75,11 +43,6 @@ export function profileFields(profile, data = {}) {
     if (v) out[key] = v;
   }
   return Object.keys(out).length ? out : null;
-}
-
-/** Is this field asked, given the answers so far? */
-export function fieldApplies(field, data = {}) {
-  return conditionHolds(field?.showIf, data);
 }
 
 /**
@@ -126,7 +89,7 @@ export function selectionToData(type, result) {
  * @property {NotificationService} notificationService - Admin notification handler
  *
  * @example
- * const bookingSystem = new BookingSystem(bot, db, './data/booking.json');
+ * const bookingSystem = new BookingSystem(bot, db, './data/forms/-1003864542239/apply.json');
  * // User enters /apply to begin the application
  */
 export default class BookingSystem {
@@ -134,9 +97,9 @@ export default class BookingSystem {
    * Create a new BookingSystem
    * @param {Object} bot - Telegraf bot instance
    * @param {Object} db - Database instance
-   * @param {string} configPath - Path to booking.json configuration file
+   * @param {string} configPath - Path to the form's definition (data/forms/<holon>/<form>.json)
    */
-  constructor(bot, db, configPath = './data/booking.json') {
+  constructor(bot, db, configPath = './data/forms/-1003864542239/apply.json') {
     this.bot = bot;
     this.db = db;
     this.config = null;
@@ -240,9 +203,10 @@ export default class BookingSystem {
         };
 
         // Build sequence from config sections
-        ctx.session.bookingSequence = this.config.sections.map(
-          s => `booking_${s.id}`
-        );
+        // Hidden answers are filled in by other surfaces, never asked here.
+        ctx.session.bookingSequence = this.config.sections
+          .filter(s => s.type !== 'hidden')
+          .map(s => `booking_${s.id}`);
         ctx.session.bookingStage = -1;
 
         // Send welcome message
@@ -299,6 +263,8 @@ export default class BookingSystem {
         return this.createMultiSelectFieldScene(sceneId, field);
       case 'date':
         return this.createDateFieldScene(sceneId, field);
+      case 'hidden':
+        return null; // filled in by other surfaces, never asked
       default:
         console.warn(
           `BookingSystem: Unknown field type "${field.type}" for field "${field.id}"`

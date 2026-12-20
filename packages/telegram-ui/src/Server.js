@@ -116,7 +116,14 @@ class Server {
     this.setupRefreshEndpoints(app);
 
     // Community applications from the web, kept sealed (ApplicationsIntake.js)
-    mountApplications(app, { getDb: () => this.services.database, log });
+    mountApplications(app, {
+      getDb: () => this.services.database,
+      log,
+      notify: (chatId, text) =>
+        this.bot.telegram.sendMessage(chatId, text, {
+          disable_web_page_preview: true,
+        }),
+    });
 
     // Global error handler
     this.setupGlobalErrorHandler(app);

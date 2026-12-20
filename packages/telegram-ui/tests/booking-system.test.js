@@ -10,11 +10,13 @@ import BookingSystem, {
   profileFields,
   selectionToData,
 } from '../src/BookingSystem.js';
-import booking from '../data/booking.json' with { type: 'json' };
+import booking from '../data/forms/-1003864542239/apply.json' with { type: 'json' };
 
-const CONFIG = fileURLToPath(new URL('../data/booking.json', import.meta.url));
+const CONFIG = fileURLToPath(
+  new URL('../data/forms/-1003864542239/apply.json', import.meta.url)
+);
 
-/** A BookingSystem over the real booking.json, with a bot that only records. */
+/** A BookingSystem over Liminal Village's real `apply` form, with a bot that only records. */
 function system() {
   const bot = {
     stage: { register: vi.fn() },
@@ -26,7 +28,9 @@ function system() {
 
 /** A context mid-application, standing on `fieldId` with `data` answered. */
 function ctxAt(sys, fieldId, data = {}) {
-  const bookingSequence = sys.config.sections.map(s => `booking_${s.id}`);
+  const bookingSequence = sys.config.sections
+    .filter(s => s.type !== 'hidden')
+    .map(s => `booking_${s.id}`);
   // A Telegraf Context (scene middleware insists), with no update behind it.
   const ctx = new Context(
     { update_id: 1, message: { from: { id: 42 }, chat: { id: 42 } } },
@@ -51,7 +55,7 @@ async function openField(sys, fieldId, ctx) {
   return state;
 }
 
-describe('booking.json', () => {
+describe('Liminal Village apply form', () => {
   const byKey = Object.fromEntries(
     booking.sections
       .filter(s => s.type !== 'section')
@@ -60,7 +64,9 @@ describe('booking.json', () => {
 
   it('asks the web form’s questions, in its order', () => {
     expect(
-      booking.sections.filter(s => s.type !== 'section').map(s => s.storageKey)
+      booking.sections
+        .filter(s => s.type !== 'section' && s.type !== 'hidden')
+        .map(s => s.storageKey)
     ).toEqual([
       'name',
       'email',
@@ -88,6 +94,20 @@ describe('booking.json', () => {
       'capacity',
       'social_links',
     ]);
+  });
+
+  it('never asks the answers the website fills in itself', () => {
+    expect(
+      booking.sections.filter(s => s.type === 'hidden').map(s => s.storageKey)
+    ).toEqual(['event', 'watched']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sys = system();
+    expect(sys.sceneMap.has('event')).toBe(false);
+    expect(sys.sceneMap.has('watched')).toBe(false);
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('Unknown field type')
+    );
+    warn.mockRestore();
   });
 
   it('keeps the travel questions for those who come in person', () => {
