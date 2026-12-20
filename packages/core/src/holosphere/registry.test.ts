@@ -6,6 +6,7 @@ import {
   HOLONS_REGISTRY_TABLE,
   buildRegistryEntry,
   registerHolon,
+  registeredNames,
   searchHolons,
   searchRegistry,
 } from './registry.js';
@@ -108,5 +109,46 @@ describe('searchRegistry', () => {
     expect(hs.getAllGlobal).toHaveBeenCalledWith(HOLONS_REGISTRY_TABLE);
     const broken = { getAllGlobal: vi.fn(async () => { throw new Error('offline'); }) };
     expect(await searchHolons(broken, 'forno')).toEqual([]);
+  });
+});
+
+describe('what a hit says about itself', () => {
+  const rows = [
+    { id: 'holon_aaaaaaaaaaaa', name: 'Commons', purpose: ' The village fund ', type: 'pot' },
+    { id: 'holon_bbbbbbbbbbbb', name: 'Commons', type: 'pot' },
+  ];
+
+  it('carries the purpose when there is one, and who signed the entry when the store knows', async () => {
+    expect(searchRegistry(rows, 'commons')).toEqual([
+      { id: 'holon_aaaaaaaaaaaa', name: 'Commons', type: 'pot', purpose: 'The village fund' },
+      { id: 'holon_bbbbbbbbbbbb', name: 'Commons', type: 'pot' },
+    ]);
+    const hs = {
+      getAllGlobal: vi.fn(async () => rows),
+      store: { list: () => [{ item: rows[1], pubkey: 'AB'.repeat(32) }, { item: null, pubkey: 'cd'.repeat(32) }] },
+    };
+    const hits = await searchHolons(hs, 'commons');
+    expect(hits.map((h) => h.by)).toEqual([undefined, 'ab'.repeat(32)]);
+    // No store, or one that throws: the hits stand without their signer.
+    const bare = await searchHolons({ getAllGlobal: async () => rows, store: { list: () => { throw new Error('closed'); } } }, 'commons');
+    expect(bare.map((h) => h.by)).toEqual([undefined, undefined]);
+  });
+});
+
+describe('registeredNames', () => {
+  it('names the ids the registry knows, and is quiet about the rest', async () => {
+    const hs = {
+      getAllGlobal: vi.fn(async () => [
+        { id: 'holon_aaaaaaaaaaaa', name: ' Compost ' },
+        { id: 'holon_bbbbbbbbbbbb', name: '' },
+        { id: 'holon_cccccccccccc', name: 'Kitchen' },
+      ]),
+    };
+    expect(await registeredNames(hs, ['holon_aaaaaaaaaaaa', 'holon_bbbbbbbbbbbb', 'holon_zzzzzzzzzzzz', ''])).toEqual({
+      holon_aaaaaaaaaaaa: 'Compost',
+    });
+    expect(await registeredNames(hs, [])).toEqual({});
+    const broken = { getAllGlobal: async () => { throw new Error('offline'); } };
+    expect(await registeredNames(broken, ['holon_aaaaaaaaaaaa'])).toEqual({});
   });
 });

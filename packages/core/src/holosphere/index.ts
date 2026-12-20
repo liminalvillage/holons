@@ -55,10 +55,14 @@ export { sourceHolonId, sourceRef, deleteRef, recordKey, type DeleteRef } from '
 export {
   HOLONS_REGISTRY_TABLE,
   buildRegistryEntry,
+  holonsRegisteredBy,
   registerHolon,
+  registeredNames,
   searchHolons,
   searchRegistry,
   type HolonRegistryEntry,
   type HolonSearchHit,
   type RegisterHolonInput,
+  type RegistryAuthorHost,
+  type RegistryReadHost,
 } from './registry.js';

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import * as nip19 from 'nostr-tools/nip19';
 import { diamond, F1, F2, J, POT, seats } from './flow-graph.fixture.js';
-import { indexFlowGraph, partiesByAddress, resolveParty, seatersOf } from './flow-graph-index.js';
+import { holonsAbove, indexFlowGraph, partiesByAddress, resolveParty, seatersOf } from './flow-graph-index.js';
 
 const WALLET = '0xAbCdEf0000000000000000000000000000000001';
 const KEY = 'b'.repeat(64);
@@ -33,6 +33,13 @@ describe('indexFlowGraph', () => {
     expect(seaters[1]).toMatchObject({ via: 'exterior', zone: 1 });
     expect(seatersOf(index(), POT)).toEqual([]);
     expect(seatersOf(index(), 'nobody')).toEqual([]);
+  });
+
+  it('lists every holon above a party: whoever pays it, however far up', () => {
+    expect([...holonsAbove(index(), J)].sort()).toEqual([POT, F1, F2].sort());
+    expect([...holonsAbove(index(), '111')].sort()).toEqual([POT, F1, F2, J].sort());
+    expect(holonsAbove(index(), POT).size).toBe(0);
+    expect(holonsAbove(index(), 'nobody').size).toBe(0);
   });
 
   it('finds the parties paid at an address, whatever its case', () => {

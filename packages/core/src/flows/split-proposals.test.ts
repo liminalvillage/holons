@@ -9,6 +9,7 @@ import {
   buildSplitProposal,
   buildSplitVerdict,
   foldSplitProposals,
+  proposalsAwaiting,
   splitQuorum,
   splitSaveHash,
   storedSplit,
@@ -96,5 +97,22 @@ describe('foldSplitProposals', () => {
   it('refuses a proposal without a split or a base', () => {
     expect(() => buildSplitProposal({ split: SPLIT, base: '' })).toThrow();
     expect(() => buildSplitProposal({ split: null as never, base: BASE })).toThrow();
+  });
+});
+
+describe('proposalsAwaiting', () => {
+  it('lists the pending proposals a key has not answered yet, and none that are stale', () => {
+    const p = propose(a.sk);
+    const q = propose(a.sk, T0 + 1);
+    const f = fold([p, q, say(b.sk, q.id, 'dispute', T0 + 5, 'no')], [a.pk, b.pk, c.pk]);
+    // The proposer already said yes by proposing; b answered one of the two; c answered neither.
+    expect(proposalsAwaiting(f.open, a.pk)).toEqual([]);
+    expect(proposalsAwaiting(f.open, b.pk).map((x) => x.id)).toEqual([p.id]);
+    expect(proposalsAwaiting(f.open, c.pk.toUpperCase()).map((x) => x.id).sort()).toEqual([p.id, q.id].sort());
+    expect(proposalsAwaiting(f.open, c.pk, [p.id]).map((x) => x.id)).toEqual([q.id]);
+    expect(proposalsAwaiting(f.open, '')).toEqual([]);
+    // One that passed waits on nobody's word.
+    const passed = fold([p, say(b.sk, p.id, 'attest', T0 + 5)], [a.pk, b.pk, c.pk]);
+    expect(proposalsAwaiting(passed.open, c.pk)).toEqual([]);
   });
 });

@@ -82,12 +82,12 @@ export function registerApplicationsTools(server: McpServer, deps: ToolDeps): vo
     'fund_application_verdict',
     {
       description:
-        'Answer an application as an admin of the fund. `approve` federates the applicant with the fund (a holon; a person needs no link), places it on the fund\'s OUTERMOST ring (or `ring`) unless it already sits on one, and attests the application — safe to repeat. `decline` records the reason and touches neither the link nor the split. Refused unless the MCP instance key is an admin of the fund. Wraps approveApplication / declineApplication.',
+        'Answer an application as an admin of the fund. `approve` federates the applicant with the fund (a holon; a person needs no link), places it on the ring most of the fund\'s recipients already sit on — a share like theirs; the first ring when nobody sits yet — (or `ring`) unless it already sits on one, and attests the application — safe to repeat. `decline` records the reason and touches neither the link nor the split. Refused unless the MCP instance key is an admin of the fund. Wraps approveApplication / declineApplication.',
       inputSchema: {
         fund: z.string(),
         applicationId: z.string().describe('The `apply` entry id, from fund_applications.'),
         verdict: z.enum(['approve', 'decline']),
-        ring: z.number().int().min(1).max(10).optional().describe('Approve onto this ring instead of the outermost.'),
+        ring: z.number().int().min(1).max(10).optional().describe('Approve onto this ring instead of the one most already sit on.'),
         reason: z.string().optional().describe('Decline: what the applicant will read.'),
       },
     },

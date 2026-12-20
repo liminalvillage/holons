@@ -435,6 +435,7 @@ export {
   partiesByAddress,
   resolveParty,
   seatersOf,
+  holonsAbove,
   type FlowGraphIndex,
   type Seater,
 } from './flow-graph-index.js';
@@ -540,8 +541,15 @@ export {
 } from './project-claims-load.js';
 export {
   MAX_SPLIT_RINGS,
+  MIN_SHARE,
   addRecipient,
   draftChanges,
+  fitShares,
+  joinRing,
+  joinRingOf,
+  setShare,
+  shareChanges,
+  type ShareChange,
   draftFromInputs,
   draftToSave,
   draftWithSave,
@@ -568,6 +576,7 @@ export {
   buildSplitProposal,
   buildSplitVerdict,
   foldSplitProposals,
+  proposalsAwaiting,
   splitQuorum,
   splitSaveHash,
   storedSplit,
@@ -743,11 +752,14 @@ export {
   type VentureYield,
 } from './ventures.js';
 
-export { linkSeatedHolons, seatableParty, type SeatableParty } from './seating.js';
+export { SPLIT_LOOP, isKeyOrLink, linkSeatedHolons, seatableParty, seatingLoop, splitLoopError, type SeatableParty } from './seating.js';
+export { DEFAULT_POT_ABOVE_HOLONS, potAbove, type PotAbove, type PotAboveOptions } from './pot-above.js';
 export {
   HOLON_DESCRIPTION_MAX,
   HOLON_NAME_MAX,
   STARTER_SPLIT,
+  cleanHolonName,
+  renameHolon,
   startHolon,
   type StartHolonInput,
   type StartedHolon,

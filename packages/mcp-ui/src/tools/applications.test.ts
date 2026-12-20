@@ -29,7 +29,7 @@ async function setup() {
 }
 
 describe('fund application tools', () => {
-  it('asks, lists, approves onto the outermost ring', async () => {
+  it('asks, lists, approves onto the first ring of a fund nobody sits in yet', async () => {
     const { hs, call } = await setup();
     const asked = await call('fund_apply', { fund: 'holon_fund', party: 'holon_alder', name: 'Alder', note: 'trees' });
     expect(asked).toMatchObject({ failed: false, success: true, withdrawn: false });
@@ -38,8 +38,8 @@ describe('fund application tools', () => {
     expect(listed.applications[0]).toMatchObject({ id: asked.id, party: 'holon_alder', name: 'Alder', note: 'trees', status: 'pending' });
 
     const yes = await call('fund_application_verdict', { fund: 'holon_fund', applicationId: asked.id, verdict: 'approve' });
-    expect(yes).toMatchObject({ failed: false, party: 'holon_alder', kind: 'holon', ring: 2, placed: true });
-    expect(readZoneAssignments(await hs.get('holon_fund', 'settings', 'holon_fund'))).toEqual({ holon_alder: 2 });
+    expect(yes).toMatchObject({ failed: false, party: 'holon_alder', kind: 'holon', ring: 1, placed: true });
+    expect(readZoneAssignments(await hs.get('holon_fund', 'settings', 'holon_fund'))).toEqual({ holon_alder: 1 });
     expect((await call('fund_applications', { fund: 'holon_fund' })).applications[0].status).toBe('approved');
   });
 

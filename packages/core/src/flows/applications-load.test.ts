@@ -17,7 +17,8 @@ import {
   withdrawApplication,
   APPLICATIONS_SETTLE_MS,
 } from './applications-load.js';
-import { readZoneAssignments, readZonePeople } from './settings.js';
+import { SPLIT_LOOP } from './seating.js';
+import { readZoneAssignments, readZonePeople, saveAllocationConfig } from './settings.js';
 
 const APP = 'applications-load-test';
 const T0 = 1_760_000_000;
@@ -50,18 +51,35 @@ describe('applications against the store', () => {
     expect(ctx.pending.map((a) => [a.id, a.party, a.note, a.verified])).toEqual([[id, PROJECT, 'we plant trees', false]]);
   });
 
-  it('approving a holon links it, places it on the outermost ring and attests — once', async () => {
+  it('does not approve a holon that pays the fund: the seat would send money round', async () => {
+    const hs = await fund();
+    await saveAllocationConfig(hs, 'holon_root', { interiorPercent: 0, nzones: 1 }, { [FUND]: 1 });
+    const id = arrive(hs, testKey().sk, 'holon_root', T0 + 10);
+    await expect(approveApplication(hs, FUND, id)).rejects.toMatchObject({ code: SPLIT_LOOP, holon: 'holon_root' });
+    expect(readZoneAssignments(await hs.get(FUND, 'settings', FUND))).toEqual({});
+    expect((await getFederationSnapshot(hs, FUND)).federated).not.toContain('holon_root');
+    expect((await loadApplications(hs, FUND)).byParty.holon_root.status).toBe('pending');
+  });
+
+  it('approving a holon links it, places it for an equal share (the first ring when nobody sits yet) and attests — once', async () => {
     const hs = await fund();
     const id = arrive(hs, testKey().sk, PROJECT, T0 + 10);
-    expect(await approveApplication(hs, FUND, id)).toEqual({ party: PROJECT, kind: 'holon', ring: 3, linked: true, placed: true, pays: true });
+    expect(await approveApplication(hs, FUND, id)).toEqual({ party: PROJECT, kind: 'holon', ring: 1, linked: true, placed: true, pays: true });
     const settings = await hs.get(FUND, 'settings', FUND);
-    expect(readZoneAssignments(settings)).toEqual({ [PROJECT]: 3 });
+    expect(readZoneAssignments(settings)).toEqual({ [PROJECT]: 1 });
     expect((await getFederationSnapshot(hs, FUND)).federated).toContain(PROJECT);
     expect((await loadApplications(hs, FUND)).byParty[PROJECT].status).toBe('approved');
 
     // Again: nothing left to do, and nothing is moved.
-    expect(await approveApplication(hs, FUND, id, { ring: 1 })).toEqual({ party: PROJECT, kind: 'holon', ring: 3, linked: false, placed: false, pays: true });
-    expect(readZoneAssignments(await hs.get(FUND, 'settings', FUND))).toEqual({ [PROJECT]: 3 });
+    expect(await approveApplication(hs, FUND, id, { ring: 3 })).toEqual({ party: PROJECT, kind: 'holon', ring: 1, linked: false, placed: false, pays: true });
+    expect(readZoneAssignments(await hs.get(FUND, 'settings', FUND))).toEqual({ [PROJECT]: 1 });
+  });
+
+  it('an approved applicant joins the ring most already sit on', async () => {
+    const hs = await fund();
+    await hs.put(FUND, 'settings', { id: FUND, allocation: { interiorPercent: 0, steepness: 50, nzones: 3, zones: { holon_a: 3 }, people: { '11': 3, '12': 1 } } });
+    const id = arrive(hs, testKey().sk, PERSON, T0 + 10);
+    expect((await approveApplication(hs, FUND, id)).ring).toBe(3);
   });
 
   it('approving a person places them among the people, on the ring asked for', async () => {

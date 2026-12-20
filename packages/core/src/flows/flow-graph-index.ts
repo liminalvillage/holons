@@ -79,6 +79,29 @@ export function seatersOf(index: FlowGraphIndex, id: string): Seater[] {
     .sort((a, b) => b.share - a.share || b.local - a.local);
 }
 
+/**
+ * Every party above `id`: whoever pays it, and whoever pays them, as far up
+ * as the graph goes. Seating one of these under `id` would send money round
+ * in a loop. A loop already in the graph is walked once; `id` is never its
+ * own ancestor.
+ */
+export function holonsAbove(index: FlowGraphIndex, id: string): Set<string> {
+  const above = new Set<string>();
+  let ring = [id];
+  while (ring.length) {
+    const next: string[] = [];
+    for (const at of ring) {
+      for (const link of index.into.get(at) ?? []) {
+        if (link.source === id || above.has(link.source)) continue;
+        above.add(link.source);
+        next.push(link.source);
+      }
+    }
+    ring = next;
+  }
+  return above;
+}
+
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
 
 /** The parties paid at `address`, in graph order. */

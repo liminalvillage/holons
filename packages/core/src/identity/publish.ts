@@ -5,8 +5,10 @@
 // kind 0 they already have, lay the edit over it, sign with their own key.
 // Kind 0 is replaceable per pubkey with no `d`, so a blind write from here
 // would erase whatever another Nostr client set (nip05, lud16, banner…).
-// Telegram-derived keys never come through here — the bot projects theirs
-// from the `users` record, and those keys have no life outside Holons.
+// A Telegram-derived key is usually named by the bot, which projects its
+// kind 0 from the `users` record; where that has not happened, the person's
+// own sign-in fills the name in through here (`own-name.ts`, mode `fill`),
+// never over one already published.
 
 import type { NostrSigner } from '../holosphere/signers.js';
 import { profileContent } from '../nostr/codecs/profile.js';

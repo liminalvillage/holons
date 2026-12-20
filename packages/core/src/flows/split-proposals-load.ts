@@ -17,7 +17,7 @@
 import { isHolonAdmin, resolveHolonAuthority } from '../holosphere/authority.js';
 import { holonMembers } from '../protocol/founding.js';
 import { loadAllocationInputs } from './cascade-load.js';
-import { linkSeatedHolons } from './seating.js';
+import { linkSeatedHolons, seatingLoop, splitLoopError } from './seating.js';
 import { saveAllocationConfig } from './settings.js';
 import type { SplitSave } from './split-draft.js';
 import {
@@ -97,7 +97,14 @@ async function settle(holosphere: any, holon: string, id: string): Promise<Split
   return p;
 }
 
-/** Put a whole split forward, drafted against the split as stored now. */
+/**
+ * Put a whole split forward, drafted against the split as stored now.
+ *
+ * A holon it newly seats must not pay this one back, itself or through the
+ * holons under it (`seatingLoop`): such a split is refused with the
+ * `SPLIT_LOOP` code before anything is written. Seats already stored are
+ * left be, so a loop someone wrote before can still be taken out.
+ */
 export async function proposeSplit(
   holosphere: any,
   holonId: string,
@@ -105,7 +112,11 @@ export async function proposeSplit(
 ): Promise<{ id: string; proposal: SplitProposal | null }> {
   const holon = String(holonId ?? '');
   await mustSteer(holosphere, holon);
-  const base = await currentBase(holosphere, holon);
+  const stored = await loadAllocationInputs(holosphere, holon);
+  const seated = Object.keys(input.split.zones ?? {}).filter((id) => !(Number(stored.zones?.[id]) >= 1));
+  const loop = await seatingLoop(holosphere, holon, seated);
+  if (loop) throw splitLoopError(loop);
+  const base = splitSaveHash(storedSplit(stored as never));
   const p = buildSplitProposal({ split: input.split, base, note: input.note });
   const event = await holosphere.append(holon, FLOW_SPLIT_PROPOSALS_LENS, p.item, { refs: p.refs });
   return { id: event.id, proposal: await settle(holosphere, holon, event.id) };

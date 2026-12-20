@@ -186,4 +186,14 @@ export {
   type ProfileQueryHost,
 } from './profiles.js';
 export { publishProfile, type ProfilePatch, type ProfilePublishHost, type PublishProfileOptions } from './publish.js';
+export {
+  OWN_NAME_MAX,
+  cleanOwnName,
+  decideOwnName,
+  ensureOwnName,
+  offeredName,
+  type EnsuredOwnName,
+  type OwnNameDecision,
+  type OwnNameMode,
+} from './own-name.js';
 export { createNameResolver, type NameResolver, type NameResolverOptions, type ResolverHost } from './resolver.js';

@@ -7,7 +7,7 @@
  *
  * Approving is three writes, in the order that leaves the least behind if
  * one fails: link the applicant (a holon must be in the federation record
- * to be read back from a ring), place it on the outermost ring, then say so
+ * to be read back from a ring), place it where most already sit, then say so
  * on the log. Each is skipped when it already holds, so approving twice —
  * or after a failed third step — is safe.
  *
@@ -27,7 +27,8 @@ import {
   type FoldedApplications,
 } from './applications.js';
 import { loadAllocationInputs, onwardParties } from './cascade-load.js';
-import { linkSeatedHolons } from './seating.js';
+import { linkSeatedHolons, seatingLoop, splitLoopError } from './seating.js';
+import { joinRingOf } from './split-draft.js';
 import {
   readAllocationConfig,
   readApplicationsOpen,
@@ -178,7 +179,8 @@ export interface ApprovedApplication {
 
 /**
  * Approve: federate the applicant when it is a holon, place it on the fund's
- * outermost ring unless it already sits on one, and attest the application.
+ * ring most already sit on — an equal share with them (`joinRingOf`) — unless
+ * it already sits on one, and attest the application.
  */
 export async function approveApplication(
   holosphere: any,
@@ -197,15 +199,19 @@ export async function approveApplication(
   const people = readZonePeople(settings);
   const nzones = Math.max(1, config.nzones);
   const wanted = Math.floor(Number(opts.ring));
-  const ring = Number.isFinite(wanted) && wanted >= 1 ? Math.min(wanted, nzones) : nzones;
+  const ring =
+    Number.isFinite(wanted) && wanted >= 1 ? Math.min(wanted, nzones) : joinRingOf([...Object.values(zones), ...Object.values(people)], nzones);
+
+  const seated = kind === 'holon' ? zones[party] : people[party];
+  const placed = !(Number(seated) >= 1);
+  // A holon that pays this fund cannot also be paid by it: money would come back round.
+  if (kind === 'holon' && placed && (await seatingLoop(holosphere, fund, [party]))) throw splitLoopError(party);
 
   // Value follows the split, not a lens: the link carries no data either way.
   const linked =
     kind === 'holon' &&
     (await linkSeatedHolons(holosphere, fund, [party], application.name ? { [party]: application.name } : {})).length > 0;
 
-  const seated = kind === 'holon' ? zones[party] : people[party];
-  const placed = !(Number(seated) >= 1);
   if (placed) {
     if (kind === 'holon') await saveAllocationConfig(holosphere, fund, {}, { ...zones, [party]: ring });
     else await saveAllocationConfig(holosphere, fund, {}, undefined, { ...people, [party]: ring });

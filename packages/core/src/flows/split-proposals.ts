@@ -146,6 +146,23 @@ export function storedSplit(input: {
   };
 }
 
+/**
+ * The open proposals still waiting on `key`'s word: pending, not stale
+ * (`stale`: drafted against a split that has since moved, so no word can
+ * pass them), and neither a yes nor a no from that key yet. Whether the key
+ * is an admin is the caller's to know: only an admin's word counts.
+ */
+export function proposalsAwaiting(
+  open: readonly SplitProposal[],
+  key: string | null | undefined,
+  stale: readonly string[] = [],
+): SplitProposal[] {
+  const me = String(key ?? '').toLowerCase();
+  if (!me) return [];
+  const said = (keys: readonly string[]) => keys.some((k) => String(k).toLowerCase() === me);
+  return open.filter((p) => p.status === 'pending' && !stale.includes(p.id) && !said(p.yes) && !said(p.no));
+}
+
 export function buildSplitProposal(input: { split: SplitSave; base: string; note?: string }): Appendable<SplitProposeBody> {
   if (!input.split || typeof input.split !== 'object') throw new Error('A proposal carries the split it proposes');
   if (!input.base) throw new Error('A proposal names the split it was drafted against');

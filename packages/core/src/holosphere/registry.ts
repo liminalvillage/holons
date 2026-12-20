@@ -106,6 +106,10 @@ export interface HolonSearchHit {
   id: string;
   name: string;
   type: string;
+  /** What the holon says it is for, when it says. */
+  purpose?: string;
+  /** The key that signed its registry entry — who started it — when the store knows. */
+  by?: string;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v));
@@ -124,7 +128,7 @@ export function searchRegistry(entries: readonly unknown[], query: string, limit
   const push = (e: HolonRegistryEntry) => {
     if (seen.has(e.id)) return;
     seen.add(e.id);
-    hits.push({ id: e.id, name: e.name, type: e.type });
+    hits.push({ id: e.id, name: e.name, type: e.type, ...(e.purpose.trim() ? { purpose: e.purpose.trim() } : {}) });
   };
   const rows = entries
     .map((e) => buildRegistryEntry((e ?? {}) as RegisterHolonInput))
@@ -143,18 +147,88 @@ export function searchRegistry(entries: readonly unknown[], query: string, limit
   return hits.slice(0, limit);
 }
 
-/** Search the global registry by name or id (never a key field: an npub is a personal holon's id). */
+/** What the registry reads need of holosphere: the table, and — when there is a store — who signed each entry. */
+export interface RegistryReadHost extends Pick<HoloSphere, 'getAllGlobal'> {
+  store?: { list?(holon: string | null, lens: string): Array<{ item?: unknown; pubkey?: string | null }> };
+}
+
+async function readRegistry(holosphere: RegistryReadHost): Promise<unknown[]> {
+  try {
+    const raw = await holosphere.getAllGlobal(HOLONS_REGISTRY_TABLE);
+    return Array.isArray(raw) ? raw : Object.values(raw ?? {});
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Search the global registry by name or id (never a key field: an npub is a
+ * personal holon's id). A hit says who started it (`by`) when the store
+ * knows who signed its entry: two holons of one name are told apart by that.
+ */
 export async function searchHolons(
-  holosphere: Pick<HoloSphere, 'getAllGlobal'>,
+  holosphere: RegistryReadHost,
   query: string,
   limit = 20,
 ): Promise<HolonSearchHit[]> {
-  let entries: unknown[] = [];
+  const hits = searchRegistry(await readRegistry(holosphere), query, limit);
+  if (!hits.length) return hits;
+  const signer = new Map<string, string>();
   try {
-    const raw = await holosphere.getAllGlobal(HOLONS_REGISTRY_TABLE);
-    entries = Array.isArray(raw) ? raw : Object.values(raw ?? {});
+    for (const rec of holosphere.store?.list?.(null, HOLONS_REGISTRY_TABLE) ?? []) {
+      const id = String((rec?.item as { id?: unknown } | null)?.id ?? '').trim();
+      const key = String(rec?.pubkey ?? '').toLowerCase();
+      if (id && key) signer.set(id, key);
+    }
   } catch {
-    entries = [];
+    // No store to ask: the hits stand without their signer.
   }
-  return searchRegistry(entries, query, limit);
+  return hits.map((h) => (signer.has(h.id) ? { ...h, by: signer.get(h.id)! } : h));
+}
+
+/**
+ * The names the registry holds for these holon ids: what to call a holon
+ * no map reaches yet — one a proposal would seat, one just started. An id
+ * the registry does not know, or knows only by its derived name, is left
+ * out. Quiet: none when the registry cannot be read.
+ */
+export async function registeredNames(holosphere: RegistryReadHost, ids: Iterable<string>): Promise<Record<string, string>> {
+  const wanted = new Set([...ids].map((id) => String(id ?? '').trim()).filter(Boolean));
+  const out: Record<string, string> = {};
+  if (!wanted.size) return out;
+  for (const raw of await readRegistry(holosphere)) {
+    const doc = (raw ?? {}) as RegisterHolonInput;
+    const id = doc.id == null ? '' : String(doc.id).trim();
+    const name = (doc.name ?? '').toString().trim();
+    if (wanted.has(id) && name) out[id] = name;
+  }
+  return out;
+}
+
+/** What `holonsRegisteredBy` needs of holosphere: the table, and who signed each entry. */
+export type RegistryAuthorHost = RegistryReadHost;
+
+/**
+ * The holons whose registry entry `pubkey` signed: the ones that key started
+ * (`startHolon` registers what it founds), found again on any device the key
+ * signs in on, oldest first. Whether the key still steers one is the holon's
+ * own word — ask it (`holonRole`). Quiet: none when the registry cannot be read.
+ */
+export async function holonsRegisteredBy(holosphere: RegistryAuthorHost, pubkey: string | null | undefined): Promise<HolonRegistryEntry[]> {
+  const key = String(pubkey ?? '').trim().toLowerCase();
+  if (!key) return [];
+  try {
+    // The read is what pulls the table from the relays; the store says who signed what.
+    await holosphere.getAllGlobal(HOLONS_REGISTRY_TABLE);
+  } catch {
+    return [];
+  }
+  const out: HolonRegistryEntry[] = [];
+  for (const rec of holosphere.store?.list?.(null, HOLONS_REGISTRY_TABLE) ?? []) {
+    if (String(rec?.pubkey ?? '').toLowerCase() !== key) continue;
+    const entry = buildRegistryEntry((rec.item ?? {}) as RegisterHolonInput);
+    if (entry) out.push(entry);
+  }
+  // Oldest first: the first pot a person started is where their map begins.
+  return out.sort((a, b) => a.created.localeCompare(b.created) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
