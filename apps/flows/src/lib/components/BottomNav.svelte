@@ -43,10 +43,18 @@
     gap: 2px;
     padding: 4px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--card) 88%, transparent);
+    /* Nearly solid: a row passing under it must not read through. */
+    background: color-mix(in srgb, var(--card) 97%, transparent);
+    border: 1px solid var(--line);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  }
+  /* A sheet over the page, or a split waiting to be saved, has the bottom
+     edge to itself: the dock would sit on its buttons. */
+  :global(body:has(dialog[open])) nav,
+  :global(body:has(.unsaved-bar)) nav {
+    display: none;
   }
   a {
     width: 76px;

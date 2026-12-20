@@ -24,7 +24,7 @@ import {
 } from "@holons/core/flows";
 import { holonMembers } from "@holons/core/protocol";
 import { fundApplications } from "./applications";
-import { index, refine } from "./graph";
+import { index, splitChanged } from "./graph";
 import { getHolosphere } from "./holosphere";
 import { get } from "svelte/store";
 
@@ -122,7 +122,7 @@ export async function propose(
     split: draftToSave(draft),
     note,
   });
-  if (proposal?.status === "applied") await refine(holon, true);
+  if (proposal?.status === "applied") await splitChanged(holon);
   return proposal;
 }
 
@@ -140,7 +140,7 @@ export async function decide(
     verdict,
     reason,
   );
-  if (p?.status === "applied") await refine(holon, true);
+  if (p?.status === "applied") await splitChanged(holon);
   return p;
 }
 

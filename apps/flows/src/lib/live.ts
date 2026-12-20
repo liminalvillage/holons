@@ -80,16 +80,18 @@ export function loadPotLive(force = false): Promise<void> {
   if (loading && !force) return loading;
   potLive.update((p) => ({ ...p, status: "loading" }));
   loading = (async () => {
+    // Another Pot opened while this one was read: that read decides.
+    const pot = potId;
     const hs = await quiet(() => getHolosphere(), null as any);
     if (!hs) {
       potLive.set({ ...EMPTY, status: "ready" });
       return;
     }
-    const record = await quiet(() => loadPotRecord(hs, potId), null);
+    const record = await quiet(() => loadPotRecord(hs, pot), null);
     const [state, mints, rights, treasury] = await Promise.all([
       record ? quiet(() => readPotState(record, record.tokens), null) : null,
-      quiet(() => loadMints(hs, potId), null),
-      record ? quiet(() => loadRights(hs, potId), null) : null,
+      quiet(() => loadMints(hs, pot), null),
+      record ? quiet(() => loadRights(hs, pot), null) : null,
       record?.treasury ? quiet(() => readTreasury(record), null) : null,
     ]);
     const sources: PotSources = {
@@ -102,6 +104,7 @@ export function loadPotLive(force = false): Promise<void> {
     const activeTable = state?.active?.tableRef
       ? (rightsByRef(rights?.folded, state.active.tableRef)?.table ?? null)
       : null;
+    if (pot !== potId) return;
     potLive.set({
       status: "ready",
       record,

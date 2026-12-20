@@ -4,12 +4,16 @@
 // Flows configuration — which Pot, which Holosphere namespace, which relays,
 // and the device's own preferences. Resolution order (mirrors wequest):
 //
-//   pot : ?pot=<holon>  →  localStorage  →  VITE_FLOWS_POT  →  "" (nothing to show)
-//   app : ?app=<name>   →  localStorage  →  VITE_FLOWS_APP  →  "HolonsDebug"
-//         in dev / "Holons" in production builds
+//   home pot  : localStorage  →  VITE_FLOWS_POT  →  "" (nothing to show)
+//   shown pot : ?pot=<holon>  →  this tab's sessionStorage  →  the home Pot
+//   app       : ?app=<name>   →  localStorage  →  VITE_FLOWS_APP  →
+//               "HolonsDebug" in dev / "Holons" in production builds
 //
-// Query-param overrides persist to localStorage so a one-time setup URL
-// survives reloads.
+// The HOME Pot is the one this device opens on. A link's `?pot=` is a way to
+// look at another Pot, not a change of home: it lasts for this tab (through
+// reloads, in sessionStorage) and a fresh open is home again. Only a device
+// with no home Pot yet takes the one a link names as its home. `?app=`
+// persists to localStorage so a one-time setup URL survives reloads.
 
 import {
   resolveEnforce,
@@ -17,6 +21,8 @@ import {
 } from "@holons/core/holosphere";
 
 const POT_KEY = "flows_pot";
+/** sessionStorage: the Pot this tab is looking at, while it is not home. */
+const SHOWN_POT_KEY = "flows_pot_shown";
 const APP_KEY = "flows_app";
 const THEME_KEY = "flows_theme";
 const LANG_KEY = "flows_lang";
@@ -69,15 +75,57 @@ export function resolveAppName(): string {
   );
 }
 
-/** The Pot holon whose flows this deployment shows. */
-export function resolvePot(): string {
-  return (
-    fromQueryOrStorage("pot", POT_KEY) || import.meta.env.VITE_FLOWS_POT || ""
-  );
+/** The home Pot: the one this device opens on, else the deployment's. */
+export function resolveHomePot(): string {
+  return persisted(POT_KEY) || import.meta.env.VITE_FLOWS_POT || "";
 }
 
-/** Make `holon` the Pot this device opens on — the one it started, or one
- *  it was sent a link to. */
+function shownInTab(): string {
+  try {
+    return sessionStorage.getItem(SHOWN_POT_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Note the Pot this tab is looking at while it is not the home Pot, so a
+ * reload stays on it; '' when the tab is (back) home.
+ */
+export function rememberShownPot(holon: string): void {
+  const id = String(holon ?? "").trim();
+  try {
+    if (id) sessionStorage.setItem(SHOWN_POT_KEY, id);
+    else sessionStorage.removeItem(SHOWN_POT_KEY);
+  } catch {
+    /* private mode — the visit lasts until the reload */
+  }
+}
+
+/**
+ * The Pot to show: the one the address names (`?pot=`), else the one this
+ * tab was looking at, else home. A device with no home Pot takes the one the
+ * address names as its home; any other keeps its home and only looks.
+ */
+export function resolvePot(): string {
+  const home = resolveHomePot();
+  if (typeof window === "undefined") return home;
+  let asked = "";
+  try {
+    asked =
+      new URLSearchParams(window.location.search).get("pot")?.trim() ?? "";
+  } catch {
+    /* no URL to read */
+  }
+  if (asked) {
+    if (!home) rememberPot(asked);
+    rememberShownPot(home && asked !== home ? asked : "");
+    return asked;
+  }
+  return shownInTab() || home;
+}
+
+/** Make `holon` the home Pot: the one this device opens on. */
 export function rememberPot(holon: string): void {
   const id = String(holon ?? "").trim();
   if (id) persist(POT_KEY, id);
@@ -127,8 +175,8 @@ export function resolveDevGraphUrl(): string {
 
 /**
  * The Artizen map, for a look at the whole network beside one's own pot:
- * in dev the bundled fixture (it is the Artizen Pot), in a build the Pot
- * `VITE_FLOWS_ARTIZEN_POT` names — read in the namespace this app runs in.
+ * in dev the bundled fixture (it is the Artizen Pot), in a build — or a dev
+ * run reading the relays — the Pot `VITE_FLOWS_ARTIZEN_POT` names — read in the namespace this app runs in.
  * Null when there is none to show.
  */
 export type ArtizenView =
@@ -136,7 +184,10 @@ export type ArtizenView =
   | { kind: "pot"; id: string };
 
 export function resolveArtizenView(): ArtizenView | null {
-  if (import.meta.env.DEV) return { kind: "fixture", url: DEV_GRAPH_URL };
+  // A dev run reading the relays (`VITE_FLOWS_GRAPH=live`) is a build in
+  // all but name: the fixture is not its network.
+  if (import.meta.env.DEV && import.meta.env.VITE_FLOWS_GRAPH !== "live")
+    return { kind: "fixture", url: DEV_GRAPH_URL };
   const id = String(import.meta.env.VITE_FLOWS_ARTIZEN_POT ?? "").trim();
   return id ? { kind: "pot", id } : null;
 }

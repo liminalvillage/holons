@@ -91,7 +91,7 @@
   /** The most spheres in all, so a wide tree stays light to draw. */
   const BUDGET = 900;
   /** Names drawn over the scene, besides the focus, by depth. */
-  const NAMES = [0, 14, 10];
+  const NAMES = [0, 14, 24];
   const NAMED_DEPTH = 2;
   /** A level under a sphere is laid tighter than the one under the focus. */
   const SUB = { spread: 2.6, drop: 1.6, max: 14 };
@@ -109,6 +109,13 @@
     focus?: boolean;
     up?: boolean;
   }[] = [];
+  /**
+   * Names with no room right now (they wait until the scene turns): said
+   * under the scene, so nobody takes a sphere for nameless.
+   */
+  let waiting = 0;
+  /** The scene was turned by hand: the line has been read. */
+  let turned = false;
 
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene;
@@ -222,7 +229,7 @@
     if (!s)
       return {
         target: new THREE.Vector3(0, -LEVEL_DROP * 1.25, 0),
-        dist: fitDist(firstSpots),
+        dist: fitDist(firstSpots.length ? [...spots.values()] : []),
       };
     // Its people sit round it and just under it: aim a little below its
     // middle, far enough back that they all show.
@@ -586,7 +593,9 @@
     levelNamed = [
       { id: n.id, label: n.label, focus: true },
       ...(up ? [{ id: up.id, label: up.label, up: true }] : []),
-      ...tagged,
+      // One name each: the focus and the way up, met again further down
+      // (a loop), keep the name they already have.
+      ...tagged.filter((t) => t.id !== n.id && t.id !== up?.id),
     ];
     named = levelNamed;
 
@@ -597,7 +606,7 @@
       const up = down ? null : spotOf(wasId, spots);
       const s = down ?? up;
       const from = camera.position.distanceTo(controls.target);
-      const to = fitDist(laid);
+      const to = fitDist(laid.length ? [...spots.values()] : []);
       controls.maxDistance = Math.max(from, to) * 1.8;
       zoom = {
         old: old!,
@@ -619,7 +628,14 @@
     }
     const first = !wasId;
     shownId = n.id;
-    if (going && !zooming) aim(fitDist(laid), first ? VIEW : undefined);
+    if (going && !zooming)
+      aim(
+        fitDist(
+          laid.length ? [...spots.values()] : [],
+          first ? VIEW : undefined,
+        ),
+        first ? VIEW : undefined,
+      );
     render();
     // The names are bound on the next tick; a still scene (reduced motion)
     // has no frame loop to place them, so draw once more when they exist.
@@ -629,7 +645,14 @@
   /** Where a group sits in the level's coordinates: `p + k × local`. */
   type Frame = { p: THREE.Vector3; k: number };
   /** One level still to lay: whose children, in which group, how deep. */
-  type Due = { g: THREE.Group; n: FractalNode; depth: number; frame: Frame };
+  type Due = {
+    g: THREE.Group;
+    n: FractalNode;
+    depth: number;
+    frame: Frame;
+    /** Whose levels this one hangs under, from the focus down: a loop is not gone round again. */
+    under: readonly string[];
+  };
 
   /**
    * Hang `n`'s children under the origin of `g` — the sphere for `n` sits
@@ -644,7 +667,9 @@
     tagged: typeof named,
   ): ExploreSpot[] {
     const budget = { left: BUDGET };
-    const due: Due[] = [{ g, n, depth: 1, frame: { p: centre0, k: 1 } }];
+    const due: Due[] = [
+      { g, n, depth: 1, frame: { p: centre0, k: 1 }, under: [n.id] },
+    ];
     let first: ExploreSpot[] = [];
     while (due.length && budget.left > 0) {
       const item = due.shift()!;
@@ -660,7 +685,7 @@
    * levels under those spheres are queued on `due`.
    */
   function lay(
-    { g, n, depth, frame }: Due,
+    { g, n, depth, frame, under }: Due,
     budget: { left: number },
     tagged: typeof named,
     due: Due[],
@@ -796,7 +821,9 @@
     if (depth < DEPTH)
       laid.forEach((s, i) => {
         const c = kin.get(s.id)!;
-        if (!c.children.length) return;
+        // A pot that pays one above it (a loop someone wrote) is drawn
+        // where it is paid, and its own level is not hung a second time.
+        if (!c.children.length || under.includes(c.id)) return;
         const at = new THREE.Vector3(s.x, s.y, s.z);
         // The room it has: half way to the nearest sphere on this level.
         const gap = Math.min(
@@ -814,6 +841,7 @@
           n: c,
           depth: depth + 1,
           frame: { p: toLevel(at), k: frame.k * k },
+          under: [...under, c.id],
         });
       });
     return laid;
@@ -967,8 +995,12 @@
     return new THREE.Points(geo, glowMaterial(opacity));
   }
 
-  /** Far enough to see the whole level, from above: it reads as a bowl. */
-  function fitDist(laid: Spot[]) {
+  /**
+   * Far enough to see everything drawn, from above: it reads as a bowl.
+   * `laid` is every sphere, the levels under the first too — a fund's own
+   * projects hang out past it, and must not be cut by the edge.
+   */
+  function fitDist(laid: Spot[], dir?: THREE.Vector3) {
     // Nothing under the focus yet (a Pot just started): frame the orb alone.
     lone = !laid.length;
     const reach = Math.max(
@@ -976,8 +1008,39 @@
       ...laid.map((s) => Math.hypot(s.x, s.z) + s.r),
     );
     const half = Math.tan((camera.fov * Math.PI) / 360);
-    return (reach / half / Math.min(1, camera.aspect)) * 0.78 + 2;
+    const aspect = Math.min(1, camera.aspect);
+    let dist = (reach / half / aspect) * 0.78 + 2;
+    if (lone) return dist;
+    // That is right for a round level seen from the middle. A narrow screen
+    // or a level hanging off to one side still cuts a sphere at the edge:
+    // step back until every one is inside it, from where it will be seen.
+    const target = new THREE.Vector3(0, -LEVEL_DROP * 1.25, 0);
+    const from = (dir ?? camera.position.clone().sub(controls.target)).clone();
+    if (from.lengthSq() < 1e-6) from.copy(VIEW);
+    from.normalize();
+    const side = new THREE.Vector3().crossVectors(from, UP);
+    if (side.lengthSq() < 1e-6) return dist;
+    side.normalize();
+    const at = new THREE.Vector3();
+    for (let i = 0; i < 16; i++) {
+      const eye = target.clone().addScaledVector(from, dist);
+      const out = laid.some((s) => {
+        at.set(s.x, s.y, s.z).sub(eye);
+        const depth = -at.dot(from);
+        return (
+          depth > 0.1 &&
+          (Math.abs(at.dot(side)) + s.r) / (depth * half * camera.aspect) >
+            FIT_EDGE
+        );
+      });
+      if (!out) break;
+      dist *= 1.07;
+    }
+    return dist;
   }
+  const UP = new THREE.Vector3(0, 1, 0);
+  /** How near the edge of the scene a sphere may come, of half its width. */
+  const FIT_EDGE = 0.94;
 
   const VIEW = new THREE.Vector3(0.4, 0.6, 0.7).normalize();
   /** The camera `dist` from the level, looking the way it looks now. */
@@ -1122,6 +1185,9 @@
   }
 
   const project = new THREE.Vector3();
+  /** Names keep this far from the edge of the scene, and from each other (px). */
+  const EDGE = 6;
+  const GAP = 3;
   function render() {
     if (!renderer) return;
     for (const a of arcs) a.quaternion.copy(camera.quaternion);
@@ -1132,33 +1198,58 @@
     // The focus first, then the widest: a name that would cover one already
     // placed waits until the scene turns.
     const placed: [number, number, number, number][] = [];
+    let unplaced = 0;
     named.forEach((tag, i) => {
       const el = tags[i];
       const at = anchors.get(tag.id);
       if (!el || !at || !level) return;
       project.copy(at).applyMatrix4(level.matrixWorld).project(camera);
-      const x = ((project.x + 1) / 2) * w;
-      const y = ((1 - project.y) / 2) * h;
       const tw = el.offsetWidth;
       const th = el.offsetHeight;
-      const box: [number, number, number, number] = [
-        x - tw / 2,
-        y - th,
-        x + tw / 2,
-        y,
-      ];
-      const off =
+      // A name near the edge is slid back inside it rather than cut.
+      const x = Math.min(
+        Math.max(((project.x + 1) / 2) * w, tw / 2 + EDGE),
+        Math.max(tw / 2 + EDGE, w - tw / 2 - EDGE),
+      );
+      const outside =
         project.z > 1 ||
-        Math.abs(project.x) > 1.1 ||
-        Math.abs(project.y) > 1.1 ||
+        Math.abs(project.x) > 1.02 ||
+        Math.abs(project.y) > 1.1;
+      let y = ((1 - project.y) / 2) * h;
+      const boxAt = (bottom: number): [number, number, number, number] => [
+        x - tw / 2 - GAP,
+        bottom - th - GAP,
+        x + tw / 2 + GAP,
+        bottom + GAP,
+      ];
+      const taken = (b: [number, number, number, number]) =>
         placed.some(
-          (o) =>
-            box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1],
+          (o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1],
         );
+      let box = boxAt(y);
+      let off = outside || taken(box);
+      // No room over its sphere: a name may sit just under it instead.
+      const spot =
+        off && !outside && !tag.focus && !tag.up && spots.get(tag.id);
+      if (spot) {
+        project
+          .set(spot.x, spot.y, spot.z)
+          .applyMatrix4(level.matrixWorld)
+          .project(camera);
+        const under = 2 * ((1 - project.y) / 2) * h - y + th;
+        const below = boxAt(under);
+        if (!taken(below)) {
+          y = under;
+          box = below;
+          off = false;
+        }
+      }
       if (!off) placed.push(box);
+      else if (!outside) unplaced++;
       el.style.visibility = off ? "hidden" : "visible";
       el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
     });
+    if (unplaced !== waiting) waiting = unplaced;
   }
 
   onMount(() => {
@@ -1216,6 +1307,7 @@
     controls.autoRotate = !still;
     controls.autoRotateSpeed = 0.35;
     controls.addEventListener("change", () => still && render());
+    controls.addEventListener("start", () => (turned = true));
 
     const size = () => {
       const w = box.clientWidth;
@@ -1338,6 +1430,17 @@
       </ul>
       <a href="/eco?view=diagram">{$t("explore.no3d.diagram")}</a>
     </div>
+  {/if}
+  {#if waiting > 0 && !turned && !failed && !arriving}
+    <!-- Clear of the dock, and of the card a phone lays over the scene's foot. -->
+    <p
+      class="more"
+      style="bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + {cover
+        ? cover + 4
+        : 24}px)"
+    >
+      {$t("explore.moreNames", { n: waiting })}
+    </p>
   {/if}
   {#each named as tag, i (tag.id)}
     <button
@@ -1468,6 +1571,21 @@
   }
   .tag.up {
     opacity: 0.8;
+  }
+  .more {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    color: rgba(230, 243, 241, 0.78);
+    background: rgba(6, 16, 18, 0.45);
+    text-align: center;
+    pointer-events: none;
   }
   .tag.deep {
     font-size: 0.64rem;

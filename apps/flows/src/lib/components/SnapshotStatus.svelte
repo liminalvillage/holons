@@ -4,10 +4,20 @@
   // Why there is no map on screen, or why the one on screen is not fresher.
   // With a graph (from the cache, or the one before a torn publish) this is a
   // quiet line above it; without one it is the whole screen. With no Pot to
-  // show at all, it is the way to start one, or to open one by its link.
+  // show at all, it is the way to start one, or to open one by its link —
+  // unless the Pot that cannot be read is one this device is only looking
+  // at: then the way on is the way back to its home Pot.
   import FirstPot from "./FirstPot.svelte";
   import Icon from "./Icon.svelte";
-  import { loadSnapshot, snapshot, type SnapshotStatus } from "$lib/graph";
+  import { goto } from "$app/navigation";
+  import {
+    goHome,
+    loadSnapshot,
+    nameFor,
+    pots,
+    snapshot,
+    type SnapshotStatus,
+  } from "$lib/graph";
   import { t, type MessageKey } from "$lib/i18n";
 
   const BODY: Partial<Record<SnapshotStatus, MessageKey>> = {
@@ -18,18 +28,36 @@
     corrupt: "status.corrupt",
     offline: "status.offline",
   };
+  /** Offer to start a Pot when there is none. Off where the page has its own way in. */
+  export let first = true;
+
   $: status = $snapshot.status;
   $: has = !!$snapshot.graph;
   $: key = BODY[status];
   $: retry =
     status === "offline" || status === "incomplete" || status === "missing";
+  $: away = !!$pots.home && $pots.shown !== $pots.home;
+  $: homeName = nameFor(
+    $pots.home,
+    $pots.visited.find((p) => p.id === $pots.home)?.name,
+  );
+  async function home() {
+    void goHome();
+    await goto("/");
+  }
 </script>
 
 {#if (status === "unconfigured" || status === "missing") && !has}
   {#if status === "missing"}
     <p class="notice warn line" role="status">{$t("status.missing")}</p>
   {/if}
-  <FirstPot />
+  {#if away}
+    <button class="btn quiet back" on:click={home}
+      ><Icon name="home" />{$t("pots.backHomeShort", {
+        name: homeName,
+      })}</button
+    >
+  {:else if first}<FirstPot />{/if}
 {:else if status === "loading" && !has}
   <div class="skeleton" role="status" aria-label={$t("status.loading")}>
     <span></span><span></span><span></span><span></span>
@@ -64,6 +92,11 @@
   }
   .line {
     margin-bottom: 12px;
+  }
+  .back {
+    display: flex;
+    width: fit-content;
+    margin: 0 auto;
   }
   .skeleton {
     display: flex;

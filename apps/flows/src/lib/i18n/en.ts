@@ -205,13 +205,9 @@ export const en = {
   "landing.findPlaceholder": "0x address, id or name",
   "landing.lookAround": "Look around",
   "landing.go": "Go",
-  "landing.signInTitle": "Your own flows",
 
   // me
   "me.hello": "Hello, {name}",
-  "me.nothingTitle": "Nothing reaches you yet",
-  "me.nothingBody":
-    "No fund or project under this Pot seats you under this sign-in. Run a project? Find it and press “Claim this project”. Owed a share by one? Its stewards can seat you — or claim it in the project's Telegram group with /claimcredit and the code you were given.",
   "me.paidAtWallet": "Paid at your wallet",
   "me.paidAtWalletBody":
     "These seats are paid at an address of yours. You can watch them and collect for them.",
@@ -223,12 +219,12 @@ export const en = {
   "wallet.set": "Set wallet",
   "wallet.change": "Change",
   "wallet.setHint":
-    "Say where the Pot should pay you. It applies from the next new moon's table.",
+    "Say where the Pot should pay you. It applies from the next payout round.",
   "wallet.saved": "Payout wallet saved",
   "wallet.save": "Save",
   "wallet.badAddress": "That is not a wallet address.",
   "wallet.collectable": "To collect",
-  "wallet.accruing": "Accruing until the new moon",
+  "wallet.accruing": "Accruing until the next payout round",
   "wallet.collectedSoFar": "Collected so far",
   "wallet.collect": "Collect",
   "wallet.collecting": "Collecting…",
@@ -300,8 +296,7 @@ export const en = {
   "login.pinUnlock": "Unlock",
   "login.pinWrong": "Wrong PIN.",
   "login.saveWarn":
-    "Save this key now. It is the only way back in — there is no reset.",
-  "login.savedCheck": "I've saved my key somewhere safe",
+    "This key is your account: there is no reset. Keep a copy somewhere safe.",
   "login.show": "Show",
   "login.signedInAs": "Signed in as {name}.",
   "login.signsInAs": "Signs in as {npub}",
@@ -314,35 +309,32 @@ export const en = {
   "menu.logout": "Log out",
   // account, claims, funding, applications, split
   "account.unsigned":
-    "Signed in, but this device no longer holds your key, so nothing you do here would count as yours.",
-  "account.signInAgain": "Sign in again",
+    "Your key is not on this device right now, so you can look but not change anything.",
+  "account.signInAgain": "Enter your key",
   "account.yours": "Your account",
-  "account.steward": "You steward this",
-  "account.others": "Accounts you steward",
+  "account.steward": "You run this",
   "account.toPay": "Claims to settle",
   "account.applications": "Applications",
   "account.activity": "Activity",
   "account.seeFlow": "See the flow",
   "account.findMore": "Find more pots to join",
   "account.browseFunds": "Browse all pots",
-  "account.editSplit": "Redistribute",
   "account.viewSplit": "See how it is divided",
   "action.claim": "Claim",
   "action.fund": "Pay in",
-  "action.redistribute": "Redistribute",
   "action.split": "Split",
   "action.apply": "Ask to join",
   "action.findFunds": "Find pots",
   "balance.available": "Available",
   "balance.pending": "Requested",
-  "balance.accruing": "Accruing until the new moon",
+  "balance.accruing": "Accruing until the next payout round",
   "balance.paid": "Paid out so far",
   "balance.sources": { one: "From {n} source", other: "From {n} sources" },
   "balance.onChain": "In the Pot, on chain",
   "balance.inFund": "In the fund's account",
   "balance.none": "Nothing to take out in this account right now.",
   "balance.noneOwn":
-    "Nothing to take out yet. Money arrives through the funds that seat you.",
+    "Nothing to take out yet. Money arrives through the pots that pass it on to you.",
   "balance.partial":
     "Only the nearest funds were read; a balance further up may be missing.",
   "claim.title": "Claim",
@@ -407,9 +399,9 @@ export const en = {
   "fund.title": "Pay into {name}",
   "fund.potTitle": "Through the Pot",
   "fund.potBody":
-    "Send to this address. What arrives is divided by the split at the next new moon.",
+    "Send to this address. What arrives is divided by the split at the next payout round.",
   "fund.noPot":
-    "This account has no Pot of its own. On chain, its money arrives through {pot}.",
+    "Money for {name} arrives through {pot}: pay into {pot} and its split passes it on.",
   "fund.openPot": "Open {pot}",
   "fund.collectiveTitle": "Through OpenCollective",
   "fund.reading": "Reading…",
@@ -431,11 +423,11 @@ export const en = {
   "fund.noCollective": "No OpenCollective is linked to this account.",
   "apply.title": "Ask to join {fund}",
   "apply.lead":
-    "Ask {fund} to add you to its rings. Its admins read your note and decide.",
+    "Ask {fund} to pass money on to you or a pot you run. Its admins read your note and decide.",
   "apply.who": "Who is asking?",
   "apply.note": "Why this pot (up to 500 characters)",
   "apply.send": "Send the request",
-  "apply.sent": "Application sent",
+  "apply.sent": "Request sent",
   "apply.withdraw": "Take the application back",
   "apply.withdrawn": "Application taken back",
   "apply.failed": "That did not go through.",
@@ -445,14 +437,13 @@ export const en = {
   "apply.status.declined": "Declined",
   "apply.status.withdrawn": "Taken back",
   "inbox.title": "Requests to join",
-  "inbox.none": "No applications are waiting.",
   "inbox.closed": "Applications are closed.",
   "inbox.unverified": "sender not verified",
   "inbox.approve": "Approve",
   "inbox.approved": "{name} is now in the split",
   "inbox.declined": "Application declined",
   "inbox.reason": "Reason (the applicant reads it)",
-  "inbox.takeApplications": "Take applications",
+  "inbox.takeApplications": "Take requests to join",
   "inbox.opened": "Applications are open",
   "inbox.closedNow": "Applications are closed",
   "action.claimProject": "Claim this project",
@@ -487,21 +478,14 @@ export const en = {
   "projectClaim.reason": "Reason (the claimant reads it)",
   "projectClaim.notProjectAdmin":
     "Your key is not an admin of this project, so it cannot seat anyone in it.",
-  "split.title": "Money out",
-  "split.lead":
-    "How what arrives here is divided: what stays, and who the rest goes to.",
+  "split.title": "Where money goes",
+  "split.lead": "Who this pot passes money to, and what stays.",
   "split.unreadable": "This split could not be read just now.",
   "split.notSteward":
-    "You can look, but only a steward of this account can change it.",
-  "split.signIn": "Sign in as a steward of this account to change it.",
+    "You can look, but only an admin of this pot can change it.",
+  "split.signIn": "Sign in as an admin of this pot to change it.",
   "split.barLabel": "{keep} stays, {out} is passed on",
-  "split.kept": "Stays",
-  "split.passedOn": "Passed on",
-  "split.unplaced":
-    "{pct} has nobody to go to and stays here. Place someone on a ring to pass it on.",
-  "split.keepLabel": "Stays with its own contributors",
-  "split.keepLocked":
-    "Locked when the split was founded. The rings below can still be changed.",
+  "split.keepLocked": "Locked when the split was founded.",
   "split.rings": "Rings",
   "split.fewerRings": "One ring fewer",
   "split.moreRings": "One ring more",
@@ -510,23 +494,19 @@ export const en = {
   "split.ring": "Ring {n}",
   "split.ringEmpty": "Nobody on this ring.",
   "split.notLinked": "not federated: will not be paid",
-  "split.moveIn": "Move {name} one ring in",
-  "split.moveOut": "Move {name} one ring out",
+  "split.moveIn": "Move {name} one ring in: a bigger share",
+  "split.moveOut": "Move {name} one ring out: a smaller share",
   "split.remove": "Remove {name}",
-  "split.add": "Add to the rings",
+  "split.add": "Add pots or people",
   "split.addLead":
-    "Search by name, or paste a Flows link, a public key or an id. A pot is linked when the change applies.",
+    "Type a name to start a new pot here, or to find one. A link or a public key works too.",
   "split.noCandidates":
-    "Search the map by name, or paste a Flows link, a public key or an id.",
-  "split.review": { one: "Review {n} change", other: "Review {n} changes" },
-  "split.noChanges": "No changes",
-  "split.reviewTitle": "Review changes",
+    "Type a name to start a new pot here, or paste a link or a public key.",
+  "split.reviewTitle": "Propose this change",
   "split.takesEffect":
-    "Amounts already committed are not touched. The new split applies from the next new moon.",
-  "split.rule.one":
-    "You are its only admin: what you save applies at once, and is recorded.",
+    "Amounts already committed are not touched: the new split applies to what is paid out next.",
   "split.rule.many":
-    "A change is a proposal: it applies once {n} of its {of} admins say yes.",
+    "A change here is a proposal: it applies once {n} of the {of} admins agree.",
   "split.proposal.title": "Proposals",
   "split.proposal.votes": "{yes} of {n} yes",
   "split.proposal.noes": "{n} no",
@@ -543,16 +523,10 @@ export const en = {
   "split.proposal.lead":
     "The other admins see it here; it applies once {n} of {of} say yes.",
   "split.proposal.send": "Propose to the admins",
-  "split.save": "Save split",
+  "split.save": "Save",
   "split.saving": "Saving…",
   "split.saved": "Split saved",
   "split.lockedError": "That part of the split is locked.",
-  "split.change.keep": "Stays here: {from}% → {to}%",
-  "split.change.rings": "Rings: {from} → {to}",
-  "split.change.slope": "Evenness: {from} → {to}",
-  "split.change.added": "{name} added on ring {ring}",
-  "split.change.moved": "{name}: ring {from} → {to}",
-  "split.change.removed": "{name} removed",
 
   // resources
   "nav.rise": "Rise",
@@ -657,7 +631,7 @@ export const en = {
   "quests.form.sent": "Your quest is on the board.",
   "quests.form.invalid":
     "Give it a title, a future date and at least one need.",
-  "action.resource": "Resource",
+  "action.resource": "Give",
   "capital.material": "Material",
   "capital.material.hint": "Space, tools, land, buildings, things.",
   "capital.living": "Living",
@@ -674,7 +648,7 @@ export const en = {
   "capital.spiritual.hint": "Care, ritual, meaning, holding space.",
   "capital.financial": "Financial",
   "capital.financial.hint": "Money — one stream among eight.",
-  "give.title": "Resource {name}",
+  "give.title": "Give to {name}",
   "give.lead":
     "Give the thing itself, not money for it. It is written on {name}'s own record and counts once its stewards say it arrived. Everything here is public, the proof too.",
   "give.from": "Given by",
@@ -717,7 +691,7 @@ export const en = {
   "resources.baseLine": "Received: {n} besides money · givers: {givers}",
   "resources.none": "Nothing has been received yet.",
   "resources.noneOwn": "Nothing has reached you yet.",
-  "resources.give": "Resource {name}",
+  "resources.give": "Give to {name}",
   "offers.title": "Offers",
   "offers.public": "Terms visible to everyone",
   "offers.unsaid": "Not said",
@@ -781,7 +755,6 @@ export const en = {
   "split.resourced": "Sent by resource base",
   "split.resourcedHint":
     "The public rule: this part of what goes down the rings follows each one's resource base instead. 0 turns it off.",
-  "split.change.resourced": "By resource base: {from}% → {to}%",
   "story.title": "Resource it directly",
   "story.lead":
     "Money is one way to help a project, and rarely the shortest. Here is the whole idea, and where each part already works.",
@@ -901,9 +874,9 @@ export const en = {
   "stage.noIn": "Nothing flows in yet.",
   "stage.noOut": "Nothing flows out: it keeps what reaches it.",
   "stage.showAll": "Show all {n}",
-  "stage.give": "Resource it",
+  "stage.give": "Give to it",
   "stage.ask": "Ask to join",
-  "stage.defineOut": "Define outputs",
+  "stage.defineOut": "Set the split",
   "stage.seeOut": "See the split",
   "stage.open": "Open",
   "common.back": "Back",
@@ -918,34 +891,24 @@ export const en = {
   "fund.from": "{amount} of {of} into {name} reaches here.",
   "stage.inLead":
     "Try an amount to see where it would trickle. To put real money in, use Pay in.",
-  "stage.outLead":
-    "Where what reaches it goes. Only its admins change this, by proposal.",
+  "stage.outLead": "Where what reaches it goes. Only its admins change this.",
   "stage.outLeadSteer":
-    "Where what reaches it goes. You are an admin: define it, as a proposal to the others.",
+    "Where what reaches it goes. You run it: add pots and people, and set their shares.",
   "fund.previewOnly": "A preview only. Real money goes in through Pay in.",
   "stage.signIn": "Sign in to resource, ask for a seat or define outputs.",
   "start.title": "Start a pot",
-  "start.lead":
-    "It starts empty, with three rings. Add pots and people to its rings, then set how what comes in is split across them.",
   "start.name": "Name",
-  "start.about": "What it is for (optional)",
-  "start.admin":
-    "Your key becomes its first admin. You can add other admins once it exists.",
   "start.keyNeeded":
-    "Starting one needs your own key: it becomes the first admin. A Telegram sign-in signs with a key only this browser holds, and clearing the browser would leave the fund or project without an admin.",
-  "start.signInKey": "Sign in with a key",
+    "A pot is run with your own key. Make one here, or bring the one you have.",
   "start.go": "Start it",
   "start.starting": "Starting…",
   "start.failed": "Could not start it",
-  "start.done": "Started. Next, seat who it passes money to.",
-  "account.seatsNobody":
-    "Nothing is on this pot's rings yet, so nothing passes on. Add the pots or people it passes money to.",
-  "account.seat": "Add a pot or person",
+  "start.done": "{name} is ready. Add who it passes money to.",
   "keys.title": "Admins and members",
   "keys.leadOne":
-    "Admins change the split and answer applications. With one admin a change applies at once; with more, more than half must say yes.",
+    "Admins change the split and answer requests. With one admin a change applies at once; with more, more than half must agree.",
   "keys.leadMany":
-    "A split change needs {n} of the {of} admins to say yes. Members can be seated on the rings.",
+    "A change to the split needs {n} of the {of} admins to agree.",
   "keys.admin": "Admin",
   "keys.member": "Member",
   "keys.you": "you",
@@ -959,34 +922,27 @@ export const en = {
   "keys.removed": "Key removed",
   "keys.failed": "Could not change the keys",
   "split.noMatch":
-    "Nobody by that name on the map. Paste their Flows link, public key or id instead.",
+    "Nothing by that name. Paste a Flows link or a public key instead.",
   "inbox.unpaid":
-    "{name} is seated, but this split passes it nothing yet: it keeps everything or pays fixed shares. Change the split to give it a share.",
+    "{name} was added, but this pot passes nothing on yet: it keeps everything. Change the split to give them a share.",
   "inbox.changeSplit": "Change the split",
-  "first.title": "Nothing here yet",
+  "first.title": "Start a pot",
   "first.lead":
-    "Flows starts with a Pot: a fund that money comes into and is passed on from, by a split its admins set. Start one with your key and invite others, or open the one you were sent.",
-  "first.start": "Start a Pot",
-  "first.open": "Open a Pot from a link",
+    "A pot takes money in and passes it on: to projects, to people, to other pots. Name yours to begin.",
+  "first.open": "Open a pot from a link",
   "first.openHint": "Paste a Flows link or a holon id",
   "first.bad":
     "That link doesn't name a Pot. Paste the whole Flows link you were sent.",
   "first.go": "Open it",
-  "start.potTitle": "Start a Pot",
-  "start.potLead":
-    "It becomes the root of the map here. Then invite funds, projects and people by link, and seat them on its rings.",
   "invite.title": "Bring others in",
-  "invite.potLead":
-    "Send this link. Whoever opens it sees this Pot, can start their own fund or project with their key, and apply for a seat here.",
   "invite.holonLead":
-    "Send this link to the admins of a fund that should pass money to {name}. They paste it into their split, or you apply to them.",
+    "Send this link to the admins of a pot that should pass money to {name}: they can add it from their own page.",
   "invite.copy": "Copy link",
   "invite.share": "Share",
   "invite.copied": "Link copied",
   "invite.copyFailed": "Could not copy. Select the link and copy it.",
-  "account.unreached":
-    "Nothing reaches this yet. Ask {pot} for a seat, or send your link to a fund that should seat it.",
-  "account.askPot": "Apply to {pot}",
+  "account.unreached": "{pot} does not pass anything to this pot yet.",
+  "account.askPot": "Ask {pot} to add it",
   "account.rootHere": "Open the map from here",
   "menu.key": "Your public key (npub)",
   "menu.keyOwn":
@@ -1019,10 +975,165 @@ export const en = {
   "fund.badLightning": "That is not a Lightning address.",
   "search.network": "Pots on the network",
   "search.networkLead":
-    "Not on this map yet. Open one to add it to your rings or ask to join it.",
+    "Not on this map yet. Open one to add it to a pot you run, or to ask to join it.",
   "search.pots": "Pots",
   "artizen.show": "Artizen map",
   "artizen.back": "My pot",
+  "account.addToPot": "Add it to {pot}",
+  "account.goesTo": "Where money goes",
+  "account.money": "Money",
+  "account.moreAbout": "More about {name}",
+  "action.applied": "Requested",
+  "common.save": "Save",
+  "first.haveLink": "I have a link to a pot",
+  "first.haveKey": "I already have a key: sign in",
+  "inbox.effect":
+    "Approving gives them {pct}. The others make room; the split above is where you change it.",
+  "inbox.effectFirst":
+    "Approving gives them {pct}: everything this pot passes on, until others are added.",
+  "keys.confirmAdmin":
+    "With {name} as admin, a change to the split needs {n} of {of} admins to agree.",
+  "landing.invited":
+    "You were sent a link to this pot. Ask to join it, start a pot of your own, or look around first.",
+  "login.failed": "Could not sign in.",
+  "login.nameField": "Your name",
+  "login.namePlaceholder": "What should people call you?",
+  "login.pinInline": "PIN for this device",
+  "login.pinInlineHint":
+    "4 to 12 characters. After a reload you type this instead of your key.",
+  "login.working": "One moment…",
+  "login.yourKey": "Your key",
+  "me.backup.lead":
+    "Your key lives only on this device. Copy it somewhere safe: it is the only way back in from another one.",
+  "me.backup.show": "Show my key",
+  "me.backup.copy": "Copy key",
+  "me.backup.done": "Key copied. Keep it safe.",
+  "me.helloNameless": "Hello",
+  "me.rename": "Change your name",
+  "login.nameHint": "Others see you by this name. You can change it later.",
+  "login.nameNeeded":
+    "This key has no name yet. Others will see you by the one you give here.",
+  "login.lookingUp": "Looking up your name…",
+  "login.signsInAsName": "Signs in as {name}",
+  "me.nameAsk":
+    "Others see you as a key. Give your name so they know who you are.",
+  "me.nameNotNow": "Not now",
+  "me.nameSaved": "Others now see you as {name}.",
+  "mine.title": "Pots you run",
+  "mine.new": "New pot",
+  "mine.none":
+    "You don't run a pot yet. Start one, then add who it passes money to.",
+  "mine.notAdded": "Not in a split yet",
+  "mine.waiting": { one: "{n} request", other: "{n} requests" },
+  "rename.title": "Name and purpose",
+  "rename.about": "What it is for (optional)",
+  "rename.addAbout": "Say what it is for",
+  "rename.done": "Saved",
+  "rename.failed": "Could not save it",
+  "split.addDone": "Done",
+  "split.addDoneN": "Add {n}",
+  "split.addSaveN": "Add {n} and save",
+  "split.addField": "Name, link or public key",
+  "split.advanced": "Advanced",
+  "split.advancedLead":
+    "Shares are kept as rings: each ring out gets a smaller share than the one inside it. Here the rings can be set by hand.",
+  "split.already": "{name} is already here.",
+  "split.createOne": "Start “{name}” as a new pot here",
+  "split.createMany": {
+    one: "Start {n} new pot here",
+    other: "Start {n} new pots here",
+  },
+  "split.createHint": "You run it. It joins with a share like the others'.",
+  "split.discard": "Discard",
+  "split.leave": "Leave without saving your changes to the split?",
+  "split.new": "new",
+  "split.nobody": "It passes nothing on: everything that arrives stays here.",
+  "split.nobodySteer":
+    "Nobody yet: everything that arrives stays here. Add the pots and people it passes money to.",
+  "split.others": "Others",
+  "split.yours": "Your pots",
+  "split.proposal.by": "by {name}",
+  "split.proposal.byYou": "by you",
+  "split.saveFailed": "That did not save. Try again.",
+  "split.share.added": "{name} joins with {pct}",
+  "split.share.keep": "Stays here: {from} → {to}",
+  "split.share.more": "{n} more",
+  "split.share.moved": "{name}: {from} → {to}",
+  "split.share.removed": "{name} is removed",
+  "split.share.settings": "Advanced settings changed",
+  "split.shareOf": "{name}'s share, in percent",
+  "split.slow":
+    "Still saving. With no connection it is kept on this device and sent when you are back online.",
+  "split.snapped":
+    "Shares move in steps: shown is the closest split to what you typed.",
+  "split.staysHere": "Stays here",
+  "start.namePlaceholder": "e.g. Neighbourhood Fund",
+  "split.added": "Added",
+  "split.loop":
+    "{name} already passes money to this pot, so it cannot be added here: the money would go round in a loop.",
+  "split.self": "This is the pot you are on: it cannot pass money to itself.",
+  "split.badPaste":
+    "That is not a public key or a link to a pot. Check it and paste it again.",
+  "invite.joinLead":
+    "Send this link. Whoever opens it can ask to join {name}, and you answer under “Requests to join”.",
+  "invite.alsoFunders":
+    "For a pot that should pass money to {name}: its admins paste this same link under “Add pots or people”.",
+  "keys.addOpen": "Add an admin or member",
+  "keys.confirmAdminTitle": "Add another admin?",
+  "keys.confirmRemoveTitle": "Remove {name}?",
+  "keys.confirmRemoveAdmin":
+    "{name} stops deciding on the split and answering requests. After that, a change needs {n} of {of} admins to agree. The change is written on this pot's public record, where every admin can see who made it.",
+  "keys.confirmRemoveMember":
+    "{name} will no longer be a member of this pot. A share they have in the split stays until the split is changed.",
+  "keys.removeDo": "Remove",
+  "mine.fold": "Show or hide the pots under {name}",
+  "mine.inside": { one: "{n} pot under it", other: "{n} pots under it" },
+  "split.callThem": "What do you call them? (optional)",
+  "split.callHint": "Shown on this device until they set their own name.",
+  "keys.confirmRemoveLast":
+    "{name} stops deciding on the split and answering requests. After that you decide alone: a change to the split applies at once. The change is written on this pot's public record, where everyone can see who made it.",
+  "split.zeroRemoved":
+    "{name} gets nothing, so it is off the list. Discard brings it back.",
+  "split.tooMuch":
+    "Only {pct} is passed on here: a share cannot be more than that.",
+  "split.typed": "you typed {pct}",
+  "split.staysHint":
+    "What this pot keeps for itself before passing the rest on.",
+  "split.startedBy": "started by {name}",
+  "split.proposal.youYes": "You said yes",
+  "split.proposal.youNo": "You said no",
+  "mine.toVote": {
+    one: "{n} change to vote on",
+    other: "{n} changes to vote on",
+  },
+  "apply.declinedHere": "{fund} declined your request to join.",
+  "action.applyAgain": "Ask again",
+  "action.payGiveHint":
+    "Pay in sends money. Give records what you bring instead: space, tools, skills, time.",
+  "login.toJoinLead":
+    "First, make your account. It is a key only you hold: it signs your request, and nobody else can ask in your name.",
+  "explore.moreNames": {
+    one: "{n} more name: turn the map, or tap a pot",
+    other: "{n} more names: turn the map, or tap a pot",
+  },
+
+  // the Pots this device has opened: home, a look at another, the list
+  "pots.title": "Pots you've opened",
+  "pots.home": "Home",
+  "pots.kept": "Kept",
+  "pots.here": "On screen now",
+  "pots.more": "More for {name}",
+  "pots.keep": "Keep",
+  "pots.unkeep": "Stop keeping",
+  "pots.makeHome": "Make this my home Pot",
+  "pots.remove": "Remove",
+  "pots.note":
+    "Your home Pot is the one Flows opens on. A link shows you another Pot without changing that.",
+  "pots.madeHome": "{name} is now your home Pot",
+  "pots.removed": "{name} removed from the list",
+  "pots.switch": "You are looking at {name}. See the Pots you've opened",
+  "pots.backHome": "Back to {name}, your home Pot",
+  "pots.backHomeShort": "Back to {name}",
 } satisfies Record<string, Msg>;
 
 export type MessageKey = keyof typeof en;

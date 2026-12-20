@@ -1,26 +1,49 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   //
-  // How a steward brings others in: one link to send. The Pot's link opens
-  // the map on it, where whoever follows it can start their own fund or
-  // project and apply. Any other holon's link opens it inside this Pot, for
-  // the admins of a fund that should seat it: they paste it into their split.
+  // How a steward brings others in: one link to send, the same shape and
+  // the same words for every pot on every admin's device. It opens the
+  // pot's page — on "Ask to join" while it takes requests — and is also
+  // what the admins of a pot that should seat it paste into their split.
+  // The link always carries the Pot the pot is in (`pot=`), so whoever
+  // follows it sees the pot inside that map. Which Pot that is, is core's
+  // answer (`potAbove`: up through whoever seats it, to the top) and not
+  // this device's — so two admins send the same link, wherever their own
+  // map happens to begin. It is asked quietly: for the moment it is not
+  // known the link stands without it, and settles.
   import Icon from "./Icon.svelte";
-  import { potId } from "$lib/graph";
+  import { index } from "$lib/graph";
+  import { potOf, potOfKnown } from "$lib/invite";
   import { t } from "$lib/i18n";
   import { showNotice } from "$lib/notice";
 
   export let holon: string;
   export let name: string;
-  /** This holon is the Pot the map opens on. */
-  export let isPot = false;
+  /** It takes requests to join: its link then opens on asking. */
+  export let taking = true;
+
+  /** The Pot `holon` is in, once known: itself when nothing seats it. */
+  let pot = "";
+  let askedFor = "";
+  $: if (holon !== askedFor) {
+    askedFor = holon;
+    pot = potOfKnown(holon);
+  }
+  // Asked again when the map changes: a seat written since may have put it in one.
+  $: void settle(holon, $index);
+  async function settle(id: string, _map: unknown) {
+    const found = await potOf(id);
+    if (id === holon) pot = found;
+  }
 
   $: origin = typeof location === "undefined" ? "" : location.origin;
-  $: href = isPot
-    ? `${origin}/?pot=${encodeURIComponent(holon)}`
-    : `${origin}/h/${encodeURIComponent(holon)}${
-        potId ? `?pot=${encodeURIComponent(potId)}` : ""
-      }`;
+  $: query = [
+    pot && pot !== holon ? `pot=${encodeURIComponent(pot)}` : "",
+    taking ? "ask=1" : "",
+  ]
+    .filter(Boolean)
+    .join("&");
+  $: href = `${origin}/h/${encodeURIComponent(holon)}${query ? `?${query}` : ""}`;
   const canShare = typeof navigator !== "undefined" && !!navigator.share;
 
   async function copy() {
@@ -43,7 +66,9 @@
 <h2 class="section-title">{$t("invite.title")}</h2>
 <section class="card invite">
   <p>
-    {isPot ? $t("invite.potLead") : $t("invite.holonLead", { name })}
+    {taking
+      ? $t("invite.joinLead", { name })
+      : $t("invite.holonLead", { name })}
   </p>
   <code>{href}</code>
   <div class="acts">
@@ -56,6 +81,9 @@
       >
     {/if}
   </div>
+  {#if taking}
+    <p class="also">{$t("invite.alsoFunders", { name })}</p>
+  {/if}
 </section>
 
 <style>
@@ -67,6 +95,10 @@
     margin: 0;
     font-size: 0.92rem;
     color: var(--ink-soft);
+  }
+  .also {
+    font-size: 0.82rem;
+    color: var(--muted);
   }
   code {
     display: block;

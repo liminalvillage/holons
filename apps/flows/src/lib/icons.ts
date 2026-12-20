@@ -33,6 +33,8 @@ export const ICONS = {
     ),
   },
   "chevron-right": { paths: s("M9.5 6l6 6-6 6") },
+  "chevron-down": { paths: s("M6 9.5l6 6 6-6") },
+  edit: { paths: s("M4 20h4L19 9l-4-4L4 16v4Z", "M13.5 6.5l4 4") },
   "arrow-left": { paths: s("M19 12H5", "M11.5 5.5L5 12l6.5 6.5") },
   share: {
     paths: s(
@@ -171,6 +173,16 @@ export const ICONS = {
   },
   flag: {
     paths: s("M5 21V4", "M5 4h12l-2.5 4L17 12H5"),
+  },
+  home: {
+    paths: s("M3.5 11.5L12 4l8.5 7.5", "M6 10v9.5h12V10", "M10 19.5v-5h4v5"),
+  },
+  more: {
+    paths: f(
+      "M5 10.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z",
+      "M12 10.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z",
+      "M19 10.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z",
+    ),
   },
   sprout: {
     paths: s(

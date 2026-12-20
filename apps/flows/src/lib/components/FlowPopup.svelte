@@ -108,7 +108,7 @@
   $: selfId = $currentUser ? String($currentUser.id) : null;
   $: unsigned = !!selfId && !$sessionKeyPub;
   $: {
-    const key = `${id}:${selfId ?? ""}`;
+    const key = `${id}:${selfId ?? ""}:${$sessionKeyPub ?? ""}`;
     if (key !== askedFor) {
       askedFor = key;
       steer = false;
@@ -200,12 +200,10 @@
     {/if}
     <div class="who">
       {#if node}<KindChip kind={node.kind} />{/if}
-      <h2>
-        {focus.label}{#if mode === "split"}<span class="muted">
-            · {$t("split.title")}</span
-          >{/if}
-      </h2>
-      {#if focus.share > 0}<p class="muted">
+      <h2>{focus.label}</h2>
+      {#if mode === "split"}
+        <p class="muted">{$t("split.title")}</p>
+      {:else if focus.share > 0}<p class="muted">
           {$t("stage.reaches", { pct: $pctOf(focus.share) })}
         </p>{/if}
     </div>

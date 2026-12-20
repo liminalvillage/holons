@@ -10,7 +10,8 @@
 // this device's key, which a cleared browser loses — and with it the only
 // admin of the holon.
 
-import { startHolon } from "@holons/core/flows";
+import { renameHolon, startHolon } from "@holons/core/flows";
+import { holonsRegisteredBy } from "@holons/core/holosphere";
 import {
   addHolonMember,
   holonMembers,
@@ -19,7 +20,16 @@ import {
 } from "@holons/core/protocol";
 import { get } from "svelte/store";
 import { currentUser } from "./auth";
-import { adopt, choosePot, potId, refine, snapshot } from "./graph";
+import {
+  adopt,
+  awayFromHome,
+  choosePot,
+  loadSnapshot,
+  openPot,
+  potId,
+  refine,
+  snapshot,
+} from "./graph";
 import { getHolosphere } from "./holosphere";
 import { rememberSteered } from "./me";
 import { sessionKeyPub } from "./sessionKey";
@@ -33,7 +43,8 @@ export const noPot = (): boolean => !potId || !get(snapshot).graph;
 /**
  * Start a holon; resolves its id once the map can show it. On a device with
  * no Pot yet it becomes the Pot: the map opens on it, and everything later
- * seated or linked hangs from it.
+ * seated or linked hangs from it. Started while looking at another Pot that
+ * cannot be read, it is opened the same way and home stays what it was.
  */
 export async function start(input: {
   name: string;
@@ -43,9 +54,44 @@ export async function start(input: {
   const { holon } = await startHolon(await getHolosphere(), input);
   const self = get(currentUser);
   if (self) rememberSteered(String(self.id), holon);
-  if (noPot()) await choosePot(holon);
+  if (noPot()) await (awayFromHome() ? openPot(holon) : choosePot(holon));
   else await adopt(holon);
   return holon;
+}
+
+/**
+ * Rename a pot, or say anew what it is for (core `renameHolon`: its admins
+ * only). The map is read again so every screen shows the new name.
+ */
+export async function rename(
+  holon: string,
+  input: { name?: string; description?: string },
+): Promise<void> {
+  await renameHolon(await getHolosphere(), holon, input);
+  await refine(holon, true);
+  void loadSnapshot(true);
+}
+
+/**
+ * The pots the signed-in key started, wherever it started them: read off
+ * the registry (core `holonsRegisteredBy`) and remembered on this device,
+ * so a key brought to a new phone finds its pots again — and, with no Pot
+ * on the device yet, opens the map on the first one it started. Oldest
+ * first. Quiet: none when the registry cannot be read.
+ */
+export async function recallStarted(): Promise<{ id: string; name: string }[]> {
+  const self = get(currentUser);
+  const key = get(sessionKeyPub);
+  if (!self || !key) return [];
+  try {
+    const hits = await holonsRegisteredBy((await getHolosphere()) as any, key);
+    // Newest remembered first, so the memory's cap drops the oldest last.
+    for (const h of hits) rememberSteered(String(self.id), h.id);
+    if (hits.length && !potId) await choosePot(hits[0].id);
+    return hits.map((h) => ({ id: h.id, name: h.name }));
+  } catch {
+    return [];
+  }
 }
 
 export interface HolonKey {

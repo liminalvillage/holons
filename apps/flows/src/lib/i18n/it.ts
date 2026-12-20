@@ -210,13 +210,9 @@ export const it: Record<MessageKey, Msg> = {
   "landing.findPlaceholder": "Indirizzo 0x, id o nome",
   "landing.lookAround": "Dai un’occhiata",
   "landing.go": "Vai",
-  "landing.signInTitle": "I tuoi flussi",
 
   // me
   "me.hello": "Ciao, {name}",
-  "me.nothingTitle": "Non ti arriva ancora nulla",
-  "me.nothingBody":
-    "Nessun fondo o progetto sotto questo Pot ti dà un posto con questo accesso. Guidi un progetto? Cercalo e premi «Reclama questo progetto». Un progetto ti deve una quota? I suoi custodi possono darti un posto — oppure reclamala nel gruppo Telegram del progetto con /claimcredit e il codice che hai ricevuto.",
   "me.paidAtWallet": "Pagati al tuo wallet",
   "me.paidAtWalletBody":
     "Questi posti sono pagati a un tuo indirizzo. Puoi seguirli e incassare per loro.",
@@ -228,12 +224,12 @@ export const it: Record<MessageKey, Msg> = {
   "wallet.set": "Imposta wallet",
   "wallet.change": "Cambia",
   "wallet.setHint":
-    "Indica dove il Pot deve pagarti. Vale dalla tabella della prossima luna nuova.",
+    "Indica dove il Pot deve pagarti. Vale dal prossimo giro di pagamenti.",
   "wallet.saved": "Wallet di pagamento salvato",
   "wallet.save": "Salva",
   "wallet.badAddress": "Non è un indirizzo wallet.",
   "wallet.collectable": "Da incassare",
-  "wallet.accruing": "In maturazione fino alla luna nuova",
+  "wallet.accruing": "In maturazione fino al prossimo giro di pagamenti",
   "wallet.collectedSoFar": "Incassato finora",
   "wallet.collect": "Incassa",
   "wallet.collecting": "Incasso…",
@@ -306,8 +302,7 @@ export const it: Record<MessageKey, Msg> = {
   "login.pinUnlock": "Sblocca",
   "login.pinWrong": "PIN errato.",
   "login.saveWarn":
-    "Salva questa chiave adesso. È l'unico modo per rientrare — non c'è alcun ripristino.",
-  "login.savedCheck": "Ho salvato la mia chiave in un posto sicuro",
+    "Questa chiave è il tuo account: non si può reimpostare. Tienine una copia al sicuro.",
   "login.show": "Mostra",
   "login.signedInAs": "Accesso effettuato come {name}.",
   "login.signsInAs": "Accederai come {npub}",
@@ -320,35 +315,32 @@ export const it: Record<MessageKey, Msg> = {
   "menu.logout": "Esci",
   // account, claims, funding, applications, split
   "account.unsigned":
-    "Hai effettuato l'accesso, ma questo dispositivo non ha più la tua chiave: ciò che fai qui non varrebbe come tuo.",
-  "account.signInAgain": "Accedi di nuovo",
+    "La tua chiave non è su questo dispositivo in questo momento: puoi guardare, ma non modificare niente.",
+  "account.signInAgain": "Inserisci la tua chiave",
   "account.yours": "Il tuo conto",
-  "account.steward": "Ne sei custode",
-  "account.others": "Conti di cui sei custode",
+  "account.steward": "Lo gestisci tu",
   "account.toPay": "Richieste da saldare",
   "account.applications": "Candidature",
   "account.activity": "Movimenti",
   "account.seeFlow": "Guarda il flusso",
   "account.findMore": "Trova altri pot in cui entrare",
   "account.browseFunds": "Vedi tutti i pot",
-  "account.editSplit": "Ridistribuisci",
   "account.viewSplit": "Guarda come è diviso",
   "action.claim": "Preleva",
   "action.fund": "Versa",
-  "action.redistribute": "Ridistribuisci",
   "action.split": "Ripartizione",
   "action.apply": "Chiedi di entrare",
   "action.findFunds": "Trova pot",
   "balance.available": "Disponibile",
   "balance.pending": "Richiesto",
-  "balance.accruing": "In maturazione fino alla luna nuova",
+  "balance.accruing": "In maturazione fino al prossimo giro di pagamenti",
   "balance.paid": "Pagato finora",
   "balance.sources": { one: "Da {n} fonte", other: "Da {n} fonti" },
   "balance.onChain": "Nel Pot, on chain",
   "balance.inFund": "Nel conto del fondo",
   "balance.none": "Al momento non c'è nulla da prelevare da questo conto.",
   "balance.noneOwn":
-    "Ancora nulla da prelevare. Il denaro arriva dai fondi che ti includono.",
+    "Ancora nulla da prelevare. Il denaro arriva dai pot che te lo passano.",
   "balance.partial":
     "Sono stati letti solo i fondi più vicini; un saldo più a monte potrebbe mancare.",
   "claim.title": "Preleva",
@@ -412,9 +404,9 @@ export const it: Record<MessageKey, Msg> = {
   "fund.title": "Versa in {name}",
   "fund.potTitle": "Tramite il Pot",
   "fund.potBody":
-    "Invia a questo indirizzo. Ciò che arriva viene diviso secondo la ripartizione alla prossima luna nuova.",
+    "Invia a questo indirizzo. Ciò che arriva viene diviso secondo la ripartizione al prossimo giro di pagamenti.",
   "fund.noPot":
-    "Questo conto non ha un Pot proprio. On chain, il denaro gli arriva tramite {pot}.",
+    "Il denaro per {name} arriva tramite {pot}: versa in {pot} e la sua ripartizione lo passa avanti.",
   "fund.openPot": "Apri {pot}",
   "fund.collectiveTitle": "Tramite OpenCollective",
   "fund.reading": "Lettura…",
@@ -437,11 +429,11 @@ export const it: Record<MessageKey, Msg> = {
   "fund.noCollective": "Nessun OpenCollective è collegato a questo conto.",
   "apply.title": "Chiedi di entrare in {fund}",
   "apply.lead":
-    "Chiedi a {fund} di aggiungerti ai suoi anelli. I suoi admin leggono la tua nota e decidono.",
+    "Chiedi a {fund} di passare denaro a te o a un pot che gestisci. I suoi admin leggono la tua nota e decidono.",
   "apply.who": "Chi lo chiede?",
   "apply.note": "Perché questo pot (fino a 500 caratteri)",
   "apply.send": "Invia la richiesta",
-  "apply.sent": "Candidatura inviata",
+  "apply.sent": "Richiesta inviata",
   "apply.withdraw": "Ritira la candidatura",
   "apply.withdrawn": "Candidatura ritirata",
   "apply.failed": "L'operazione non è andata a buon fine.",
@@ -451,14 +443,13 @@ export const it: Record<MessageKey, Msg> = {
   "apply.status.declined": "Rifiutata",
   "apply.status.withdrawn": "Ritirata",
   "inbox.title": "Richieste di entrare",
-  "inbox.none": "Nessuna candidatura in attesa.",
   "inbox.closed": "Le candidature sono chiuse.",
   "inbox.unverified": "mittente non verificato",
   "inbox.approve": "Approva",
   "inbox.approved": "{name} è ora nella ripartizione",
   "inbox.declined": "Candidatura rifiutata",
   "inbox.reason": "Motivo (lo leggerà chi si candida)",
-  "inbox.takeApplications": "Accetta candidature",
+  "inbox.takeApplications": "Accetta richieste di entrare",
   "inbox.opened": "Candidature aperte",
   "inbox.closedNow": "Candidature chiuse",
   "action.claimProject": "Reclama questo progetto",
@@ -493,22 +484,15 @@ export const it: Record<MessageKey, Msg> = {
   "projectClaim.reason": "Motivo (chi reclama lo legge)",
   "projectClaim.notProjectAdmin":
     "La tua chiave non è amministratrice di questo progetto, quindi non può insediare nessuno.",
-  "split.title": "Uscite",
-  "split.lead":
-    "Come viene diviso ciò che arriva qui: cosa resta e a chi va il resto.",
+  "split.title": "Dove va il denaro",
+  "split.lead": "A chi questo pot passa il denaro, e cosa resta.",
   "split.unreadable":
     "Al momento non è stato possibile leggere questa ripartizione.",
   "split.notSteward":
-    "Puoi guardare, ma solo un custode di questo conto può modificarla.",
-  "split.signIn": "Accedi come custode di questo conto per modificarla.",
+    "Puoi guardare, ma solo un admin di questo pot può modificarla.",
+  "split.signIn": "Accedi come admin di questo pot per modificarla.",
   "split.barLabel": "{keep} resta, {out} viene passato",
-  "split.kept": "Resta",
-  "split.passedOn": "Passato",
-  "split.unplaced":
-    "{pct} non ha destinatari e resta qui. Inserisci qualcuno in un anello per passarlo.",
-  "split.keepLabel": "Resta ai propri contributori",
-  "split.keepLocked":
-    "Bloccato alla fondazione della ripartizione. Gli anelli qui sotto si possono ancora modificare.",
+  "split.keepLocked": "Bloccato quando la ripartizione è stata fondata.",
   "split.rings": "Anelli",
   "split.fewerRings": "Un anello in meno",
   "split.moreRings": "Un anello in più",
@@ -518,23 +502,21 @@ export const it: Record<MessageKey, Msg> = {
   "split.ring": "Anello {n}",
   "split.ringEmpty": "Nessuno in questo anello.",
   "split.notLinked": "non federato: non verrà pagato",
-  "split.moveIn": "Sposta {name} di un anello verso l'interno",
-  "split.moveOut": "Sposta {name} di un anello verso l'esterno",
+  "split.moveIn":
+    "Sposta {name} di un anello verso l'interno: una quota più grande",
+  "split.moveOut":
+    "Sposta {name} di un anello verso l'esterno: una quota più piccola",
   "split.remove": "Rimuovi {name}",
-  "split.add": "Aggiungi agli anelli",
+  "split.add": "Aggiungi pot o persone",
   "split.addLead":
-    "Cerca per nome, o incolla un link di Flows, una chiave pubblica o un id. Un pot viene collegato quando la modifica si applica.",
+    "Scrivi un nome per creare qui un nuovo pot, o per cercarne uno. Va bene anche un link o una chiave pubblica.",
   "split.noCandidates":
-    "Cerca sulla mappa per nome, o incolla un link Flows, una chiave pubblica o un id.",
-  "split.review": { one: "Rivedi {n} modifica", other: "Rivedi {n} modifiche" },
-  "split.noChanges": "Nessuna modifica",
-  "split.reviewTitle": "Rivedi le modifiche",
+    "Scrivi un nome per creare qui un nuovo pot, o incolla un link o una chiave pubblica.",
+  "split.reviewTitle": "Proponi questa modifica",
   "split.takesEffect":
-    "Gli importi già impegnati non vengono toccati. La nuova ripartizione vale dalla prossima luna nuova.",
-  "split.rule.one":
-    "Sei il suo unico admin: ciò che salvi si applica subito, e resta registrato.",
+    "Gli importi già impegnati non si toccano: la nuova ripartizione vale per ciò che verrà pagato dopo.",
   "split.rule.many":
-    "Ogni modifica è una proposta: si applica quando {n} dei suoi {of} admin dicono sì.",
+    "Una modifica qui è una proposta: si applica quando {n} dei {of} admin sono d'accordo.",
   "split.proposal.title": "Proposte",
   "split.proposal.votes": "{yes} sì su {n}",
   "split.proposal.noes": "{n} no",
@@ -551,16 +533,10 @@ export const it: Record<MessageKey, Msg> = {
   "split.proposal.lead":
     "Gli altri admin la vedono qui; si applica quando {n} su {of} dicono sì.",
   "split.proposal.send": "Proponi agli admin",
-  "split.save": "Salva ripartizione",
+  "split.save": "Salva",
   "split.saving": "Salvataggio…",
   "split.saved": "Ripartizione salvata",
   "split.lockedError": "Quella parte della ripartizione è bloccata.",
-  "split.change.keep": "Resta qui: {from}% → {to}%",
-  "split.change.rings": "Anelli: {from} → {to}",
-  "split.change.slope": "Uniformità: {from} → {to}",
-  "split.change.added": "{name} aggiunto all'anello {ring}",
-  "split.change.moved": "{name}: anello {from} → {to}",
-  "split.change.removed": "{name} rimosso",
 
   // resources
   "nav.rise": "Classifica",
@@ -665,7 +641,7 @@ export const it: Record<MessageKey, Msg> = {
   "quests.form.sent": "La tua quest è in bacheca.",
   "quests.form.invalid":
     "Dalle un titolo, una data futura e almeno un bisogno.",
-  "action.resource": "Dai risorse",
+  "action.resource": "Dai",
   "capital.material": "Materiale",
   "capital.material.hint": "Spazi, attrezzi, terra, edifici, cose.",
   "capital.living": "Vivente",
@@ -684,7 +660,7 @@ export const it: Record<MessageKey, Msg> = {
   "capital.spiritual.hint": "Cura, rito, senso, uno spazio di ascolto.",
   "capital.financial": "Finanziario",
   "capital.financial.hint": "Denaro — un flusso fra otto.",
-  "give.title": "Dai risorse a {name}",
+  "give.title": "Un dono per {name}",
   "give.lead":
     "Dai la cosa stessa, non il denaro per comprarla. Viene scritta sul registro di {name} e conta quando i suoi custodi dicono che è arrivata. Tutto è pubblico, anche la prova.",
   "give.from": "Dato da",
@@ -727,7 +703,7 @@ export const it: Record<MessageKey, Msg> = {
   "resources.baseLine": "Ricevute: {n} oltre al denaro · donatori: {givers}",
   "resources.none": "Non è ancora stato ricevuto nulla.",
   "resources.noneOwn": "Non ti è ancora arrivato nulla.",
-  "resources.give": "Dai risorse a {name}",
+  "resources.give": "Dai a {name}",
   "offers.title": "Offerte",
   "offers.public": "Condizioni visibili a tutti",
   "offers.unsaid": "Non indicato",
@@ -792,7 +768,6 @@ export const it: Record<MessageKey, Msg> = {
   "split.resourced": "Mandato in base alle risorse",
   "split.resourcedHint":
     "La regola pubblica: questa parte di ciò che scende negli anelli segue invece la base di risorse di ciascuno. 0 la spegne.",
-  "split.change.resourced": "In base alle risorse: {from}% → {to}%",
   "story.title": "Sostienili direttamente",
   "story.lead":
     "Il denaro è un modo di aiutare un progetto, e raramente il più breve. Ecco l'idea intera, e dove ogni parte funziona già.",
@@ -913,9 +888,9 @@ export const it: Record<MessageKey, Msg> = {
   "stage.noIn": "Ancora non entra nulla.",
   "stage.noOut": "Non esce nulla: tiene ciò che riceve.",
   "stage.showAll": "Mostra tutti ({n})",
-  "stage.give": "Dai risorse",
+  "stage.give": "Dagli qualcosa",
   "stage.ask": "Chiedi di entrare",
-  "stage.defineOut": "Definisci le uscite",
+  "stage.defineOut": "Imposta la ripartizione",
   "stage.seeOut": "Vedi la ripartizione",
   "stage.open": "Apri",
   "common.back": "Indietro",
@@ -930,35 +905,25 @@ export const it: Record<MessageKey, Msg> = {
   "fund.from": "{amount} dei {of} messi in {name} arrivano qui.",
   "stage.inLead":
     "Prova un importo per vedere dove arriverebbe. Per mettere denaro vero, usa Versa.",
-  "stage.outLead":
-    "Dove va ciò che gli arriva. Solo i suoi admin lo cambiano, con una proposta.",
+  "stage.outLead": "Dove va ciò che gli arriva. Solo i suoi admin lo cambiano.",
   "stage.outLeadSteer":
-    "Dove va ciò che gli arriva. Sei admin: definiscilo, come proposta agli altri.",
+    "Dove va ciò che gli arriva. Lo gestisci tu: aggiungi pot e persone, e imposta le loro quote.",
   "fund.previewOnly": "Solo un'anteprima. Il denaro vero entra con Versa.",
   "stage.signIn":
     "Accedi per dare risorse, chiedere un posto o definire le uscite.",
   "start.title": "Crea un pot",
-  "start.lead":
-    "Parte vuoto, con tre anelli. Aggiungi pot e persone ai suoi anelli, poi decidi come ripartire tra loro quello che arriva.",
   "start.name": "Nome",
-  "start.about": "A cosa serve (facoltativo)",
-  "start.admin":
-    "La tua chiave ne diventa la prima amministratrice. Potrai aggiungere altre persone amministratrici quando esiste.",
   "start.keyNeeded":
-    "Per avviarne uno serve la tua chiave: ne diventa la prima amministratrice. Con Telegram si firma con una chiave che tiene solo questo browser, e cancellandolo il fondo o progetto resterebbe senza amministrazione.",
-  "start.signInKey": "Accedi con una chiave",
+    "Un pot si gestisce con la tua chiave. Creane una qui, o porta quella che hai già.",
   "start.go": "Avvialo",
   "start.starting": "Avvio…",
   "start.failed": "Impossibile avviarlo",
-  "start.done": "Avviato. Ora fai sedere chi riceve il denaro.",
-  "account.seatsNobody":
-    "Sugli anelli di questo pot non c'è ancora niente, quindi niente passa oltre. Aggiungi i pot o le persone a cui passa denaro.",
-  "account.seat": "Aggiungi un pot o una persona",
+  "start.done": "{name} è pronto. Aggiungi a chi passa il denaro.",
   "keys.title": "Amministrazione e membri",
   "keys.leadOne":
-    "Chi amministra cambia la ripartizione e risponde alle candidature. Con una sola persona la modifica vale subito; con più, deve dire sì più della metà.",
+    "Gli admin modificano la ripartizione e rispondono alle richieste. Con un admin la modifica vale subito; con più, deve essere d'accordo più della metà.",
   "keys.leadMany":
-    "Una modifica della ripartizione richiede il sì di {n} delle {of} persone amministratrici. I membri possono sedere sugli anelli.",
+    "Una modifica alla ripartizione richiede l'accordo di {n} dei {of} admin.",
   "keys.admin": "Admin",
   "keys.member": "Membro",
   "keys.you": "tu",
@@ -973,34 +938,27 @@ export const it: Record<MessageKey, Msg> = {
   "keys.removed": "Chiave rimossa",
   "keys.failed": "Impossibile cambiare le chiavi",
   "split.noMatch":
-    "Nessuno con quel nome sulla mappa. Incolla il suo link Flows, la chiave pubblica o l'id.",
+    "Niente con quel nome. Incolla invece un link di Flows o una chiave pubblica.",
   "inbox.unpaid":
-    "{name} ha un posto, ma questa ripartizione non gli passa ancora nulla: tiene tutto o paga quote fisse. Cambia la ripartizione per dargli una quota.",
+    "{name} è stato aggiunto, ma questo pot non passa ancora niente: tiene tutto. Modifica la ripartizione per dargli una quota.",
   "inbox.changeSplit": "Cambia la ripartizione",
-  "first.title": "Qui non c'è ancora niente",
+  "first.title": "Crea un pot",
   "first.lead":
-    "Flows parte da un Pot: un fondo in cui arriva denaro e da cui viene passato, secondo una ripartizione decisa dai suoi admin. Creane uno con la tua chiave e invita altri, o apri quello che ti hanno mandato.",
-  "first.start": "Crea un Pot",
-  "first.open": "Apri un Pot da un link",
+    "Un pot riceve denaro e lo passa: a progetti, a persone, ad altri pot. Dai un nome al tuo per cominciare.",
+  "first.open": "Apri un pot da un link",
   "first.openHint": "Incolla un link di Flows o l'id di un holon",
   "first.bad":
     "Quel link non indica un Pot. Incolla tutto il link di Flows che ti hanno mandato.",
   "first.go": "Aprilo",
-  "start.potTitle": "Crea un Pot",
-  "start.potLead":
-    "Diventa la radice della mappa qui. Poi invita fondi, progetti e persone con un link, e dagli un posto sui suoi anelli.",
   "invite.title": "Porta dentro altri",
-  "invite.potLead":
-    "Manda questo link. Chi lo apre vede questo Pot, può creare il proprio fondo o progetto con la sua chiave e chiedere un posto qui.",
   "invite.holonLead":
-    "Manda questo link agli admin di un fondo che dovrebbe passare denaro a {name}. Lo incollano nella loro ripartizione, oppure fai tu domanda a loro.",
+    "Invia questo link agli admin di un pot che dovrebbe passare denaro a {name}: possono aggiungerlo dalla loro pagina.",
   "invite.copy": "Copia link",
   "invite.share": "Condividi",
   "invite.copied": "Link copiato",
   "invite.copyFailed": "Copia non riuscita. Seleziona il link e copialo.",
-  "account.unreached":
-    "Qui non arriva ancora niente. Chiedi un posto a {pot}, o manda il tuo link a un fondo che dovrebbe dargliene uno.",
-  "account.askPot": "Fai domanda a {pot}",
+  "account.unreached": "{pot} non passa ancora niente a questo pot.",
+  "account.askPot": "Chiedi a {pot} di aggiungerlo",
   "account.rootHere": "Apri la mappa da qui",
   "menu.key": "La tua chiave pubblica (npub)",
   "menu.keyOwn":
@@ -1033,8 +991,166 @@ export const it: Record<MessageKey, Msg> = {
   "fund.badLightning": "Questo non è un indirizzo Lightning.",
   "search.network": "Pot nella rete",
   "search.networkLead":
-    "Non sono ancora su questa mappa. Aprine uno per aggiungerlo ai tuoi anelli o chiedere di entrare.",
+    "Non sono ancora su questa mappa. Aprine uno per aggiungerlo a un pot che gestisci, o per chiedere di entrare.",
   "search.pots": "Pot",
   "artizen.show": "Mappa Artizen",
   "artizen.back": "Il mio pot",
+  "account.addToPot": "Aggiungilo a {pot}",
+  "account.goesTo": "Dove va il denaro",
+  "account.money": "Denaro",
+  "account.moreAbout": "Altro su {name}",
+  "action.applied": "Richiesto",
+  "common.save": "Salva",
+  "first.haveLink": "Ho un link a un pot",
+  "first.haveKey": "Ho già una chiave: accedi",
+  "inbox.effect":
+    "Approvando riceve {pct}. Gli altri fanno spazio; la ripartizione qui sopra è dove la cambi.",
+  "inbox.effectFirst":
+    "Approvando riceve {pct}: tutto ciò che questo pot passa, finché non se ne aggiungono altri.",
+  "keys.confirmAdmin":
+    "Con {name} come admin, una modifica alla ripartizione richiede l'accordo di {n} admin su {of}.",
+  "landing.invited":
+    "Ti hanno mandato un link a questo pot. Chiedi di entrare, crea un pot tuo, o prima dai un'occhiata.",
+  "login.failed": "Accesso non riuscito.",
+  "login.nameField": "Il tuo nome",
+  "login.namePlaceholder": "Come vuoi essere chiamato?",
+  "login.pinInline": "PIN per questo dispositivo",
+  "login.pinInlineHint":
+    "Da 4 a 12 caratteri. Dopo un ricaricamento scrivi questo al posto della chiave.",
+  "login.working": "Un momento…",
+  "login.yourKey": "La tua chiave",
+  "me.backup.lead":
+    "La tua chiave vive solo su questo dispositivo. Copiala al sicuro: è l'unico modo per rientrare da un altro.",
+  "me.backup.show": "Mostra la mia chiave",
+  "me.backup.copy": "Copia chiave",
+  "me.backup.done": "Chiave copiata. Tienila al sicuro.",
+  "me.helloNameless": "Ciao",
+  "me.rename": "Cambia il tuo nome",
+  "login.nameHint":
+    "Gli altri ti vedranno con questo nome. Puoi cambiarlo in seguito.",
+  "login.nameNeeded":
+    "Questa chiave non ha ancora un nome. Gli altri ti vedranno con quello che scrivi qui.",
+  "login.lookingUp": "Cerco il tuo nome…",
+  "login.signsInAsName": "Accederai come {name}",
+  "me.nameAsk":
+    "Gli altri ti vedono come una chiave. Scrivi il tuo nome, così sanno chi sei.",
+  "me.nameNotNow": "Non ora",
+  "me.nameSaved": "Ora gli altri ti vedono come {name}.",
+  "mine.title": "Pot che gestisci",
+  "mine.new": "Nuovo pot",
+  "mine.none":
+    "Non gestisci ancora nessun pot. Creane uno, poi aggiungi a chi passa il denaro.",
+  "mine.notAdded": "Non ancora in una ripartizione",
+  "mine.waiting": { one: "{n} richiesta", other: "{n} richieste" },
+  "rename.title": "Nome e scopo",
+  "rename.about": "A cosa serve (facoltativo)",
+  "rename.addAbout": "Scrivi a cosa serve",
+  "rename.done": "Salvato",
+  "rename.failed": "Salvataggio non riuscito",
+  "split.addDone": "Fatto",
+  "split.addDoneN": "Aggiungi {n}",
+  "split.addSaveN": "Aggiungi {n} e salva",
+  "split.addField": "Nome, link o chiave pubblica",
+  "split.advanced": "Avanzate",
+  "split.advancedLead":
+    "Le quote sono salvate come anelli: ogni anello verso l'esterno riceve una quota più piccola di quello interno. Qui gli anelli si impostano a mano.",
+  "split.already": "{name} è già qui.",
+  "split.createOne": "Crea «{name}» come nuovo pot qui",
+  "split.createMany": {
+    one: "Crea {n} nuovo pot qui",
+    other: "Crea {n} nuovi pot qui",
+  },
+  "split.createHint": "Lo gestisci tu. Entra con una quota come le altre.",
+  "split.discard": "Annulla",
+  "split.leave": "Uscire senza salvare le modifiche alla ripartizione?",
+  "split.new": "nuovo",
+  "split.nobody": "Non passa niente: tutto ciò che arriva resta qui.",
+  "split.nobodySteer":
+    "Ancora nessuno: tutto ciò che arriva resta qui. Aggiungi i pot e le persone a cui passa il denaro.",
+  "split.others": "Altri",
+  "split.yours": "I tuoi pot",
+  "split.proposal.by": "di {name}",
+  "split.proposal.byYou": "tua",
+  "split.saveFailed": "Non è stato salvato. Riprova.",
+  "split.share.added": "{name} entra con {pct}",
+  "split.share.keep": "Resta qui: {from} → {to}",
+  "split.share.more": "altre {n}",
+  "split.share.moved": "{name}: {from} → {to}",
+  "split.share.removed": "{name} esce",
+  "split.share.settings": "Impostazioni avanzate modificate",
+  "split.shareOf": "Quota di {name}, in percentuale",
+  "split.slow":
+    "Salvataggio ancora in corso. Senza connessione resta su questo dispositivo e viene inviato quando torni online.",
+  "split.snapped":
+    "Le quote si muovono a passi: è mostrata la ripartizione più vicina a ciò che hai scritto.",
+  "split.staysHere": "Resta qui",
+  "start.namePlaceholder": "es. Fondo di quartiere",
+  "split.added": "Aggiunti",
+  "split.loop":
+    "{name} passa già denaro a questo pot, quindi non si può aggiungere qui: il denaro girerebbe in tondo.",
+  "split.self":
+    "Questo è il pot in cui ti trovi: non può passare denaro a sé stesso.",
+  "split.badPaste":
+    "Non è una chiave pubblica né un link a un pot. Controlla e incolla di nuovo.",
+  "invite.joinLead":
+    "Invia questo link. Chi lo apre può chiedere di entrare in {name}, e tu rispondi in «Richieste di entrare».",
+  "invite.alsoFunders":
+    "Per un pot che dovrebbe passare denaro a {name}: i suoi admin incollano questo stesso link in «Aggiungi pot o persone».",
+  "keys.addOpen": "Aggiungi un admin o un membro",
+  "keys.confirmAdminTitle": "Aggiungere un altro admin?",
+  "keys.confirmRemoveTitle": "Rimuovere {name}?",
+  "keys.confirmRemoveAdmin":
+    "{name} smette di decidere sulla ripartizione e di rispondere alle richieste. Dopo, una modifica richiede l'accordo di {n} admin su {of}. La modifica resta nel registro pubblico di questo pot, dove ogni admin vede chi l'ha fatta.",
+  "keys.confirmRemoveMember":
+    "{name} non sarà più membro di questo pot. La quota che ha nella ripartizione resta finché la ripartizione non viene modificata.",
+  "keys.removeDo": "Rimuovi",
+  "mine.fold": "Mostra o nascondi i pot sotto {name}",
+  "mine.inside": { one: "{n} pot sotto", other: "{n} pot sotto" },
+  "split.callThem": "Come li chiami? (facoltativo)",
+  "split.callHint":
+    "Mostrato su questo dispositivo finché non impostano il proprio nome.",
+  "keys.confirmRemoveLast":
+    "{name} smette di decidere sulla ripartizione e di rispondere alle richieste. Dopo decidi tu da solo: una modifica alla ripartizione vale subito. La modifica resta nel registro pubblico di questo pot, dove chiunque vede chi l'ha fatta.",
+  "split.zeroRemoved":
+    "{name} non riceve nulla, quindi esce dalla lista. «Annulla» lo riporta.",
+  "split.tooMuch":
+    "Qui si passa solo {pct}: una quota non può essere più grande.",
+  "split.typed": "hai scritto {pct}",
+  "split.staysHint":
+    "Quanto questo pot tiene per sé prima di passare il resto.",
+  "split.startedBy": "creato da {name}",
+  "split.proposal.youYes": "Hai detto sì",
+  "split.proposal.youNo": "Hai detto no",
+  "mine.toVote": {
+    one: "{n} modifica da votare",
+    other: "{n} modifiche da votare",
+  },
+  "apply.declinedHere": "{fund} ha rifiutato la tua richiesta di entrare.",
+  "action.applyAgain": "Chiedi di nuovo",
+  "action.payGiveHint":
+    "«Versa» manda denaro. «Dai» registra ciò che porti invece: spazio, attrezzi, competenze, tempo.",
+  "login.toJoinLead":
+    "Per prima cosa, crea il tuo account. È una chiave che hai solo tu: firma la tua richiesta, e nessun altro può chiedere a tuo nome.",
+  "explore.moreNames": {
+    one: "Ancora {n} nome: ruota la mappa o tocca un pot",
+    other: "Altri {n} nomi: ruota la mappa o tocca un pot",
+  },
+
+  // the Pots this device has opened: home, a look at another, the list
+  "pots.title": "Pot che hai aperto",
+  "pots.home": "Principale",
+  "pots.kept": "Tenuto",
+  "pots.here": "Sullo schermo ora",
+  "pots.more": "Altro per {name}",
+  "pots.keep": "Tieni",
+  "pots.unkeep": "Non tenere più",
+  "pots.makeHome": "Rendilo il mio Pot principale",
+  "pots.remove": "Togli",
+  "pots.note":
+    "Il tuo Pot principale è quello su cui si apre Flows. Un link ti mostra un altro Pot senza cambiarlo.",
+  "pots.madeHome": "{name} è ora il tuo Pot principale",
+  "pots.removed": "{name} tolto dall'elenco",
+  "pots.switch": "Stai guardando {name}. Vedi i Pot che hai aperto",
+  "pots.backHome": "Torna a {name}, il tuo Pot principale",
+  "pots.backHomeShort": "Torna a {name}",
 };

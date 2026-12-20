@@ -4,7 +4,7 @@
 // Asking a fund for a seat, and answering. The rules are core's
 // (`@holons/core/flows` applications): anyone may ask, on the fund's own
 // log; only the fund's admins answer; approving links the applicant and
-// places it on the outermost ring.
+// places it on the ring most already sit on, for a share like theirs.
 //
 // An application lives on the FUND, and there is no way to ask the network
 // "where did I apply". So the funds a party applied to from this device are
@@ -20,7 +20,7 @@ import {
   type Application,
   type ApplicationsContext,
 } from "@holons/core/flows";
-import { refine } from "./graph";
+import { splitChanged } from "./graph";
 import { getHolosphere } from "./holosphere";
 
 const KEY = "flows_applied";
@@ -102,7 +102,7 @@ export async function approve(fund: string, applicationId: string) {
     fund,
     applicationId,
   );
-  void refine(fund, true);
+  void splitChanged(fund);
   return out;
 }
 

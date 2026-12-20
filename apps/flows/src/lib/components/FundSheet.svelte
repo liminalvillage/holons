@@ -70,6 +70,8 @@
   $: isHolon = node.kind !== "person" && node.kind !== "placeholder";
 
   // ── Safe and Lightning ──
+  /** The door being linked: one form open at a time, the rest one line each. */
+  let door: "" | "oc" | "safe" | "ln" = "";
   let payIn: PayIn = NO_PAY_IN;
   let editingSafe = false;
   let editingLn = false;
@@ -77,6 +79,8 @@
   let safeChain = DEFAULT_SAFE_CHAIN;
   let lnText = "";
   let payErr = "";
+  /** The door the error is about: said right under its own field. */
+  let payErrAt: "safe" | "ln" = "ln";
   const CHAINS = safeChains();
 
   async function read(force = false) {
@@ -89,10 +93,12 @@
 
   async function saveDoor(patch: Parameters<typeof linkPayIn>[1]) {
     payErr = "";
+    payErrAt = "safe" in patch ? "safe" : "ln";
     busy = true;
     try {
       payIn = await linkPayIn(node.id, patch);
       editingSafe = editingLn = false;
+      door = "";
       showNotice($t("fund.linked"));
       dispatch("changed");
     } catch {
@@ -104,13 +110,21 @@
   function saveSafe() {
     if (!safeText.trim()) return void saveDoor({ safe: null });
     const safe = parseSafe(safeText, safeChain);
-    if (!safe) return void (payErr = $t("fund.badSafe"));
+    if (!safe) {
+      payErrAt = "safe";
+      payErr = $t("fund.badSafe");
+      return;
+    }
     void saveDoor({ safe });
   }
   function saveLn() {
     if (!lnText.trim()) return void saveDoor({ lightning: null });
     const ln = parseLightning(lnText);
-    if (!ln) return void (payErr = $t("fund.badLightning"));
+    if (!ln) {
+      payErrAt = "ln";
+      payErr = $t("fund.badLightning");
+      return;
+    }
     void saveDoor({ lightning: ln });
   }
   onMount(() => void read());
@@ -140,6 +154,7 @@
       }
       await linkCollective(node.id, clean);
       editing = false;
+      door = "";
       showNotice(clean ? $t("fund.linked") : $t("fund.unlinked"));
       await read(true);
       dispatch("changed");
@@ -175,7 +190,7 @@
         {/if}
       {:else if root && root.id !== node.id}
         <p class="muted">
-          {$t("fund.noPot", { pot: root.label })}
+          {$t("fund.noPot", { pot: root.label, name: node.label })}
         </p>
         <a class="link" href={hrefFor(root)}
           >{$t("fund.openPot", { pot: root.label })}<Icon
@@ -228,42 +243,48 @@
           >
         {/if}
       {:else if steer}
-        <p class="muted">{$t("fund.linkBody")}</p>
-        <form on:submit|preventDefault={save}>
-          <label class="sr-only" for="collective-slug"
-            >{$t("fund.slugField")}</label
-          >
-          <input
-            id="collective-slug"
-            bind:value={slug}
-            placeholder="opencollective.com/your-collective"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          {#if error}<p class="notice warn" role="alert">{error}</p>{/if}
-          <div class="row">
-            {#if editing}
-              <button
-                class="btn quiet"
-                type="button"
-                on:click={() => (editing = false)}
-                disabled={busy}>{$t("nav.back")}</button
-              >
-            {/if}
-            <!-- "Remove the link" only when there is a link to remove. -->
-            <button
-              class="btn grow"
-              type="submit"
-              disabled={busy || (!slug.trim() && !fund?.slug)}
-              >{busy
-                ? $t("fund.checking")
-                : slug.trim() || !fund?.slug
-                  ? $t("fund.link")
-                  : $t("fund.unlink")}</button
+        {#if door === "oc" || editing}
+          <p class="muted">{$t("fund.linkBody")}</p>
+          <form on:submit|preventDefault={save}>
+            <label class="sr-only" for="collective-slug"
+              >{$t("fund.slugField")}</label
             >
-          </div>
-        </form>
+            <input
+              id="collective-slug"
+              bind:value={slug}
+              placeholder="opencollective.com/your-collective"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+            {#if error}<p class="notice warn" role="alert">{error}</p>{/if}
+            <div class="row">
+              {#if editing}
+                <button
+                  class="btn quiet"
+                  type="button"
+                  on:click={() => (editing = false)}
+                  disabled={busy}>{$t("nav.back")}</button
+                >
+              {/if}
+              <!-- "Remove the link" only when there is a link to remove. -->
+              <button
+                class="btn grow"
+                type="submit"
+                disabled={busy || (!slug.trim() && !fund?.slug)}
+                >{busy
+                  ? $t("fund.checking")
+                  : slug.trim() || !fund?.slug
+                    ? $t("fund.link")
+                    : $t("fund.unlink")}</button
+              >
+            </div>
+          </form>
+        {:else}
+          <button class="link" on:click={() => (door = "oc")}
+            >{$t("fund.link")}<Icon name="chevron-down" /></button
+          >
+        {/if}
       {:else}
         <p class="muted">{$t("fund.noCollective")}</p>
       {/if}
@@ -302,36 +323,52 @@
           >
         {/if}
       {:else if steer && (editingSafe || !payIn.safe)}
-        <p class="muted">{$t("fund.safeLink")}</p>
-        <form on:submit|preventDefault={saveSafe}>
-          <label class="sr-only" for="safe-address"
-            >{$t("fund.safeTitle")}</label
+        {#if door === "safe" || editingSafe}
+          <p class="muted">{$t("fund.safeLink")}</p>
+          <form on:submit|preventDefault={saveSafe}>
+            <label class="sr-only" for="safe-address"
+              >{$t("fund.safeTitle")}</label
+            >
+            <input
+              id="safe-address"
+              bind:value={safeText}
+              on:input={() => (payErr = "")}
+              aria-invalid={!!payErr && payErrAt === "safe"}
+              placeholder="gno:0x… or 0x…"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+            <label class="chain">
+              <span>{$t("fund.chain")}</span>
+              <select bind:value={safeChain}>
+                {#each CHAINS as c (c.chainId)}
+                  <option value={c.chainId}>{c.name}</option>
+                {/each}
+              </select>
+            </label>
+            <div class="row">
+              <button
+                class="btn grow"
+                type="submit"
+                disabled={busy || (!safeText.trim() && !payIn.safe)}
+                >{safeText.trim() || !payIn.safe
+                  ? $t("fund.link")
+                  : $t("fund.unlink")}</button
+              >
+            </div>
+          </form>
+        {:else}
+          <button class="link" on:click={() => (door = "safe")}
+            >{$t("fund.link")}<Icon name="chevron-down" /></button
           >
-          <input
-            id="safe-address"
-            bind:value={safeText}
-            placeholder="gno:0x… or 0x…"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          <label class="chain">
-            <span>{$t("fund.chain")}</span>
-            <select bind:value={safeChain}>
-              {#each CHAINS as c (c.chainId)}
-                <option value={c.chainId}>{c.name}</option>
-              {/each}
-            </select>
-          </label>
-          <button class="btn grow" type="submit" disabled={busy}
-            >{safeText.trim() || !payIn.safe
-              ? $t("fund.link")
-              : $t("fund.unlink")}</button
-          >
-        </form>
+        {/if}
       {:else}
         <p class="muted">{$t("fund.noSafe")}</p>
       {/if}
+      {#if payErr && payErrAt === "safe"}<p class="notice warn" role="alert">
+          {payErr}
+        </p>{/if}
     </section>
 
     <section class="door">
@@ -359,27 +396,40 @@
           >
         {/if}
       {:else if steer && (editingLn || !payIn.lightning)}
-        <p class="muted">{$t("fund.lnLink")}</p>
-        <form on:submit|preventDefault={saveLn}>
-          <label class="sr-only" for="ln-address">{$t("fund.lnTitle")}</label>
-          <input
-            id="ln-address"
-            bind:value={lnText}
-            placeholder="name@getalby.com"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          <button class="btn grow" type="submit" disabled={busy}
-            >{lnText.trim() || !payIn.lightning
-              ? $t("fund.link")
-              : $t("fund.unlink")}</button
+        {#if door === "ln" || editingLn}
+          <p class="muted">{$t("fund.lnLink")}</p>
+          <form on:submit|preventDefault={saveLn}>
+            <label class="sr-only" for="ln-address">{$t("fund.lnTitle")}</label>
+            <input
+              id="ln-address"
+              bind:value={lnText}
+              placeholder="name@getalby.com"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+            <div class="row">
+              <button
+                class="btn grow"
+                type="submit"
+                disabled={busy || (!lnText.trim() && !payIn.lightning)}
+                >{lnText.trim() || !payIn.lightning
+                  ? $t("fund.link")
+                  : $t("fund.unlink")}</button
+              >
+            </div>
+          </form>
+        {:else}
+          <button class="link" on:click={() => (door = "ln")}
+            >{$t("fund.link")}<Icon name="chevron-down" /></button
           >
-        </form>
+        {/if}
       {:else}
         <p class="muted">{$t("fund.noLightning")}</p>
       {/if}
-      {#if payErr}<p class="notice warn" role="alert">{payErr}</p>{/if}
+      {#if payErr && payErrAt === "ln"}<p class="notice warn" role="alert">
+          {payErr}
+        </p>{/if}
     </section>
   {/if}
 </BottomSheet>
@@ -473,7 +523,15 @@
   .row {
     display: flex;
     gap: 10px;
-    margin-top: 12px;
+    margin-top: 4px;
+  }
+  form {
+    display: grid;
+    gap: 8px;
+  }
+  button.link {
+    border: 0;
+    background: none;
   }
   .grow {
     flex: 1 1 auto;

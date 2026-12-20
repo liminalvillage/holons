@@ -40,6 +40,8 @@
   export let own = false;
   /** Under an account screen: no heading of its own, the lists before the diagram. */
   export let bare = false;
+  /** List who it passes on to. Off where the split editor already does. */
+  export let recipientsList = true;
 
   let innerWidth = 390;
   $: narrow = innerWidth < NARROW_PX;
@@ -75,12 +77,19 @@
 
   $: seaters = membershipsOf(index, id);
   $: direct = new Set(seaters.map((r) => r.id));
+  // What each seat brings is said as an amount when one is known, as a part
+  // of this party's income when it has several sources — and not at all
+  // when it has one (always everything), or when the map on screen does
+  // not reach it from its root (nothing to take a part of).
   $: sources = seaters.map(
     (r): FlowListRow => ({
       id: r.id,
       label: r.label,
       kind: r.kind,
-      value: ofReaching(r.share),
+      value:
+        reaching > 0 || (seaters.length > 1 && node.share > 0)
+          ? ofReaching(r.share)
+          : "",
       note:
         r.local != null
           ? $t("party.seat", { pct: $pctOf(r.local) })
@@ -109,7 +118,12 @@
         value: ofReaching(l.local),
       };
     });
-  $: keeps = node.share > 0 ? (node.rest / node.share) * 100 : 0;
+  // What the list above it does not pass on: read off the same links, so the
+  // line can never contradict the rows.
+  $: keeps = Math.max(
+    0,
+    100 - (index.out.get(id) ?? []).reduce((sum, l) => sum + l.local, 0),
+  );
 
   $: hrefOf = (row: FlowListRow) => {
     const p = index.byId.get(row.id);
@@ -182,7 +196,7 @@
     <FlowList rows={through} {hrefOf} />
   {/if}
 
-  {#if recipients.length}
+  {#if recipients.length && recipientsList}
     <h2 class="section-title">
       {own ? $t("party.recipientsOwn") : $t("party.recipients")}
     </h2>
@@ -272,7 +286,7 @@
     <FlowList rows={through} {hrefOf} />
   {/if}
 
-  {#if recipients.length}
+  {#if recipients.length && recipientsList}
     <h2 class="section-title">
       {own ? $t("party.recipientsOwn") : $t("party.recipients")}
     </h2>

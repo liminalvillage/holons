@@ -12,7 +12,7 @@
   import SnapshotBadge from "./SnapshotBadge.svelte";
   import SnapshotStatus from "./SnapshotStatus.svelte";
   import { currentUser } from "$lib/auth";
-  import { adopt, index, snapshot } from "$lib/graph";
+  import { adopt, choosePot, index, snapshot } from "$lib/graph";
   import { t } from "$lib/i18n";
   import { hrefFor, routeOf, searchHref } from "$lib/urls";
 
@@ -25,6 +25,10 @@
   $: canonical = node && (node.id !== raw || routeOf(node.kind) !== route);
   $: if (node && canonical)
     void goto(hrefFor(node, $page.url.searchParams), { replaceState: true });
+  // A pot's link opened on a device with no Pot yet: that pot is where its
+  // map begins (a link need not carry `?pot=`).
+  $: if (route === "h" && raw && $snapshot.status === "unconfigured")
+    void choosePot(raw);
   $: loaded = $snapshot.status !== "loading";
   // A holon no map reaches yet — just started, or nobody seated it — is read
   // off its own settings and drawn on its own before it is called unknown.

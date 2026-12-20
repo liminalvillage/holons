@@ -199,9 +199,21 @@ h1 {
   color: var(--teal-ink);
   border: 1px solid var(--line);
 }
+/* Declining, removing: said in the colour of a refusal, never the filled "go". */
+.btn.danger {
+  background: var(--card);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+/* Off reads as off: no colour left to mistake for a live button. */
 .btn:disabled {
-  opacity: 0.55;
+  background: var(--line);
+  color: var(--muted);
   cursor: default;
+}
+.btn.quiet:disabled {
+  background: var(--card);
+  opacity: 0.55;
 }
 
 .muted {

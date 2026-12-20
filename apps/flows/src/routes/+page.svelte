@@ -154,7 +154,7 @@
 
 <svelte:window on:keydown={onKey} bind:innerWidth />
 
-<div class="home">
+<div class="home" class:empty={!(fractal && focus)}>
   {#if fractal && focus}
     <ExploreSpace
       full
@@ -188,20 +188,29 @@
 
     {#if welcome}
       <aside class="welcome" aria-labelledby="welcome-title">
-        <h1 id="welcome-title">{$t("landing.title")}</h1>
-        <p>{$t("landing.lead")}</p>
+        <h1 id="welcome-title">{labelOfId(fractal.root)}</h1>
+        {#if fractal.byId.get(fractal.root)?.description}
+          <p class="about">{fractal.byId.get(fractal.root)?.description}</p>
+        {/if}
+        <p>{$t("landing.invited")}</p>
         <div class="ways">
-          <button class="btn" on:click={() => (starting = true)}
-            ><Icon name="plus" />{$t("start.title")}</button
+          <a
+            class="btn"
+            href="/h/{encodeURIComponent(fractal.root)}?ask=1"
+            on:click={dismissWelcome}
+            ><Icon name="send" />{$t("action.apply")}</a
           >
-          <a class="btn quiet" href="/me">{$t("login.title")}</a>
-          <a class="btn quiet" href="/story"
-            ><Icon name="sprout" />{$t("landing.story")}</a
+          <button class="btn quiet" on:click={() => (starting = true)}
+            ><Icon name="plus" />{$t("start.title")}</button
           >
           <button class="btn quiet" on:click={dismissWelcome}
             >{$t("landing.lookAround")}</button
           >
         </div>
+        <p class="also">
+          <a href="/me">{$t("login.title")}</a> ·
+          <a href="/story">{$t("landing.story")}</a>
+        </p>
       </aside>
     {/if}
 
@@ -241,6 +250,11 @@
     position: fixed;
     inset: 0;
     background: #05090b;
+  }
+  /* No map to draw: a page like any other, in the palette of the day. */
+  .home.empty {
+    position: static;
+    background: none;
   }
   .home > :global(.stage) {
     position: absolute;
@@ -305,6 +319,15 @@
     font-size: 0.88rem;
     color: var(--ink-soft);
   }
+  .welcome .about {
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .welcome .ways {
     display: flex;
     flex-wrap: wrap;
@@ -312,13 +335,18 @@
     margin-top: 4px;
   }
   .wait {
-    height: 100%;
-    overflow-y: auto;
+    min-height: 60vh;
     display: grid;
-    place-content: center;
+    align-content: center;
     gap: 12px;
-    padding: var(--gutter);
+    padding: 20px var(--gutter) calc(var(--nav-h) + 40px);
     text-align: center;
-    color: #e6f3f1;
+    color: var(--ink);
+  }
+  .welcome .also {
+    font-size: 0.84rem;
+  }
+  .welcome .also a {
+    font-weight: 700;
   }
 </style>

@@ -120,7 +120,7 @@
   {/each}
 </div>
 
-<SnapshotStatus />
+<SnapshotStatus first={false} />
 
 {#if $index}
   {#if exactNode}
@@ -260,7 +260,7 @@
     padding-bottom: 2px;
   }
   .kinds button {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 14px;
     border-radius: 999px;
     border: 1.5px solid var(--line);

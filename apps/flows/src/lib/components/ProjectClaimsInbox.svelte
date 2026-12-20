@@ -5,7 +5,7 @@
   // stewards — the onboarding team's master keys. Each shows who asks, for
   // which project, and the link to check. Approving seats the asker's key
   // as the project's steward; declining says why. Shown to nobody else, and
-  // to them only when this holon seats something claimable.
+  // to them only while a claim is waiting: an empty inbox is not a section.
   import type { ProjectClaim } from "@holons/core/flows";
   import { createEventDispatcher, onMount } from "svelte";
   import {
@@ -23,7 +23,6 @@
   const dispatch = createEventDispatcher<{ changed: void }>();
 
   let pending: ProjectClaim[] = [];
-  let claimable = false;
   let loaded = false;
   let busy = "";
   let declining = "";
@@ -32,7 +31,6 @@
   async function read() {
     const ctx = await projectClaims(holder);
     pending = ctx.pending;
-    claimable = Object.values(ctx.seats).some((s) => s === "open");
     loaded = true;
   }
   onMount(() => void read());
@@ -63,15 +61,11 @@
   }
 </script>
 
-{#if loaded && (pending.length || claimable)}
+{#if loaded && pending.length}
   <h2 class="section-title">
-    {$t("projectClaim.inbox")}{#if pending.length}
-      · {pending.length}{/if}
+    {$t("projectClaim.inbox")} · {pending.length}
   </h2>
   <div class="card inbox">
-    {#if !pending.length}
-      <p class="muted">{$t("projectClaim.inboxNone")}</p>
-    {/if}
     {#each pending as c (c.id)}
       <article>
         <header>

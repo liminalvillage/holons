@@ -16,6 +16,8 @@
   export let fund: FlowGraphNode;
   /** The accounts the signed-in person may ask for: themselves first. */
   export let applicants: { id: string; label: string }[] = [];
+  /** Who asks unless told otherwise: a pot the person runs, when they have one. */
+  export let preferred = "";
 
   const dispatch = createEventDispatcher<{ close: void; changed: void }>();
 
@@ -26,7 +28,8 @@
     withdrawn: "apply.status.withdrawn",
   };
 
-  let who = applicants[0]?.id ?? "";
+  let who =
+    applicants.find((a) => a.id === preferred)?.id ?? applicants[0]?.id ?? "";
   let note = "";
   let open = true;
   let standing: Record<string, Application> = {};

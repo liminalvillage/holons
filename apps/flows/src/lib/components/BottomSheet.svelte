@@ -82,6 +82,9 @@
     display: flex;
     flex-direction: column;
     background: var(--card);
+    color: var(--ink);
+    /* Whatever page it rises over, a sheet reads from the left. */
+    text-align: left;
     border-radius: 22px 22px 0 0;
     box-shadow: var(--shadow-sheet);
     padding-bottom: env(safe-area-inset-bottom);
@@ -96,9 +99,10 @@
   }
   header {
     display: flex;
-    align-items: flex-start;
+    /* The title and the close button sit on one line. */
+    align-items: center;
     gap: 8px;
-    padding: 10px 8px 6px var(--gutter);
+    padding: 6px 8px 6px var(--gutter);
   }
   .head {
     flex: 1 1 auto;
