@@ -49,6 +49,40 @@ Every address is public and shareable; nothing needs an account to be read.
 `?unit=<code>` shows amounts instead of shares once the Pot holds something;
 `?up=2` draws one more column of provenance.
 
+### Links, the home Pot and the Pots you've opened
+
+A steward's invite link is `/h/<holon>?pot=<root>&ask=1`: it always carries
+the Pot the pot is in (core `potAbove` — up through whoever seats it, to the
+top; the Pot's own link has no `pot=`) and opens on "Ask to join" while the
+pot takes requests. Signed out, a newcomer makes their key right there, and
+everyone who signs in has a name saved in their own Nostr kind 0 (core
+`identity/own-name.ts`).
+
+`?pot=` **navigates, it does not switch**:
+
+- The **home Pot** is the one this device opens on (`localStorage`
+  `flows_pot`, else `VITE_FLOWS_POT`). A device with no home Pot takes the
+  first one it meets as home: the pot it starts, or the Pot a link names.
+- The **Pot on screen** is home unless a link — or the list below — shows
+  another. That lasts for the tab (`sessionStorage` `flows_pot_shown`, so it
+  survives in-app navigation, a reload and the PIN sheet); a fresh open is
+  home again. Once read, `pot=` is taken off the address.
+- While the Pot on screen is not home, the bar names it and shows a one-tap
+  way back home. With a single Pot known the bar says nothing about Pots.
+- **Pots you've opened** (`localStorage` `flows_pots_visited`, this device
+  only, nothing written to a relay): home first, then the ones kept, then
+  the most recent, thirty at most. One tap on the Pot's name in the bar
+  opens the list; the same list is a section of My pots. A row reopens that
+  Pot's map; behind its "more" button: **Keep** (never dropped by the cap),
+  **Make this my home Pot** (the one lasting switch) and **Remove**. Home
+  cannot be removed, only replaced.
+
+Everything about the map — the invite card's `pot=`, search, an account's
+Pot line — speaks of the Pot on screen. The bookkeeping of the list is
+`src/lib/visitedPots.ts` (pure, with its spec); which Pot is shown and which
+is home is `config.ts` and `graph.ts` (`openPot`, `goHome`, `choosePot`,
+`makeHome`).
+
 ## Where the data comes from
 
 The app draws one document: the Pot's **flow graph**, published as a snapshot
@@ -89,8 +123,9 @@ pnpm dev:flows                  # http://localhost:5473
 
 Configure in the root `.env` (see `.env.example`): `VITE_FLOWS_POT` (the Pot
 holon), `VITE_FLOWS_APP` (namespace; an unconfigured dev run uses
-`HolonsDebug`), `VITE_FLOWS_RELAYS`, `VITE_FLOWS_LOGIN`. `?pot=` and `?app=`
-override per device and persist. Sign-in uses the same server variables as
+`HolonsDebug`), `VITE_FLOWS_RELAYS`, `VITE_FLOWS_LOGIN`. `?app=` overrides
+per device and persists; `?pot=` shows another Pot for the visit (see "Links,
+the home Pot and the Pots you've opened" above). Sign-in uses the same server variables as
 the kiosk (`TELEGRAM_OIDC_*`, `AUTH_JWT_SECRET`); `VITE_DEV_TELEGRAM_USER_ID`
 signs a dev session in.
 

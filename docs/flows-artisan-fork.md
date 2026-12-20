@@ -441,6 +441,32 @@ afresh (`refineFlowGraph`) and says when the snapshot had drifted. Looking a
 party up by wallet works because the graph carries each party's payout
 address, which is already public on its settings document and in the table.
 
+**A link carries its Pot; a link does not move the device.** A Pot is not a
+kind of record: it is a holon nothing seats, the root a map is read from. So
+a pot's invite link always names the Pot the pot is in
+(`/h/<holon>?pot=<root>&ask=1`), and which Pot that is, is core's answer
+(`potAbove`, `flows/pot-above.ts`): up through whoever seats the pot to the
+top, the same on every admin's device. Under several tops the Pot on the
+asker's screen wins when it is one of them, else the nearest, else the lowest
+id; the Pot's own link carries no `pot=`. Following the link shows the pot
+inside that Pot's map **for the visit**: a device that already has a home
+Pot keeps it, the bar names the Pot on screen with a one-tap way back, and
+opening the app afresh is home again. Only a device with no Pot yet takes the
+linked one as its home. The Pots a device has opened are kept in a list on
+that device alone (never on a relay), which the person curates: keep one,
+remove one, or make one the home Pot — the single lasting switch. That is
+device state, not meaning, so it lives in the app (`apps/flows`
+`visitedPots.ts`), not in core.
+
+**Everyone has a name, in their own kind 0.** Whoever signs in — with a key
+made here, a key brought in, or through Telegram — has a name saved in their
+own Nostr profile (core `identity/own-name.ts`, `ensureOwnName`): a name they
+typed is theirs and is published when it differs (`set`); one merely brought
+along is published only when the key has none (`fill`), and never over one
+that is there. The write is a read-merge-write, so the rest of the profile is
+kept, and nobody can do it for someone else's key. Every list, request card
+and map then reads the same name.
+
 ## The account
 
 Flows opens every party — a person, a project, a fund, the Pot — as an
@@ -483,7 +509,8 @@ before it is stored.
 not a member yet, so this log does not run the author rule — and asking
 moves nothing. Only the fund's admins answer: approving
 (`approveApplication`) federates a holon applicant, places the party on the
-fund's outermost ring unless it already sits on one, and attests; declining
+fund's most-seated ring (an equal share with most; the first ring when
+nobody sits yet) unless it already sits on one, and attests; declining
 records a reason. Each entry says whether its signer was seen to speak for
 the party. A fund closes itself to applications with
 `allocation.applications: 'closed'`.
@@ -511,6 +538,7 @@ asks first (`isHolonAdmin`) and is read-only for everyone else.
 | project claims (Flows)                                      | `@holons/core/flows` `project-claims.ts` (lens `flow_project_claims`, `foldProjectClaims`), `project-claims-load.ts` (`requestProjectClaim`, `approveProjectClaim`, `declineProjectClaim`, `projectSeats`), `settings.ts` (`readAllocationClaimed`, `saveAllocationClaimed`); drawn by `apps/flows` (`ClaimProjectSheet`, `ProjectClaimsInbox`)                                                                                                                                                                                                                                                                                                                                     |
 | the account, claims by rail, applications, the split editor | `@holons/core/flows` `account.ts` (`accountBalances`, `claimRails`), `claims.ts` (`ClaimRail`, `rail` / `ref`, `selfKeyedPartyOf`), `claims-load.ts` (`loadJudgedClaims`, `partyStandings`), `ceiling-load.ts` (`shares`, `ownOnly`), `flow-graph-views.ts` (`graphRights`), `opencollective.ts` (`collectiveDonateUrl`, `collectiveExpenseUrl`), `applications.ts` / `applications-load.ts` (lens `flow_applications`), `split-draft.ts`, `settings.ts` (`readApplicationsOpen`); `@holons/core/holosphere` `isHolonAdmin`; MCP `fund_apply`, `fund_applications`, `fund_application_verdict`, `rail` / `ref` on `flow_claim_record` / `flow_payout_record`; drawn by `apps/flows` |
 | the flow graph (the map)                                    | `@holons/core/flows` `flow-graph.ts` (`buildFlowGraph`, `classifyParty`), `flow-graph-doc.ts` (lens `flow_graph`, parts), `flow-graph-load.ts` (`crawlFlowGraph`, `publishFlowGraph`, `loadFlowGraph`), `flow-graph-index.ts` (`seatersOf`, `partiesByAddress`, `resolveParty`), `flow-graph-views.ts` (`centredTrack`, `ecosystemTrack`, `refineFlowGraph`), `flow-graph-space.ts` (`layoutFlowSpace` — every party placed in 3D, a link's width linear in its share of the Pot), `pot-account.ts`; `scripts/publish-flow-graph.mjs`; MCP `flow_graph_publish`, `flow_graph_get`; drawn by `apps/flows`                                                                            |
+| a pot's Pot (the invite link), a person's own name          | `@holons/core/flows` `pot-above.ts` (`potAbove`, fed by `seatersOf`); `@holons/core/identity` `own-name.ts` (`ensureOwnName`, `cleanOwnName`). In `apps/flows`: `invite.ts` / `InviteCard`, `ownName.ts` / `names.ts`; home Pot and Pot on screen in `config.ts` / `graph.ts` (`openPot`, `choosePot`, `makeHome`), the device's list of Pots in `visitedPots.ts` (`PotList`, `PotSwitcher`) |
 
 ## Not yet
 
