@@ -4,8 +4,9 @@
 /**
  * @holons/core/applications
  *
- * Community applications — the form a person fills to join a holon (Liminal
- * Village's /apply on the web, `/apply` with the bot). An application holds
+ * Applications — what a person sends through one of a holon's forms (Liminal
+ * Village's `apply` on the web and with the bot, holons.io's `pilot`, any
+ * other form a holon defines in @holons/core/forms). An application holds
  * an e-mail address and wellbeing answers, so the holon keeps it in its
  * `applications` lens SEALED: the lens is locked (see @holons/core/privacy)
  * with the holon itself as the audience, so its members read it and nobody
@@ -13,8 +14,9 @@
  * private with a key this identity holds, it throws `ApplicationsNotSealedError`
  * before anything reaches the wire.
  *
- * The record's `data` uses the storage keys of the bot's form
- * (packages/telegram-ui/data/booking.json): selections as option values
+ * The record's `data` uses the storage keys of the form's definition
+ * (packages/telegram-ui/data/forms/<holon>/<form>.json, or the holon's own
+ * `forms` lens): selections as option values
  * (a list for a multi-choice question, a string for a single choice) and an
  * "Other" answer's free text in `<key>_other`.
  */
@@ -22,46 +24,13 @@
 import type { HoloSphere } from 'holosphere';
 import { isLocked, lock } from '../privacy/audience.js';
 import type { Scope } from '../privacy/types.js';
+import { missingFields, parseAnswers, type FormDefinition } from '../forms/index.js';
 
 export const APPLICATIONS_LENS = 'applications';
-/** Liminal Village: the holon web applications go to unless told otherwise. */
+/** Liminal Village: the holon a bare `POST /applications` means. */
 export const DEFAULT_APPLICATIONS_HOLON = '-1003864542239';
 /** The largest web application accepted, serialized (relays cap events near 64 KB). */
 export const MAX_APPLICATION_BYTES = 64 * 1024;
-
-/** `data` keys whose value is a list of option values. */
-export const APPLICATION_LIST_KEYS: readonly string[] = Object.freeze(['role', 'transportation', 'tasks']);
-
-/** `data` keys whose value is text (or a single option value). */
-export const APPLICATION_TEXT_KEYS: readonly string[] = Object.freeze([
-  'email',
-  'name',
-  'location',
-  'age_range',
-  'x',
-  'linkedin',
-  'website',
-  'role_other',
-  'intention',
-  'ikigai',
-  'background',
-  'community_experience',
-  'wellbeing',
-  'referral',
-  'visit',
-  'arrival',
-  'departure',
-  'transportation_other',
-  'drivers_license',
-  'accommodation',
-  'watched',
-  'tasks_other',
-  'contribution_preference',
-  'contribution_preference_other',
-  'capacity',
-  'social_links',
-  'public_profile',
-]);
 
 /**
  * The answers an applicant may put on their public profile (the DNA record
@@ -87,6 +56,10 @@ export interface WebApplication {
    * it is only when they open that link. Dropped once redeemed.
    */
   profileClaim?: string;
+  /** The form it answers (records stored before forms had ids answered `apply`). */
+  form?: string;
+  /** The form's revision when it was answered. */
+  revision?: number;
 }
 
 export type ParseResult =
@@ -99,20 +72,16 @@ const PROFILE_CLAIM_RE = /^[A-Za-z0-9_-]{16,43}$/;
 /** The `/start` payload that redeems a profile claim: `profile_<token>`. */
 export const PROFILE_CLAIM_PREFIX = 'profile_';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MAX_TEXT = 10_000;
-const MAX_ITEMS = 50;
-const MAX_ITEM = 500;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const bad = (error: string): ParseResult => ({ ok: false, status: 400, error });
+const bad = (error: string): Extract<ParseResult, { ok: false }> => ({ ok: false, status: 400, error });
 
-/**
- * Validate a web application as it arrives over HTTP. Unknown keys, at the
- * top level and in `data`, are dropped; a wrong type is an error.
- */
-export function parseWebApplication(input: unknown): ParseResult {
+type Envelope = Omit<WebApplication, 'data' | 'form' | 'revision'> & { data: Record<string, unknown> };
+
+/** The checks every web application passes, whatever form it answers. */
+function parseEnvelope(input: unknown): { ok: true; envelope: Envelope } | Extract<ParseResult, { ok: false }> {
   if (!isPlainObject(input)) return bad('the body must be a JSON object');
   let size: number;
   try {
@@ -133,25 +102,29 @@ export function parseWebApplication(input: unknown): ParseResult {
   if (profileClaim !== undefined && (typeof profileClaim !== 'string' || !PROFILE_CLAIM_RE.test(profileClaim))) {
     return bad('profileClaim must be 16–43 characters of A-Z a-z 0-9 _ -');
   }
+  const envelope: Envelope = { id, submittedAt, source, status, email: email.trim(), name: name.trim(), data };
+  if (profileClaim !== undefined) envelope.profileClaim = profileClaim;
+  return { ok: true, envelope };
+}
 
-  const out: ApplicationData = {};
-  for (const key of APPLICATION_LIST_KEYS) {
-    const v = data[key];
-    if (v === undefined) continue;
-    if (!Array.isArray(v) || v.length > MAX_ITEMS || !v.every((x) => typeof x === 'string' && x.length <= MAX_ITEM)) {
-      return bad(`data.${key} must be a list of at most ${MAX_ITEMS} strings`);
-    }
-    out[key] = [...v];
-  }
-  for (const key of APPLICATION_TEXT_KEYS) {
-    const v = data[key];
-    if (v === undefined) continue;
-    if (typeof v !== 'string' || v.length > MAX_TEXT) return bad(`data.${key} must be a string of at most ${MAX_TEXT} characters`);
-    out[key] = v;
-  }
+const FORM_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-  const record: WebApplication = { id, submittedAt, source, status, email: email.trim(), name: name.trim(), data: out };
-  if (profileClaim !== undefined) record.profileClaim = profileClaim;
+/**
+ * Validate a web application to one of a holon's forms (@holons/core/forms):
+ * answers are checked against the definition (unknown keys dropped, choices
+ * must be offered, required questions answered) and the record says which
+ * form and revision it answers.
+ */
+export function parseFormApplication(input: unknown, def: FormDefinition, formId: string): ParseResult {
+  if (!FORM_ID_RE.test(formId)) return bad('form must be 1–64 characters of a-z 0-9 _ -');
+  const parsed = parseEnvelope(input);
+  if (!parsed.ok) return parsed;
+  const { data, errors } = parseAnswers(def, parsed.envelope.data);
+  if (errors.length) return bad(errors.map((e) => `data.${e.key} ${e.error}`).join('; '));
+  const missing = missingFields(def, data);
+  if (missing.length) return bad(`missing or invalid: ${missing.map((k) => `data.${k}`).join(', ')}`);
+  const record: WebApplication = { ...parsed.envelope, data, form: formId };
+  if (typeof def.revision === 'number') record.revision = def.revision;
   return { ok: true, record };
 }
 

@@ -4,6 +4,8 @@
 // Community applications: the web record's shape, and the rule that one is
 // only ever written sealed. Runs on a real local-only instance from the core
 // factory (no relays), the way the bot gets one.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { generateSecretKey } from 'nostr-tools/pure';
 import { createHoloSphere } from '../holosphere/factory.js';
@@ -14,14 +16,20 @@ import {
   MAX_APPLICATION_BYTES,
   ensureApplicationsSealed,
   parseProfileClaimPayload,
-  parseWebApplication,
+  parseFormApplication,
   profileFromApplication,
   findProfileClaim,
   spendProfileClaim,
   storeApplication,
 } from './index.js';
+import type { FormDefinition } from '../forms/index.js';
 
 const H = '-100555';
+const form = (rel: string) =>
+  JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')) as FormDefinition;
+/** Liminal Village's `apply`, as the bot ships it. */
+const apply = form('../../../telegram-ui/data/forms/-1003864542239/apply.json');
+const parse = (input: unknown) => parseFormApplication(input, apply, 'apply');
 
 function body(over: Record<string, unknown> = {}) {
   return {
@@ -40,9 +48,12 @@ function body(over: Record<string, unknown> = {}) {
       role_other: 'Beekeeper',
       wellbeing: 'private: knee surgery',
       visit: 'remote',
+      intention: 'To learn',
+      community_experience: 'None yet',
       tasks: ['tech'],
       contribution_preference: 'volunteering',
       capacity: '10h',
+      website: 'https://ada.example.com',
       watched: 'Yes, during the application',
     },
     ...over,
@@ -53,12 +64,22 @@ function fresh() {
   return createHoloSphere({ appName: 'applications-test', privateKey: generateSecretKey(), store: { adapter: 'memory' } });
 }
 
-describe('parseWebApplication', () => {
+describe('parseFormApplication on Liminal Village\'s apply', () => {
   it('accepts the web record and drops unknown keys at both levels', () => {
-    const r = parseWebApplication({ ...body(), extra: 1, data: { ...body().data, nope: 'x' } });
+    const r = parse({ ...body(), extra: 1, data: { ...body().data, nope: 'x' } });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(Object.keys(r.record).sort()).toEqual(['data', 'email', 'id', 'name', 'source', 'status', 'submittedAt']);
+    expect(Object.keys(r.record).sort()).toEqual([
+      'data',
+      'email',
+      'form',
+      'id',
+      'name',
+      'revision',
+      'source',
+      'status',
+      'submittedAt',
+    ]);
     expect(r.record.data).not.toHaveProperty('nope');
     expect(r.record.data.role).toEqual(['pollinator', 'other']);
     expect(r.record.data.watched).toBe('Yes, during the application');
@@ -79,12 +100,12 @@ describe('parseWebApplication', () => {
     ['text where a list belongs', body({ data: { role: 'pollinator' } })],
     ['a non-string in a list', body({ data: { tasks: ['tech', 3] } })],
   ])('rejects %s with 400', (_label, input) => {
-    const r = parseWebApplication(input);
+    const r = parse(input);
     expect(r).toMatchObject({ ok: false, status: 400 });
   });
 
   it('rejects a body over 64 KB with 413', () => {
-    const r = parseWebApplication(body({ data: { background: 'x'.repeat(MAX_APPLICATION_BYTES) } }));
+    const r = parse(body({ data: { background: 'x'.repeat(MAX_APPLICATION_BYTES) } }));
     expect(r).toMatchObject({ ok: false, status: 413 });
   });
 });
@@ -94,7 +115,7 @@ describe('storeApplication', () => {
     const hs = fresh();
     await hs.ready();
     await hs.foundHolon(H);
-    const r = parseWebApplication(body());
+    const r = parse(body());
     if (!r.ok) throw new Error(r.error);
 
     expect(await isLocked(hs, { holon: H, lens: APPLICATIONS_LENS })).toBe(false);
@@ -111,7 +132,7 @@ describe('storeApplication', () => {
     const hs = fresh();
     await hs.ready();
     await hs.foundHolon(H);
-    const r = parseWebApplication(body());
+    const r = parse(body());
     if (!r.ok) throw new Error(r.error);
     await storeApplication(hs, H, r.record);
     await hs.put(H, APPLICATIONS_LENS, { ...r.record, status: 'accepted' });   // a steward moved it on
@@ -125,7 +146,7 @@ describe('storeApplication', () => {
     await hs.foundHolon(H);
     vi.spyOn(hs.privacy, 'lock').mockResolvedValue({ kid: null, rewritten: 0 });
     const put = vi.spyOn(hs, 'put');
-    const r = parseWebApplication(body());
+    const r = parse(body());
     if (!r.ok) throw new Error(r.error);
     await expect(storeApplication(hs, H, r.record)).rejects.toBeInstanceOf(ApplicationsNotSealedError);
     expect(put).not.toHaveBeenCalled();
@@ -148,11 +169,11 @@ describe('profile claims', () => {
   const TOKEN = 'Zm9vYmFyYmF6cXV4MTIz';
 
   it('keeps a well-formed profileClaim and rejects a malformed one', () => {
-    const r = parseWebApplication({ ...body(), profileClaim: TOKEN });
+    const r = parse({ ...body(), profileClaim: TOKEN });
     expect(r.ok && r.record.profileClaim).toBe(TOKEN);
-    expect(parseWebApplication({ ...body(), profileClaim: 'short' }).ok).toBe(false);
-    expect(parseWebApplication({ ...body(), profileClaim: 'has spaces in it, nope' }).ok).toBe(false);
-    const none = parseWebApplication(body());
+    expect(parse({ ...body(), profileClaim: 'short' }).ok).toBe(false);
+    expect(parse({ ...body(), profileClaim: 'has spaces in it, nope' }).ok).toBe(false);
+    const none = parse(body());
     expect(none.ok && 'profileClaim' in none.record).toBe(false);
   });
 
@@ -172,7 +193,7 @@ describe('profile claims', () => {
     const hs = fresh();
     await hs.ready();
     await hs.foundHolon(H);
-    const r = parseWebApplication({
+    const r = parse({
       ...body(),
       profileClaim: TOKEN,
       data: { ...body().data, ikigai: 'Bridge builder', linkedin: 'https://www.linkedin.com/in/ada', public_profile: 'yes' },
@@ -191,4 +212,65 @@ describe('profile claims', () => {
     expect(stored).not.toHaveProperty('profileClaim');
     expect(await isLocked(hs, { holon: H, lens: APPLICATIONS_LENS })).toBe(true);
   });
+});
+
+describe('parseFormApplication', () => {
+  const pilot = JSON.parse(
+    readFileSync(fileURLToPath(new URL('../../../telegram-ui/data/forms/-1003841848650/pilot.json', import.meta.url)), 'utf8'),
+  ) as FormDefinition;
+  const answers = {
+    email: 'ada@example.org',
+    name: 'Ada Rossi',
+    organization: 'Orto Comune',
+    org_type: 'forming',
+    teams: '4',
+    members: '34',
+    challenges: ['expenses', 'other'],
+    challenges_other: 'Room bookings',
+    tools: ['whatsapp'],
+    partners: '0',
+    partner_names: 'Hidden',
+    plan: 'onprem',
+    hosting: 'own-cloud',
+    consent: 'yes',
+    stray: 'dropped',
+  };
+  const pilotBody = (data: Record<string, unknown> = answers) => ({ ...body(), email: 'ada@example.org', name: 'Ada Rossi', data });
+
+  it('keeps the answers the form asks, with the form and revision', () => {
+    const r = parseFormApplication(pilotBody(), pilot, 'pilot');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.record.form).toBe('pilot');
+    expect(r.record.revision).toBe(1);
+    expect(r.record.data).toEqual({
+      email: 'ada@example.org',
+      name: 'Ada Rossi',
+      organization: 'Orto Comune',
+      org_type: 'forming',
+      members: '34',
+      challenges: ['expenses', 'other'],
+      challenges_other: 'Room bookings',
+      tools: ['whatsapp'],
+      partners: '0',
+      plan: 'onprem',
+      hosting: 'own-cloud',
+      consent: 'yes',
+    });
+  });
+
+  it('refuses choices the form does not offer, and missing required answers', () => {
+    const wrong = parseFormApplication(pilotBody({ ...answers, plan: 'castle' }), pilot, 'pilot');
+    expect(wrong).toMatchObject({ ok: false, status: 400 });
+    if (!wrong.ok) expect(wrong.error).toContain('data.plan');
+    const missing = parseFormApplication(pilotBody({ ...answers, consent: undefined }), pilot, 'pilot');
+    expect(missing).toMatchObject({ ok: false, status: 400 });
+    if (!missing.ok) expect(missing.error).toContain('data.consent');
+  });
+
+  it('checks the envelope the same way as the original form', () => {
+    expect(parseFormApplication({ ...pilotBody(), email: 'nope' }, pilot, 'pilot')).toMatchObject({ ok: false });
+    expect(parseFormApplication(pilotBody(), pilot, '../x')).toMatchObject({ ok: false });
+  });
+
 });
