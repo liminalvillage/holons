@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# blossom.holons.io — run next to the relays, behind the same TLS proxy:
+# For a host that runs Docker (blossom.holons.io itself runs natively, see
+# README.md). Behind a TLS proxy:
 #   docker compose up -d        (from this directory)
 # then route https://blossom.holons.io → 127.0.0.1:3000. See README.md.
 
@@ -9,11 +10,13 @@ volumes:
 
 services:
   blossom:
-    # Built straight from upstream; pin a commit (#<sha>) once it runs well.
-    build: https://github.com/hzrd149/blossom-server.git#master
+    # The commit install.sh pins.
+    build: https://github.com/hzrd149/blossom-server.git#15077dd9ef87b22ed88cccfa2497346d73d8e33e
     environment:
       # Refuse to boot with open defaults if config.yml is missing or invalid.
       BLOSSOM_REQUIRE_CONFIG: "1"
+      BLOSSOM_HOST: 0.0.0.0 # inside the container; published on loopback below
+      BLOSSOM_DATA: /app/data
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
@@ -21,7 +24,7 @@ services:
       - ./config.yml:/app/config.yml:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "deno eval \"await fetch('http://localhost:3000/')\""]
       interval: 30s
       timeout: 3s
       retries: 5

@@ -18,36 +18,44 @@ for every bot, the web, the kiosk and any Nostr client.
 
 ## Run it
 
-On the relay host:
+It runs on the relay droplet (`do-relay`), without Docker: Deno and
+blossom-server, both pinned in `install.sh`, as the systemd service
+`holons-blossom` on `127.0.0.1:3000`, behind the Caddy that is already there.
+
+1. **DNS.** Add `blossom.holons.io  A  <the host's address>` in Netlify DNS.
+   Caddy gets the certificate once it resolves.
+2. **Install or update** (safe to run again; it keeps the pictures):
+
+   ```sh
+   rsync -a deploy/blossom/ do-relay:/opt/holons-blossom/ops/
+   ssh do-relay bash /opt/holons-blossom/ops/install.sh
+   ```
+
+3. **Backup.** Set `BLOSSOM_DIR=/var/lib/blossom/blobs` in the host's
+   `/etc/holons/backup.env` (see `deploy/backup`).
+
+**Storage is capped.** Any Nostr key may upload a photo (JPEG, PNG, WebP, GIF,
+AVIF or HEIC, up to 20 MB), so the pictures live on a disk of their own:
+`/var/lib/holons-blossom.img`, 3 GB, mounted at `/var/lib/blossom`. When it is
+full, uploads fail and the relay beside it is untouched. To grow it to 6 GB:
 
 ```sh
-cd deploy/blossom
-docker compose up -d
-curl -s localhost:3000/ | head          # landing page answers
+systemctl stop holons-blossom && umount /var/lib/blossom
+truncate -s 6G /var/lib/holons-blossom.img   # only ever larger
+e2fsck -f /var/lib/holons-blossom.img && resize2fs /var/lib/holons-blossom.img
+mount /var/lib/blossom && systemctl start holons-blossom
 ```
 
-Point `blossom.holons.io` at the host. Then proxy it with TLS to `127.0.0.1:3000`, for
-example with Caddy:
-
-```
-blossom.holons.io {
-    reverse_proxy 127.0.0.1:3000
-    request_body {
-        max_size 20MB
-    }
-}
-```
+On another host that runs Docker, `docker compose up -d` in this folder starts the
+same server on `127.0.0.1:3000`, without the storage cap: put a TLS proxy in front.
 
 The server sends `Access-Control-Allow-Origin: *` itself (BUD-01), which the browser
 uploads need.
 
-Blobs and the SQLite index live in the `blossom-data` volume, so add it to the relay
-backups.
-
 ## Check it
 
 ```sh
-curl -sI https://blossom.holons.io/upload -X HEAD   # 401 without auth = alive
+curl -s -o /dev/null -w '%{http_code}\n' -X PUT https://blossom.holons.io/upload   # 401 = alive
 ```
 
 Then send a photo with `/task …` to a group. The record's `picture` should be a

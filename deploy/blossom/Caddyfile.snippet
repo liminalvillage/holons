@@ -1,0 +1,19 @@
+# Appended to /var/snap/caddy/common/Caddyfile on the relay droplet
+# (install.sh does it, then reloads and re-adapts caddy.json).
+blossom.holons.io {
+    request_body {
+        max_size 20MB
+    }
+    reverse_proxy 127.0.0.1:3000 {
+        header_up X-Real-IP {remote_host}
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        Content-Security-Policy "default-src 'none'; sandbox"
+    }
+    log {
+        output file /var/snap/caddy/common/blossom-holons.io.log
+        format json
+    }
+}

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
+#
+# /etc/systemd/system/holons-blossom.service — the picture server at
+# blossom.holons.io, behind Caddy. Installed by install.sh; see README.md.
+[Unit]
+Description=Holons picture server (Blossom) at blossom.holons.io
+After=network-online.target
+Wants=network-online.target
+# Its own size-capped disk: without it, do not write to the host's.
+RequiresMountsFor=/var/lib/blossom
+AssertPathIsMountPoint=/var/lib/blossom
+
+[Service]
+User=holons-blossom
+Group=holons-blossom
+WorkingDirectory=/opt/holons-blossom/app
+Environment=BLOSSOM_REQUIRE_CONFIG=1
+Environment=BLOSSOM_HOST=127.0.0.1
+Environment=BLOSSOM_DATA=/var/lib/blossom
+Environment=DENO_DIR=/opt/holons-blossom/deno-dir
+Environment=DENO_NO_UPDATE_CHECK=1
+ExecStart=/opt/holons-blossom/bin/deno run --cached-only --frozen --allow-net --allow-read --allow-write=/var/lib/blossom,/tmp --allow-env --allow-ffi --allow-sys main.ts /opt/holons-blossom/config.yml
+Restart=on-failure
+RestartSec=5
+MemoryMax=600M
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/blossom
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

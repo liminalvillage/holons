@@ -3,25 +3,37 @@
 # blossom.holons.io — where every Holons picture lives (hzrd149/blossom-server).
 # Full option reference: config.example.yml in that repository.
 
+# BLOSSOM_HOST and BLOSSOM_DATA come from the service (holons-blossom.service,
+# or docker-compose.yml). On a host without a firewall it must be loopback.
 port: 3000
-host: 0.0.0.0
+host: "${BLOSSOM_HOST}"
 
 # Bare hostname: the descriptor URLs every surface stores.
 publicDomain: "blossom.holons.io"
 
 database:
-  path: data/sqlite.db
+  path: "${BLOSSOM_DATA}/sqlite.db"
 
 storage:
   backend: local
   local:
-    dir: ./data/blobs
+    dir: "${BLOSSOM_DATA}/blobs"
   removeWhenNoOwners: false
   # Pictures only, kept for good: a stored URL is a task's or expense's
-  # picture for as long as the record exists. Anything that isn't an image
-  # is refused (415).
+  # picture for as long as the record exists. Anything else is refused (415),
+  # SVG too: it can carry scripts, and these URLs open in a browser.
   rules:
-    - type: "image/*"
+    - type: "image/jpeg"
+      expiration: 10 years
+    - type: "image/png"
+      expiration: 10 years
+    - type: "image/webp"
+      expiration: 10 years
+    - type: "image/gif"
+      expiration: 10 years
+    - type: "image/avif"
+      expiration: 10 years
+    - type: "image/heic"
       expiration: 10 years
 
 upload:
@@ -31,13 +43,14 @@ upload:
   requireAuth: true
   # The web downscales to 1024px; Telegram photos are a few MB at most.
   maxSize: 20971520 # 20 MB
-  workers: 0
+  workers: 2
   maxJobsPerWorker: 4
   requirePubkeyInRule: false
 
-# Lets the re-host script and other Blossom servers copy blobs by URL.
+# Off: nothing here uses it, and it makes the server fetch addresses a
+# stranger picks, on a host with private services on loopback.
 mirror:
-  enabled: true
+  enabled: false
   requireAuth: true
 
 delete:
@@ -48,10 +61,11 @@ list:
 
 media:
   enabled: false
+  requirePubkeyInRule: true
 
+# No public upload page (GET / answers 404).
 landing:
-  enabled: true
-  title: "Holons pictures"
+  enabled: false
 
 report:
   enabled: true
