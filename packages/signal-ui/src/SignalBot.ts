@@ -25,6 +25,7 @@ import {
   createBotHoloSphere,
   createBotPremiumGate,
 } from '@holons/chat-ui/runtime';
+import { hasSignedIn } from '@holons/core/auth';
 import { createHolon } from '@holons/core/holons';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { resolveMediaServers } from '@holons/core/media';
@@ -93,6 +94,7 @@ export class SignalBot {
       linkCodes: bot.hs,
       linkSecret: keys.linkSecret,
       loginSealKey: keys.loginSealKey,
+      publishesProfiles: config.chat.publishProfiles,
       linkCodeTtlMs: config.chat.linkCodeTtlMs,
       telegramBot: config.chat.telegramBot,
       memberRecheckMs: config.chat.memberRecheckMs,
@@ -112,9 +114,10 @@ export class SignalBot {
         aci => keys.memberPubkey(aci),
         log,
         {
-          // Members' names into their own kind 0 (CHAT_PUBLISH_PROFILES);
+          // Signed-in members' names into their own kind 0 (CHAT_PUBLISH_PROFILES);
           // Signal gives the bot no profile photos.
           signerOf: aci => keys.memberSigner(aci),
+          signedIn: key => hasSignedIn(bot.hs, keys.linkSecret, key),
           publishProfiles: config.chat.publishProfiles,
         }
       ),

@@ -15,6 +15,11 @@
  * their own kind 0, signed with their member key, under the rules in
  * `@holons/core/identity` (`planChatProfile`: never over a name the member
  * set; `chatProfileEvent`: never over fields another client set).
+ *
+ * Private by default: holon records are readable by anyone unless the holon
+ * is locked, so a participant's photo and public profile wait until that
+ * person has signed in (`signedIn`), and until then their name is written
+ * only where the holon's `users` are locked.
  */
 import {
   desiredRoster,
@@ -65,6 +70,8 @@ export interface MembershipOps {
   ): Promise<unknown>;
   /** The newest kind 0 per key on the relays (one bounded query). */
   fetchProfiles?(pubkeys: string[]): Promise<Map<string, ProfileMeta>>;
+  /** Whether only the holon's members can read its `users` (absent = no). */
+  usersLocked?(holon: string): Promise<boolean>;
   /** Publish a signed event to the relays. */
   publishEvent?(event: unknown): void;
 }
@@ -73,6 +80,7 @@ export interface MembershipOps {
 export async function coreMembershipOps(hs: any): Promise<MembershipOps> {
   const protocol = await import('@holons/core/protocol');
   const identity = await import('@holons/core/identity');
+  const privacy = await import('@holons/core/privacy');
   return {
     botPubkey: String(hs.currentPubkey ?? '').toLowerCase(),
     syncMembersLog: (holon, desired, opts) =>
@@ -84,11 +92,17 @@ export async function coreMembershipOps(hs: any): Promise<MembershipOps> {
     getProfile: (holon, pubkey) => hs.get(holon, 'users', pubkey),
     putProfile: (holon, record) => hs.put(holon, 'users', record),
     fetchProfiles: pubkeys => identity.fetchProfiles(hs, pubkeys),
+    usersLocked: holon => privacy.isLocked(hs, { holon, lens: 'users' }),
     publishEvent: event => hs.publishNostrEvents(event),
   };
 }
 
 export interface MembershipOptions {
+  /**
+   * Whether the person behind a member key has signed in: only then may
+   * their photo and name be made public. Absent = nobody has.
+   */
+  signedIn?: (pubkey: string) => Promise<boolean>;
   /**
    * Move members seated under a key derived from one of their aliases to
    * the key of their canonical id, once (WhatsApp: phone number → LID).
@@ -206,11 +220,37 @@ export class MembershipSync {
         this.ops.getProfile(holon, to),
       ]);
       const name = (old as { first_name?: unknown } | null)?.first_name;
+      if (!(await this.hasSignedIn(to)) && !(await this.usersLocked(holon)))
+        return;
       if (!current && typeof name === 'string' && name.trim())
         await this.ops.putProfile(holon, { id: to, first_name: name });
     } catch (err) {
       this.log?.debug('Profile carry-over skipped', { error: String(err) });
     }
+  }
+
+  private async hasSignedIn(pubkey: string): Promise<boolean> {
+    try {
+      return (await this.options.signedIn?.(pubkey)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async usersLocked(holon: string): Promise<boolean> {
+    try {
+      return (await this.ops.usersLocked?.(holon)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Someone just signed in: their groups' profiles are due now, not at the
+   * next recheck (the next message in a group runs it).
+   */
+  profilesDue(): void {
+    for (const seen of this.bound.values()) seen.at = -Infinity;
   }
 
   /** A participant's member pubkey (stable per chat account). */
@@ -311,9 +351,10 @@ export class MembershipSync {
   }
 
   /**
-   * Write each participant's chat name and photo into their `users` record
-   * and publish their kind 0 (signed with their own key) when it changed or
-   * was last checked a recheck interval ago. One run per chat at a time.
+   * Write each signed-in participant's chat name and photo into their
+   * `users` record and publish their kind 0 (signed with their own key) when
+   * it changed or was last checked a recheck interval ago; for the others,
+   * the name alone and only in a locked holon. One run per chat at a time.
    */
   async syncProfiles(
     binding: ChatBinding,
@@ -341,6 +382,7 @@ export class MembershipSync {
       !!this.ops.publishEvent;
     const every = this.options.profileRecheckMs ?? CHAT_PROFILE_RECHECK_MS;
     const due: DueProfile[] = [];
+    const locked = await this.usersLocked(holon);
     for (const p of participants) {
       let pubkey: string;
       try {
@@ -349,8 +391,11 @@ export class MembershipSync {
         continue;
       }
       if (pubkey === this.ops.botPubkey) continue;
+      const signedIn = await this.hasSignedIn(pubkey);
+      if (!signedIn && !locked) continue;
+      // Looking a photo up also hosts it at a public address.
       let picture: string | null | undefined;
-      if (this.options.profilePicture) {
+      if (signedIn && this.options.profilePicture) {
         try {
           picture = await this.options.profilePicture(p.id);
         } catch {
@@ -371,7 +416,7 @@ export class MembershipSync {
             holon,
             plan.record as { id: string; [field: string]: unknown }
           );
-        if (!publish || !plan.content) continue;
+        if (!publish || !signedIn || !plan.content) continue;
         const fingerprint = chatProfileFingerprint(plan.content);
         if (
           chatProfileDue(

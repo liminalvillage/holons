@@ -141,6 +141,8 @@ export interface WhatsAppUIDeps {
   linkSecret?: string | null;
   /** Seals `login <code>` confirmations (sign in with this app on the web). */
   loginSealKey?: Uint8Array | null;
+  /** Names and photos of people who sign in are published. */
+  publishesProfiles?: boolean;
   linkCodeTtlMs?: number;
   /** The Telegram bot's username, named in personal link-code instructions. */
   telegramBot?: string | null;
@@ -204,6 +206,7 @@ export class WhatsAppUI {
       ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
       linkSecret: deps.linkSecret ?? null,
       loginSealKey: deps.loginSealKey ?? null,
+      publishesProfiles: deps.publishesProfiles ?? false,
       ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
       telegramBot: deps.telegramBot ?? null,
       sendPrivate: (p, text) => this.sendPrivate(p, text),

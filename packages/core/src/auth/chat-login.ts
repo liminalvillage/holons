@@ -58,6 +58,7 @@ export const CHAT_LOGIN_TTL_S = 10 * 60;
 export const CHAT_LOGIN_CONFIRM_TTL_S = 5 * 60;
 
 const ID_DOMAIN = 'holons-chat-login';
+const SIGNED_IN_DOMAIN = 'holons-chat-signed-in';
 const TICKET_DOMAIN = 'holons-chat-login-ticket-v1';
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX = /^[0-9a-f]+$/;
@@ -393,5 +394,38 @@ export async function readChatLogin(db: Pick<LinkCodeDB, 'get'>, id: string): Pr
     return (await db.get(LINK_CODES_NAMESPACE, CHAT_LOGIN_LENS, id)) ?? null;
   } catch {
     return null;
+  }
+}
+
+// ── Who has signed in ────────────────────────────────────────────────────
+//
+// Signing in is what lets a chat bot publish a person's name and photo:
+// someone who only sits in a group never asked for a public profile. The
+// mark's id is an HMAC of the account's key under the secret the bots share,
+// so the relays do not say who signed in, and nobody else can mark a key.
+
+/** Lens (in the shared link-code namespace) of the signed-in marks. */
+export const CHAT_SIGNED_IN_LENS = 'chatSignedIn';
+
+function signedInId(key: string, secret: string): string {
+  const pk = String(key ?? '').trim().toLowerCase();
+  if (!HEX64.test(pk)) throw new Error('signed-in mark: not a public key');
+  if (!secret) throw new Error('signed-in mark: a server secret is required');
+  return bytesToHex(hmac(sha256, enc.encode(secret), enc.encode(`${SIGNED_IN_DOMAIN}:${pk}`)));
+}
+
+/** Remember that the person behind a chat account's key has signed in. */
+export async function markSignedIn(db: Pick<LinkCodeDB, 'put'>, secret: string, key: string): Promise<void> {
+  await db.put(LINK_CODES_NAMESPACE, CHAT_SIGNED_IN_LENS, { id: signedInId(key, secret) });
+}
+
+/** Whether that person has ever signed in. A failed read is "no": nothing is published on a guess. */
+export async function hasSignedIn(db: Pick<LinkCodeDB, 'get'>, secret: string, key: string): Promise<boolean> {
+  try {
+    const id = signedInId(key, secret);
+    const raw = (await db.get(LINK_CODES_NAMESPACE, CHAT_SIGNED_IN_LENS, id)) as { id?: unknown } | null;
+    return raw?.id === id;
+  } catch {
+    return false;
   }
 }

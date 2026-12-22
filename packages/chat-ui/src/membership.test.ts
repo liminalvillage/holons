@@ -66,7 +66,9 @@ const bo = { id: '222@lid', name: 'Bo' };
 describe('membership sync', () => {
   it('seats every participant under a derived key, admins as admins, never pruning', async () => {
     const f = fakeOps(new Map([['bot', 'admin']]));
-    await new MembershipSync(f.ops, key).syncGroup(created, [ada, bo]);
+    await new MembershipSync(f.ops, key, undefined, {
+      signedIn: async () => true,
+    }).syncGroup(created, [ada, bo]);
     expect(f.syncs).toHaveLength(1);
     expect(f.syncs[0].desired).toEqual(
       new Map([
@@ -85,9 +87,9 @@ describe('membership sync', () => {
 
   it('never writes a phone number or LID — only derived keys', async () => {
     const f = fakeOps(new Map([['bot', 'admin']]));
-    await new MembershipSync(f.ops, key).syncGroup(created, [
-      { id: '393331112223', name: 'Cy' },
-    ]);
+    await new MembershipSync(f.ops, key, undefined, {
+      signedIn: async () => true,
+    }).syncGroup(created, [{ id: '393331112223', name: 'Cy' }]);
     const written = JSON.stringify([
       ...f.syncs[0].desired.keys(),
       ...f.profiles.values(),
@@ -142,6 +144,7 @@ describe('moving members from their phone-number key to their LID key', () => {
     f.profiles.set(pnKey, { id: pnKey, first_name: 'Ada L' });
     const sync = new MembershipSync(f.ops, key, undefined, {
       migrateAliasKeys: true,
+      signedIn: async () => true,
     });
     expect(await sync.migrateKeys(created, [adaBoth])).toBe(1);
     expect(f.syncs[0]).toMatchObject({
@@ -224,6 +227,7 @@ describe('member names and photos', () => {
     const r = withRelay(f);
     const sync = new MembershipSync(f.ops, key, undefined, {
       signerOf,
+      signedIn: async () => true,
       profilePicture: async id => (id === '111@lid' ? PIC : null),
     });
     await sync.syncGroup(created, [{ ...ada, name: 'Ada Lovelace' }, bo]);
@@ -250,7 +254,10 @@ describe('member names and photos', () => {
       id: key('222@lid'),
       first_name: 'Roberto',
     });
-    const sync = new MembershipSync(f.ops, key, undefined, { signerOf });
+    const sync = new MembershipSync(f.ops, key, undefined, {
+      signerOf,
+      signedIn: async () => true,
+    });
     await sync.syncGroup(created, [ada, bo]);
     await sync.syncGroup(created, [{ ...ada, name: 'Ada King' }, bo]);
     expect(f.profiles.get(key('111@lid'))).toMatchObject({
@@ -269,6 +276,7 @@ describe('member names and photos', () => {
     const r = withRelay(f);
     const sync = new MembershipSync(f.ops, key, undefined, {
       signerOf,
+      signedIn: async () => true,
       now: () => t,
       profileRecheckMs: 1000,
     });
@@ -289,9 +297,12 @@ describe('member names and photos', () => {
     const r = withRelay(f);
     await new MembershipSync(f.ops, key, undefined, {
       signerOf,
+      signedIn: async () => true,
       publishProfiles: false,
     }).syncGroup(created, [ada]);
-    await new MembershipSync(f.ops, key).syncGroup(created, [bo]);
+    await new MembershipSync(f.ops, key, undefined, {
+      signedIn: async () => true,
+    }).syncGroup(created, [bo]);
     expect(r.published).toHaveLength(0);
     expect(f.profiles.get(key('222@lid'))).toMatchObject({ first_name: 'Bo' });
   });
@@ -303,6 +314,7 @@ describe('member names and photos', () => {
     const pics: string[] = [];
     const sync = new MembershipSync(f.ops, key, undefined, {
       signerOf,
+      signedIn: async () => true,
       now: () => t,
       profileRecheckMs: 1000,
       profilePicture: async id => {
@@ -320,6 +332,63 @@ describe('member names and photos', () => {
     await sync.syncProfiles(created, [ada]); // joins the running refresh
     expect(pics).toHaveLength(2);
     expect(r.published).toHaveLength(1);
+  });
+});
+
+describe('members who have not signed in', () => {
+  const signerOf = (id: string) =>
+    signerFromSecretKey(
+      custody.deriveKeySync!(chatMemberSubject('whatsapp', id)).privateKey
+    );
+  const run = async (opts: {
+    signedIn?: (pk: string) => Promise<boolean>;
+    locked?: boolean;
+  }) => {
+    const f = fakeOps(new Map([['bot', 'admin']]));
+    const published: string[] = [];
+    const looked: string[] = [];
+    f.ops.fetchProfiles = async () => new Map();
+    f.ops.publishEvent = ev =>
+      void published.push((ev as { pubkey: string }).pubkey);
+    if (opts.locked !== undefined) f.ops.usersLocked = async () => opts.locked!;
+    await new MembershipSync(f.ops, key, undefined, {
+      signerOf,
+      ...(opts.signedIn ? { signedIn: opts.signedIn } : {}),
+      profilePicture: async id => {
+        looked.push(id);
+        return 'https://blossom.example/x.jpg';
+      },
+    }).syncGroup(created, [ada, bo]);
+    return { ...f, published, looked };
+  };
+
+  it('leave no name, photo or profile anywhere, but are seated', async () => {
+    for (const signedIn of [
+      undefined,
+      async () => false,
+      async () => Promise.reject(new Error('relay down')),
+    ]) {
+      const r = await run({ signedIn });
+      expect(r.profiles.size).toBe(0);
+      expect(r.published).toEqual([]);
+      expect(r.looked).toEqual([]);
+      expect(r.syncs[0].desired.size).toBe(2);
+    }
+  });
+
+  it('only the one who signed in is published', async () => {
+    const r = await run({ signedIn: async pk => pk === key('111@lid') });
+    expect([...r.profiles.keys()]).toEqual([key('111@lid')]);
+    expect(r.published).toEqual([key('111@lid')]);
+    expect(r.looked).toEqual(['111@lid']);
+  });
+
+  it('a locked holon gets their name, never their photo or a public profile', async () => {
+    const r = await run({ locked: true });
+    expect(r.profiles.get(key('222@lid'))).toMatchObject({ first_name: 'Bo' });
+    expect(r.profiles.get(key('222@lid'))).not.toHaveProperty('picture');
+    expect(r.published).toEqual([]);
+    expect(r.looked).toEqual([]);
   });
 });
 

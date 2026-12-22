@@ -43,6 +43,7 @@ import {
   confirmChatLogin,
   isChatSurface,
   parseChatLoginCommand,
+  markSignedIn,
   storeChatLogin,
 } from '@holons/core/auth';
 import {
@@ -145,6 +146,8 @@ export interface ChatSandboxDeps {
    * `linkSecret` it turns on sign-in with this app. Null = off.
    */
   loginSealKey?: Uint8Array | null;
+  /** Names and photos of people who sign in are published (CHAT_PUBLISH_PROFILES). */
+  publishesProfiles?: boolean;
   /** The Telegram bot's username (no @), named in personal-code instructions. */
   telegramBot?: string | null;
   /** Send a participant a private message; false when it could not go. */
@@ -1197,7 +1200,10 @@ export class ChatSandbox {
       `Sign in with this ${this.deps.surface} account?\n` +
       `A sign-in page showing the code ${shown} will open your account.\n` +
       `Reply YES only if that page is on your own screen, in front of you now.\n` +
-      `If someone else gave you this code, reply NO: they are trying to get into your account.`
+      `If someone else gave you this code, reply NO: they are trying to get into your account.` +
+      (this.deps.publishesProfiles
+        ? `\nSigning in also makes your ${this.deps.surface} name and photo public on your Holons profile.`
+        : '')
     );
   }
 
@@ -1275,11 +1281,28 @@ export class ChatSandbox {
       return 'I could not confirm your sign-in just now. Try again in a minute.';
     }
     this.deps.log?.info('Sign-in confirmed');
+    // From here on their chat name and photo may be public (membership.ts).
+    const membership = this.deps.membership;
+    let shown = false;
+    if (this.deps.publishesProfiles) {
+      try {
+        await markSignedIn(db, secret, membership.memberKey(participant));
+        membership.profilesDue();
+        shown = true;
+      } catch (err) {
+        this.deps.log?.warn('Signed-in mark not stored', {
+          error: String(err),
+        });
+      }
+    }
     return (
       `Done: go back to the sign-in page, it continues by itself` +
       (person
         ? ' (as your Telegram account, which this one is linked to).'
-        : '.')
+        : '.') +
+      (shown
+        ? ` Your ${this.deps.surface} name and photo will show on your public Holons profile.`
+        : '')
     );
   }
 

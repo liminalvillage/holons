@@ -15,7 +15,12 @@ import {
   type ChatParticipant,
 } from '@holons/core/sandbox';
 import { getLinkedKeys } from '@holons/core/users';
-import { CHAT_LOGIN_LENS, chatLoginId, openChatLogin } from '@holons/core/auth';
+import {
+  CHAT_LOGIN_LENS,
+  chatLoginId,
+  hasSignedIn,
+  openChatLogin,
+} from '@holons/core/auth';
 import type { ReplyInput } from './agent.js';
 import { HolosphereChatBindings } from './bindings.js';
 import {
@@ -44,6 +49,7 @@ function setup(
     sendPrivate?: (p: ChatParticipant, text: string) => Promise<boolean>;
     linkCodes?: boolean;
     login?: boolean;
+    publishes?: boolean;
     now?: () => number;
     /** Seats in the Telegram person's holon (the bot is admin there by default). */
     personSeats?: Map<string, 'admin' | 'member'>;
@@ -103,6 +109,7 @@ function setup(
     ...(over.linkCodes === false ? {} : { linkCodes: store }),
     linkSecret: SECRET,
     ...(over.login === false ? {} : { loginSealKey: SEAL }),
+    publishesProfiles: over.publishes ?? false,
     telegramBot: '@HolonsBot',
     sendPrivate,
     now: over.now ?? (() => NOW),
@@ -366,6 +373,24 @@ describe('login <code> in a private chat (sign in on the web)', () => {
       sealKey: SEAL,
       now: NOW / 1000 + 1,
     });
+
+  it('says a sign-in makes the profile public, and marks the person only on YES', async () => {
+    const t = setup({ publishes: true });
+    const say = (text: string) =>
+      t.sandbox.directMessage({ participant: BO, text });
+    expect(await say('login K7QM-3XRA')).toMatch(/name and photo public/);
+    expect(await hasSignedIn(t.store, SECRET, BO_KEY)).toBe(false);
+    expect(await say('yes')).toContain('public Holons profile');
+    expect(await hasSignedIn(t.store, SECRET, BO_KEY)).toBe(true);
+
+    const off = setup(); // CHAT_PUBLISH_PROFILES=false
+    for (const text of ['login K7QM-3XRA', 'yes'])
+      expect(
+        await off.sandbox.directMessage({ participant: BO, text })
+      ).not.toContain('public');
+    expect(logins(off.store)).toHaveLength(1);
+    expect(await hasSignedIn(off.store, SECRET, BO_KEY)).toBe(false);
+  });
 
   it('is a DM anyone may send', () => {
     expect(isDirectCommand('login K7QM-3XRA')).toBe(true);

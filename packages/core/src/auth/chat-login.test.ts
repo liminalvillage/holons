@@ -20,6 +20,8 @@ import {
   readChatLogin,
   startChatLogin,
   storeChatLogin,
+  hasSignedIn,
+  markSignedIn,
   verifyChatLoginTicket,
   type ChatLoginRecord,
 } from './index.js';
@@ -222,5 +224,25 @@ describe('chat accounts as custodial subjects', () => {
 
   it('parse as signer subject rows', () => {
     expect(parseSignerSubjectId('whatsapp:1@lid')).toEqual({ provider: 'whatsapp', subject: '1@lid' });
+  });
+});
+
+describe('signed-in marks', () => {
+  const PK = 'a'.repeat(64);
+
+  it('are found by key under the shared secret, and do not name the key', async () => {
+    const db = memoryDb();
+    expect(await hasSignedIn(db, 's', PK)).toBe(false);
+    await markSignedIn(db, 's', PK);
+    expect(await hasSignedIn(db, 's', PK.toUpperCase())).toBe(true);
+    expect(await hasSignedIn(db, 's', 'b'.repeat(64))).toBe(false);
+    expect(await hasSignedIn(db, 'other', PK)).toBe(false);
+    expect(JSON.stringify([...db.rows])).not.toContain(PK);
+  });
+
+  it('a failed read or a bad key is "no"', async () => {
+    const down = { get: async () => { throw new Error('offline'); } };
+    expect(await hasSignedIn(down as never, 's', PK)).toBe(false);
+    expect(await hasSignedIn(memoryDb(), 's', '12345@lid')).toBe(false);
   });
 });

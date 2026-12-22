@@ -79,8 +79,9 @@ export interface ChatConfig {
    */
   readonly telegramBot: string | null;
   /**
-   * CHAT_PUBLISH_PROFILES: publish members' chat names and profile photos
-   * (their `users` record and their own kind 0). Default on.
+   * CHAT_PUBLISH_PROFILES: publish the chat name and profile photo of members
+   * who have signed in (their `users` record and their own kind 0). Default
+   * on; nobody else's is ever published.
    */
   readonly publishProfiles: boolean;
   /**

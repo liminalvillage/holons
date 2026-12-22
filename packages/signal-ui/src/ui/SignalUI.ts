@@ -100,6 +100,8 @@ export interface SignalUIDeps {
   linkSecret?: string | null;
   /** Seals `login <code>` confirmations (sign in with this app on the web). */
   loginSealKey?: Uint8Array | null;
+  /** Names and photos of people who sign in are published. */
+  publishesProfiles?: boolean;
   linkCodeTtlMs?: number;
   /** Max roster age before a write; older rosters are re-read (default 60 s). */
   memberRecheckMs?: number;
@@ -164,6 +166,7 @@ export class SignalUI {
       ...(deps.linkCodes ? { linkCodes: deps.linkCodes } : {}),
       linkSecret: deps.linkSecret ?? null,
       loginSealKey: deps.loginSealKey ?? null,
+      publishesProfiles: deps.publishesProfiles ?? false,
       ...(deps.linkCodeTtlMs ? { linkCodeTtlMs: deps.linkCodeTtlMs } : {}),
       telegramBot: deps.telegramBot ?? null,
       sendPrivate: (p, text) => this.sendPrivate(p, text),

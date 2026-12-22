@@ -12,6 +12,7 @@
  * It also keeps the tool list honest: `registerAllTools` skips a domain file
  * that fails to load, so a broken file would silently take its tools away.
  */
+import { hasSignedIn, markSignedIn } from '@holons/core/auth';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +47,7 @@ let botPubkey: string;
 let source: ToolSource;
 let keys: ChatKeys;
 let holon: string;
+let beforeSignIn: RelayEvent[] = [];
 const saved: Record<string, string | undefined> = {};
 
 const ADA = { id: '393330000001@s.whatsapp.net', admin: true, name: 'Ada' };
@@ -151,18 +153,28 @@ beforeAll(async () => {
       name: 'Orto',
     })
   ).holon;
-  const membership = new MembershipSync(await coreMembershipOps(hs), id =>
-    keys.memberPubkey(id)
-  );
-  await membership.syncGroup(
+  const membership = new MembershipSync(
+    await coreMembershipOps(hs),
+    id => keys.memberPubkey(id),
+    undefined,
     {
-      provider: 'whatsapp',
-      chatId: 'g1@g.us',
-      holonId: holon,
-      mode: 'created',
-    } as never,
-    [ADA, BO]
+      signerOf: id => keys.memberSigner(id),
+      signedIn: pk => hasSignedIn(hs, keys.linkSecret, pk),
+    }
   );
+  const binding = {
+    provider: 'whatsapp',
+    chatId: 'g1@g.us',
+    holonId: holon,
+    mode: 'created',
+  } as never;
+  // Nobody has signed in: they are seated, and no name leaves the bot.
+  await membership.syncGroup(binding, [ADA, BO]);
+  await new Promise(r => setTimeout(r, 300));
+  beforeSignIn = relay.events().map((e: RelayEvent) => ({ ...e }));
+  for (const p of [ADA, BO])
+    await markSignedIn(hs, keys.linkSecret, keys.memberPubkey(p.id));
+  await membership.syncGroup(binding, [ADA, BO]);
   source = await createInProcessToolSource({
     holosphere: hs,
     signerSecret: bot.privateKey,
@@ -183,6 +195,16 @@ afterAll(async () => {
     else process.env[k] = v;
   }
   if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('names on the relay', () => {
+  it('appear only once their owner has signed in', async () => {
+    expect(beforeSignIn.length).toBeGreaterThan(0); // the holon and its seats
+    expect(beforeSignIn.some(e => e.kind === 0)).toBe(false);
+    expect(JSON.stringify(beforeSignIn)).not.toMatch(/first_name|chatName/);
+    const { item } = await reached('users', u => u.first_name === 'Bo');
+    expect(item.id).toBe(keys.memberPubkey(BO.id));
+  });
 });
 
 describe('the group and its members are on the relay', () => {

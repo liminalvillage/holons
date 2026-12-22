@@ -35,6 +35,7 @@ import {
   createBotPremiumGate,
   type BotHoloSphere,
 } from '@holons/chat-ui/runtime';
+import { hasSignedIn } from '@holons/core/auth';
 import { createHolon } from '@holons/core/holons';
 import { signerFromSecretKey } from '@holons/core/holosphere';
 import { resolveMediaServers } from '@holons/core/media';
@@ -132,8 +133,9 @@ export class WhatsAppBot {
           {
             // Members seated under a phone-number key move to their LID key.
             migrateAliasKeys: true,
-            // Names and photos into each member's own kind 0 (CHAT_PUBLISH_PROFILES).
+            // Names and photos into the kind 0 of members who signed in (CHAT_PUBLISH_PROFILES).
             signerOf: id => this.keys!.memberSigner(id),
+            signedIn: key => hasSignedIn(h.hs, this.keys!.linkSecret, key),
             publishProfiles: config.chat.publishProfiles,
             ...(pictures
               ? { profilePicture: (id: string) => pictures.get(id) }
@@ -205,6 +207,7 @@ export class WhatsAppBot {
           linkCodes: h.hs,
           linkSecret: this.keys!.linkSecret,
           loginSealKey: this.keys!.loginSealKey,
+          publishesProfiles: config.chat.publishProfiles,
           linkCodeTtlMs: config.chat.linkCodeTtlMs,
           telegramBot: config.chat.telegramBot,
           memberRecheckMs: config.chat.memberRecheckMs,
