@@ -37,15 +37,8 @@ on a relay in `HOLONS_MCP_CONNECT_RELAYS`. Until 2026-12-19 this went
 through business.holons.io (`/mcp/connect`, `/api/auth/mcp`), which the web
 app no longer serves.
 
-business.holons.io is pm2 `business-web`, started with
-`node --env-file=/root/holons-business-env/web.env`. Its build was made
-elsewhere and copied into `/root/holons-business/apps/web/build`. The source
-tree next to it is older than the build, so don't rebuild from it. The
-running build is `dev` at da292ceb4 plus the MCP web pages: local branch
-`deploy/business-mcp-2026-12-14` (676f709e4). It was built with
-`SVELTE_ADAPTER=node VITE_HOLONS_EDITION=org`, which reproduces the earlier
-build byte for byte apart from SvelteKit's version stamp. Earlier builds are
-kept as `build.bak-<date>` beside it.
+business.holons.io is back on its earlier build (`dev` at da292ceb4) and
+has no MCP pages or MCP settings.
 
 ## Deploy a new version
 
