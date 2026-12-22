@@ -33,6 +33,7 @@ import { GENES_LENS, purposeAbout, readGenes } from '@holons/core/dna';
 import { bridgeTelegramRoster, linkedAmbassadors } from '@holons/core/linking';
 import { sync as syncPrivacy } from '@holons/core/privacy';
 import KeyManager from './KeyManager.js';
+import { isTelegramHolon } from 'holosphere/genesis.js';
 
 /**
  * Generates a hex-encoded private key for Nostr.
@@ -416,6 +417,12 @@ export function createTrustCache(
     } catch {
       /* no approvals readable */
     }
+    // Only a Telegram chat's roster is this bot's to keep. Any other holon
+    // (founded from a screen, or by the WhatsApp / Signal bot, which signs
+    // with this same key) is trusted for reading but never synced: its
+    // `users` lens derives to no Telegram member, so the prune below would
+    // unseat every seat this key wrote there — the other bot's included.
+    if (!isTelegramHolon(String(holon))) return [...list];
     await readAbout(holon);
     publishGroupState(holon, settings, memberIds);
     // A dashboard hub linked to this chat (@holons/core/linking) seats its

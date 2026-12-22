@@ -163,4 +163,36 @@ describe('createTrustCache — linked keys', () => {
     expect(trust.userIdFor(LINK_C)).toBe(2);
     expect(trust.userIdFor(bobDerived)).toBe(2);
   });
+  it('never syncs the roster of a holon that is not a Telegram chat (a WhatsApp holon shares this key)', async () => {
+    const { setProjectionHostForTests } =
+      await import('../src/createHoloSphere.js');
+    const calls = [];
+    const fake = {
+      signingEnabled: true,
+      currentPubkey: 'a'.repeat(64),
+      getAll: async () => [{ id: 1, first_name: 'Alice' }],
+      get: async () => ({ id: 'holon_x', name: 'WhatsApp group' }),
+      put: async (...a) => (calls.push(['put', ...a]), true),
+      getMembers: async () => (calls.push(['getMembers']), new Map()),
+      addMember: async (...a) => (calls.push(['addMember', ...a]), true),
+      removeMember: async (...a) => (calls.push(['removeMember', ...a]), true),
+      foundHolon: async (...a) => (calls.push(['foundHolon', ...a]), true),
+      publishNostrEvents: () => calls.push(['publish']),
+    };
+    setProjectionHostForTests(fake);
+    const holonPk = 'a'.repeat(64);
+    const published = [];
+    const trust = createTrustCache(holonPk, botKeys('secret'), 0, {
+      ctx: { appName: 'T', holonPubkey: holonPk, pubkeyFor: () => holonPk },
+      publish: t => published.push(...t),
+    });
+    const list = await trust.trustedAuthors(
+      'holon_pc43jxut54xuumfz2bvugtwh49paxv'
+    );
+    await new Promise(r => setTimeout(r, 20));
+    expect(list).toContain(holonPk);
+    expect(calls).toEqual([]);
+    expect(published).toEqual([]);
+    setProjectionHostForTests(null);
+  });
 });
