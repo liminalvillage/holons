@@ -66,6 +66,15 @@ describe('botKeys', () => {
     expect(botKeys('   ')).toBeNull();
   });
 
+  it('derives nothing from a person who is their own key', () => {
+    // A key is not a Telegram id: deriving from it signs as nobody.
+    const keys = botKeys(SECRET);
+    for (const id of ['ab'.repeat(32), 'AB'.repeat(32)]) {
+      expect(keys.memberKey(id)).toBeNull();
+      expect(keys.memberPubkey(id)).toBeNull();
+    }
+  });
+
   it('reads the process env, and follows it when it changes', () => {
     setEnv({ NOSTR_DERIVATION_SECRET: SECRET });
     const first = botKeys();

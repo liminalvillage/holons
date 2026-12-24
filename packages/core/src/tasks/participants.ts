@@ -117,6 +117,11 @@ export function participantsOf(task: Pick<Quest, 'participants'> | null | undefi
   return listOf(task?.participants);
 }
 
+/** Does this person take part? By id, however it was written (`7` or `"7"`). */
+export function hasParticipant(task: Pick<Quest, 'participants'> | null | undefined, userId: string | number): boolean {
+  return participantsOf(task).some((p) => sameId(p, userId));
+}
+
 /**
  * Who joined and who left between two rosters, by id. Core mirrors each
  * change into the person's own holon on the write itself (see

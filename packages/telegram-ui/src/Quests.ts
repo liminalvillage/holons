@@ -24,6 +24,9 @@ import {
     saveTasksToHolon,
     planTaskCompletion,
     executeCompletionPlan,
+    addParticipant,
+    removeParticipant,
+    hasParticipant,
     toggleParticipant,
     toggleAppreciation,
     toggleStopper,
@@ -653,7 +656,7 @@ export default class Quests {
 
         const completerId = ctx.from.id;
         const canComplete = quest.initiator.id === completerId ||
-                           quest.participants.some(u => u.id === completerId) ||
+                           hasParticipant(quest, completerId) ||
                            await this.checkUserAdmin(completerId, holonId);
 
         if (!canComplete) {
@@ -785,16 +788,14 @@ export default class Quests {
             // Perform the time tracking operation
             if (isAdding) {
                 quest.timeTracking[userId] += amount;
-                if (!quest.participants.some(u => u.id === sender.id)) {
-                    quest.participants.push(sender);
-                }
+                quest.participants = addParticipant(quest, sender).participants;
             } else if (quest.timeTracking[userId] >= amount) {
                 quest.timeTracking[userId] -= amount;
 
                 if (quest.timeTracking[userId] === 0 &&
                     quest.initiator.id !== sender.id &&
-                    !quest.appreciation.some(u => u.id === sender.id)) {
-                    quest.participants = quest.participants.filter(u => u.id !== sender.id);
+                    !quest.appreciation.some(u => String(u.id) === String(sender.id))) {
+                    quest.participants = removeParticipant(quest, sender.id).participants;
                 }
             } else {
                 return; // Not enough time to remove
@@ -2286,7 +2287,7 @@ export default class Quests {
 
             // Add individual user buttons
             for (const user of users) {
-                const isSelected = quest.participants.some(p => p.id === user.id);
+                const isSelected = hasParticipant(quest, user.id);
                 const status = isSelected ? '✅' : '⬜️';
                 const displayName = getDisplayName(user);
 
@@ -2354,18 +2355,16 @@ export default class Quests {
             }
 
             // Toggle participant
-            const existingUserIndex = quest.participants.findIndex(p => p.id === userId);
-            if (existingUserIndex !== -1) {
+            if (hasParticipant(quest, userId)) {
                 // Remove user from participants
-                quest.participants.splice(existingUserIndex, 1);
+                quest = removeParticipant(quest, userId);
             } else {
                 // Add user to participants
                 const users = await this.getUsers(holonId);
-                const user = users.find(u => u.id === userId);
+                const user = users.find(u => String(u.id) === String(userId));
                 if (user) {
-                    quest.participants.push(user);
                     // Remove holonId ("This Holon") if it exists
-                    quest.participants = quest.participants.filter(p => p.id !== parseInt(holonId));
+                    quest = removeParticipant(addParticipant(quest, user), holonId);
                 }
             }
 

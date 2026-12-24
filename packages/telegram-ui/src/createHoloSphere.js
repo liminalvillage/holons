@@ -26,6 +26,7 @@ import {
   wrapDirectMessage,
 } from '@holons/core/nostr';
 import { botKeys } from './custody.js';
+import { isKeyId, normalizeId } from '@holons/core/identity';
 import { createLinkedKeysResolver, linkedKeysOf } from '@holons/core/users';
 import { syncMembersLog } from '@holons/core/protocol';
 import { approvedJoinKeys } from '@holons/core/holons';
@@ -192,7 +193,11 @@ function buildProjectionOptions(appName, privateKey, lenses) {
   const signerFor = keys
     ? id => keys.memberKey(id)?.privateKey ?? null
     : undefined;
-  const pubkeyFor = keys ? id => keys.memberPubkey(id) ?? undefined : undefined;
+  // Someone listed under their own key is that key.
+  const pubkeyFor = keys
+    ? id =>
+        isKeyId(id) ? normalizeId(id) : (keys.memberPubkey(id) ?? undefined)
+    : undefined;
   // Service-level identity provider: signs kind-31926 attestation companions
   // (Elinor's Telegram↔npub directory). Same custody → same provider key on
   // every surface, so republishes replace instead of duplicating.

@@ -85,7 +85,8 @@ export async function readLogContext(db, holon, lens, { keys = null } = {}) {
     if (!u || u.id === undefined || u.id === null) return;
     if (keys) {
       try {
-        extraKeyToParty.push([keys.memberPubkey(u.id), String(u.id)]);
+        const pk = keys.memberPubkey(u.id);
+        if (pk) extraKeyToParty.push([pk, String(u.id)]);
       } catch {
         /* skip */
       }

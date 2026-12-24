@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rosterDiff, setParticipants, toggleAppreciation, toggleParticipant } from './participants.js';
+import { hasParticipant, rosterDiff, setParticipants, toggleAppreciation, toggleParticipant } from './participants.js';
 import type { Quest } from './types.js';
 
 function quest(over: Partial<Quest> = {}): Quest {
@@ -116,5 +116,16 @@ describe('rosterDiff', () => {
   it('treats a missing roster as empty', () => {
     expect(rosterDiff(undefined, [{ id: 1 }]).joined).toHaveLength(1);
     expect(rosterDiff([{ id: 1 }], undefined).left).toHaveLength(1);
+  });
+});
+
+describe('hasParticipant', () => {
+  it('is the same person whether the id was written as a number or a string', () => {
+    const q = quest({ participants: [{ id: '7', username: 'sam' }] });
+    expect(hasParticipant(q, 7)).toBe(true);
+    expect(hasParticipant(q, '7')).toBe(true);
+    expect(hasParticipant(q, 8)).toBe(false);
+    expect(hasParticipant({}, 7)).toBe(false);
+    expect(hasParticipant(null, 7)).toBe(false);
   });
 });

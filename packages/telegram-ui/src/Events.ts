@@ -22,6 +22,7 @@ import {
     saveTasksToHolon,
     planTaskCompletion,
     executeCompletionPlan,
+    hasParticipant,
     toggleParticipant,
     toggleAppreciation,
     hostsOf,
@@ -399,7 +400,7 @@ export default class Events {
 
         const completerId = ctx.from.id;
         const canComplete = event.initiator.id === completerId ||
-                           event.participants.some(u => u.id === completerId) ||
+                           hasParticipant(event, completerId) ||
                            await this.checkUserAdmin(completerId, holonId);
 
         if (!canComplete) {

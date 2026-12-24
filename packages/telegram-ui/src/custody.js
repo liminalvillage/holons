@@ -19,13 +19,15 @@
 // See docs/plans/key-custody-unification.md.
 
 import { custodyFromEnv } from '@holons/core/auth';
+import { isKeyId } from '@holons/core/identity';
 
 /**
  * @typedef {object} BotKeys
  * @property {import('@holons/core/auth').RotatingCustody} custody for
  *   `createIdentityContext({ custody })`
  * @property {(telegramId: string|number) => (import('@holons/core/auth').DerivedNostrKey | null)} memberKey
- *   a member's signing key; null for a missing id
+ *   a member's signing key; null for a missing id, and for a person who is
+ *   their own key (only they can sign as it)
  * @property {(telegramId: string|number) => (string | null)} memberPubkey
  * @property {() => import('@holons/core/auth').DerivedNostrKey} providerKey
  *   the identity provider (kind-31926 author)
@@ -61,7 +63,8 @@ function build(env) {
   const memberKey = telegramId => {
     const id =
       telegramId === null || telegramId === undefined ? '' : String(telegramId);
-    return id.trim() ? key('telegram', id) : null;
+    // A key is not a Telegram id: what derives from it is nobody's key.
+    return id.trim() && !isKeyId(id) ? key('telegram', id) : null;
   };
   return {
     custody,
