@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The holon's member roster (`users` lens), read once per holon and cached,
+// The holon's member roster (`users` lens, each person once — core's
+// `loadHolonMembers`), read once per holon and cached,
 // for anything that needs to name a person: the completion dialog's "add
 // someone" list, and the voice agent resolving "add Marco" against real
 // people. A cold lens read takes a moment, so the store fills asynchronously
 // and `loadMembers` can be awaited where the list is needed right now.
 
 import { get, writable } from "svelte/store";
+import { loadHolonMembers } from "@holons/core/holons";
 import { holonId } from "$lib/stores";
 import { getHolosphere } from "$lib/holosphere";
 
@@ -39,10 +41,7 @@ export async function loadMembers(
   inflight = (async () => {
     try {
       const hs = await getHolosphere();
-      const all = await hs.getAll(holon, "users");
-      const list = (Array.isArray(all) ? all : Object.values(all ?? {})).filter(
-        (m) => m && (m as Member).id != null,
-      ) as Member[];
+      const list = (await loadHolonMembers(hs, holon)) as Member[];
       if (loadedFor === holon) members.set(list);
       return list;
     } catch {

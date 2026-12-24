@@ -673,6 +673,7 @@ export {
   loadFederationPeople,
   loadPeopleAcross,
   peopleAcross,
+  loadHolonMembers,
   readHolonPeople,
   type FederationPeopleHost,
   type HolonPeopleInput,

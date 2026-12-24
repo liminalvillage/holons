@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it, vi } from 'vitest';
-import { findPeople, holonPeople, loadFederationPeople, loadPeopleAcross, peopleAcross } from './people.js';
+import { findPeople, holonPeople, loadFederationPeople, loadHolonMembers, loadPeopleAcross, peopleAcross } from './people.js';
 
 const KEY_A = 'a'.repeat(64);
 const KEY_B = 'b'.repeat(64);
@@ -225,5 +225,33 @@ describe('holonPeople', () => {
 
 	it('counts a key nobody linked as one person, and skips what is not a key', () => {
 		expect(holonPeople({ holon: TG, keys: [ADA_TG.toUpperCase(), ` ${ADA_TG} `, 'not-a-key', '', ADA_KIOSK] })).toEqual([ADA_TG, ADA_KIOSK]);
+	});
+});
+
+describe('loadHolonMembers', () => {
+	const host = (users: unknown[], attested: Array<{ key: string; id: string }> = []) => ({
+		getAll: vi.fn(async () => users),
+		getAllGlobal: vi.fn(async () =>
+			attested.map(({ key, id }) => ({
+				id: `prov|telegram:${id}`, provider: 'f'.repeat(64), identifier: `telegram:${id}`, platform: 'telegram', platformId: id, pubkeys: [key], createdAt: 1, eventId: 'e',
+			})),
+		),
+	});
+
+	it('lists a person once when the roster holds them under their id and under their key', async () => {
+		const ada = { id: 7, first_name: 'Ada' };
+		const bob = { id: 8, first_name: 'Bob', linkedKeys: [KEY_B] };
+		const hs = host([{ id: KEY_A, first_name: 'Ada K' }, ada, bob, { id: KEY_B }], [{ key: KEY_A, id: '7' }]);
+		expect(await loadHolonMembers(hs, '-100')).toEqual([ada, bob]); // the records as written, ids and all
+	});
+
+	it('keeps a key whose person the roster does not list, and one nobody linked', async () => {
+		const users = [{ id: KEY_A, first_name: 'Ada' }, { id: KEY_B, first_name: 'Cy' }];
+		expect(await loadHolonMembers(host(users, [{ key: KEY_A, id: '7' }]), '-100')).toEqual(users);
+	});
+
+	it('leaves out records with no id, and lets a failed read reach the caller', async () => {
+		expect(await loadHolonMembers(host([null, { first_name: 'x' }, { id: 1 }]), '-100')).toEqual([{ id: 1 }]);
+		await expect(loadHolonMembers({ getAll: async () => { throw new Error('offline'); } }, '-100')).rejects.toThrow('offline');
 	});
 });

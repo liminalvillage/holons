@@ -24,6 +24,7 @@ import { partiesFromAttestations } from '../protocol/identity.js';
 import { attestationIdentityMap, parseIdentifier, type IdentityAttestation } from '../shifts/attestation.js';
 import { SHIFT_IDENTITY_LENS, attestationsFrom } from '../shifts/wire.js';
 import { normalizeId } from '../identity/ids.js';
+import { linkedKeysOf } from '../users/keys.js';
 import { userName, type NameOptions, type NameRecord } from '../identity/index.js';
 import { getFederationSnapshot } from '../federation/snapshot.js';
 
@@ -198,6 +199,29 @@ async function readRosters(hs: PeopleHost, holons: Iterable<string>, concurrency
 export async function loadPeopleAcross(hs: PeopleHost, holons: Iterable<string>, opts: LoadPeopleOptions = {}): Promise<PeopleAcross> {
   const [identity, rosters] = await Promise.all([opts.identity ?? loadIdentity(hs), readRosters(hs, holons, opts.concurrency)]);
   return peopleAcross(rosters, { ...opts, identity });
+}
+
+/**
+ * A holon's `users` records, each person once. Someone can be listed twice:
+ * under their Telegram id (the bot wrote it) and under a key of theirs (they
+ * signed in with it), which offers the same person twice to whoever is
+ * picking people. When both are there the key's record is left out; a key
+ * whose person the holon does not list stays. The records are returned as
+ * written, ids and all. A roster that cannot be read throws: "unknown" is
+ * not "nobody".
+ */
+export async function loadHolonMembers(hs: PeopleHost, holon: string): Promise<Array<Record<string, unknown> & { id: string | number }>> {
+  const [raw, identity] = await Promise.all([hs.getAll(normalizeId(holon), 'users'), loadIdentity(hs)]);
+  const members = recordsOf(raw).filter(
+    (m): m is Record<string, unknown> & { id: string | number } => !!m && typeof m === 'object' && (m as { id?: unknown }).id != null,
+  );
+  const listed = new Set(members.map((m) => normalizeId(m.id)));
+  const linked = new Set(members.flatMap((m) => (HEX64.test(normalizeId(m.id)) ? [] : linkedKeysOf(m as never))));
+  return members.filter((m) => {
+    const key = normalizeId(m.id);
+    if (!HEX64.test(key)) return true;
+    return !linked.has(key) && !listed.has(normalizeId(identity.get(key)));
+  });
 }
 
 // ── People of the federation ───────────────────────────────────────────────
