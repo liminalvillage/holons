@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Run by cron every minute on the bot server: when the checkout's upstream
+# branch has moved AND its CI has passed, deploy that commit and restart every
+# bot. DEPLOY_WITHOUT_CI=1 skips the CI check when run by hand.
 set -euo pipefail
 
 REPO_DIR="/root/holons"
@@ -10,6 +13,8 @@ PM2_TARGETS=(HolonsBot HubsNetworkBot ReGenerativaBot RegenOSBot WhatsAppBot)
 RESTART_GAP_S=20
 LOG="/var/log/holonsbot-autodeploy.log"
 LOCK="/var/lock/holonsbot-autodeploy.lock"
+NOTED="/var/lock/holonsbot-autodeploy.noted"
+CI_RUNS="https://api.github.com/repos/liminalvillage/holons/actions/workflows/ci.yml/runs"
 
 export PATH="$NODE_BIN_DIR:$PATH"
 
@@ -17,6 +22,28 @@ exec 9>"$LOCK"
 flock -n 9 || exit 0
 
 cd "$REPO_DIR"
+
+# Log why nothing is deployed, once per reason: cron asks every minute.
+note() {
+    [ "$(cat "$NOTED" 2>/dev/null)" = "$1" ] && return 0
+    echo "$1" > "$NOTED"
+    echo "[$(date -Is)] $1" >> "$LOG"
+}
+
+# What CI says of a commit: "success", another conclusion, "in_progress",
+# "queued", "none" (no run yet), or "unknown" (GitHub did not answer).
+ci_state() {
+    curl -fsS -m 20 "$CI_RUNS?head_sha=$1&event=push&per_page=1" 2>/dev/null | node -e '
+        let body = "";
+        process.stdin.on("data", d => (body += d)).on("end", () => {
+            try {
+                const [run] = JSON.parse(body).workflow_runs;
+                console.log(run ? run.conclusion || run.status : "none");
+            } catch {
+                console.log("unknown");
+            }
+        });' || true
+}
 
 git fetch --quiet
 
@@ -27,8 +54,27 @@ if [ "$LOCAL" = "$REMOTE" ]; then
     exit 0
 fi
 
+# Different is not the same as behind. A commit made here and never pushed is
+# not an update: taking it for one restarted every bot every three minutes for
+# two days (2026-12-22).
+if ! git merge-base --is-ancestor "$LOCAL" "$REMOTE"; then
+    note "not deploying: this checkout has commits its upstream does not ($LOCAL, upstream $REMOTE); push them or reset"
+    exit 0
+fi
+
+if [ "${DEPLOY_WITHOUT_CI:-0}" != "1" ]; then
+    # Every other minute: GitHub answers 60 anonymous requests an hour.
+    (( 10#$(date +%M) % 2 == 0 )) || exit 0
+    CI=$(ci_state "$REMOTE")
+    if [ "$CI" != "success" ]; then
+        note "waiting for CI on $REMOTE: $CI"
+        exit 0
+    fi
+fi
+
 echo "[$(date -Is)] update detected: $LOCAL -> $REMOTE" >> "$LOG"
-git pull --ff-only >> "$LOG" 2>&1
+# The commit CI passed, not whatever the branch holds by now.
+git merge --ff-only "$REMOTE" >> "$LOG" 2>&1
 # The build shares a small box with every live bot: run it at low priority so
 # the bots keep answering while it compiles.
 nice -n 15 pnpm install --frozen-lockfile >> "$LOG" 2>&1
