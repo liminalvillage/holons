@@ -111,9 +111,13 @@ export function createReverseSync(holo, {
     for (const { hook, reversed: r, holon } of claims) {
       const st = holons.get(holon);
       if (st && event.created_at > st.lastAt) st.lastAt = event.created_at;
-      if (!(r.rsvp && namesHolon(event, holon))) {
-        const trusted = await authorsFor(holon);
-        if (!trusted.includes(String(event.pubkey).toLowerCase())) { vlog('untrusted author', event.pubkey.slice(0, 8), 'for', holon); continue; }
+      // Asked for an RSVP too, though it needs no trusted author: this is where
+      // a host learns whose keys the holon's are, and a member's RSVP merged
+      // before that would land as a stranger's.
+      const trusted = await authorsFor(holon);
+      if (!(r.rsvp && namesHolon(event, holon)) && !trusted.includes(String(event.pubkey).toLowerCase())) {
+        vlog('untrusted author', event.pubkey.slice(0, 8), 'for', holon);
+        continue;
       }
       const ak = applyKey(r, holon);
       if ((applied.get(ak) || 0) >= event.created_at) continue;   // stale or replayed claim

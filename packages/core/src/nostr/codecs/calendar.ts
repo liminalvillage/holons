@@ -7,6 +7,7 @@
 
 import type { Companion, EventTemplate, LensCodec, NostrEventLike, Projected, ProjectionCtx, Reversed } from '../types.js';
 import {
+  HOLONS_ORIGIN_TAG,
   commonTags,
   deletionTemplate,
   geohashFromH3,
@@ -67,6 +68,12 @@ function participantId(p: Participant): string | number | undefined {
   return p?.id ?? p?.username;
 }
 
+/**
+ * The RSVP published beside a record for each participant, so calendar apps
+ * show who is going. The host that wrote the roster signs it with the
+ * member's derived key and marks itself `changed-by`: it repeats what the
+ * record says, and `isMirrorRsvp` keeps readers from folding it back.
+ */
 function rsvpCompanion(ctx: ProjectionCtx, holon: string, kind: number, dTag: string, id: string | number, userId: string | number): Companion {
   const address = projectionAddress(kind, ctx.holonPubkey, dTag);
   return {
@@ -256,7 +263,20 @@ function parseCalendar(lens: string, event: NostrEventLike, ctx: ProjectionCtx):
   };
 }
 
+/**
+ * Is this RSVP one a projection published (`rsvpCompanion`), rather than the
+ * person's own (`calendarRsvpTemplate`)? It says nothing the record does not.
+ * Read as a claim it puts people back on a card they were taken off, and in a
+ * reader that cannot tell whose derived key signed it, it lists the same
+ * person a second time, under that key.
+ */
+function isMirrorRsvp(event: NostrEventLike): boolean {
+  const tags = event.tags ?? [];
+  return tags.some((t) => t[0] === HOLONS_ORIGIN_TAG && t[1] === 'rsvp') && tags.some((t) => t[0] === 'p' && t[3] === 'changed-by');
+}
+
 function parseRsvp(lens: string, event: NostrEventLike, ctx: ProjectionCtx): Reversed<CalendarRecord> | null {
+  if (isMirrorRsvp(event)) return null;
   // The `a` address is authoritative; the RSVP's own `d` may follow another
   // grammar (Elinor's `rsvp-…`) and is ignored. Any pubkey in the address is
   // accepted — web and bot publish under different holon keys.
@@ -285,8 +305,9 @@ function mergeCalendar(current: CalendarRecord, r: Reversed<CalendarRecord>, ctx
   }
   if (r.rsvp) {
     // A key the holon doesn't know takes part as itself (its pubkey is its
-    // id, as in a key-founded holon): going is going, no seat needed.
-    const uid = r.rsvp.userId ?? r.rsvp.pubkey;
+    // id, as in a key-founded holon): going is going, no seat needed. Asked
+    // again here: a host may learn whose key it is only after the parse.
+    const uid = r.rsvp.userId ?? ctx.userIdFor?.(r.rsvp.pubkey) ?? r.rsvp.pubkey;
     if (uid === undefined || uid === null || uid === '') return null;
     const quest = current as unknown as Quest;
     const has = (Array.isArray(quest.participants) ? quest.participants : []).some((p) => p && String(p.id) === String(uid));

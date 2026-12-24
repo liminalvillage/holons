@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import HoloSphere from '../holosphere.js';
+import { createReverseSync } from '../reverse-sync.js';
 import { startRelay } from '../spike/mini-relay.js';
 import { generateSecretKey, getPublicKey, signEvent, tag, HOLOSPHERE_KIND } from '../nostr-events.js';
 
@@ -84,6 +85,29 @@ function usersHook(userIdFor) {
     merge(current, r) { return r.patch.first_name && r.patch.first_name !== current.first_name ? { ...current, first_name: r.patch.first_name } : null; },
   };
 }
+
+describe('an RSVP that names the holon', () => {
+  test('is folded only once the host has read whose keys the holon’s are', async () => {
+    // A host (the bot) learns key → member while it answers `trustedAuthors`.
+    // The RSVP needs no seat to count, but a member's must not land as a stranger's.
+    const bobSk = generateSecretKey();
+    const known = new Map();
+    const trustedAuthors = async () => { await wait(5); known.set(getPublicKey(bobSk), 7); return []; };
+    const base = eventsHook((pk) => known.get(pk));
+    const hook = { ...base, merge: (current, r) => base.merge(current, r.rsvp ? { ...r, rsvp: { ...r.rsvp, userId: known.get(r.rsvp.pubkey) } } : r) };
+    const put = [];
+    const holo = { get: async () => ({ id: 'e1', title: 'Dinner', participants: [{ id: 7 }] }), put: async (...a) => { put.push(a); } };
+    const sync = createReverseSync(holo, {
+      query: async () => [], relays: ['wss://x'], pubkey: 'a'.repeat(64), trustedAuthors,
+      projector: { hooks: new Map([['events', hook]]), kinds: new Set(hook.kinds) },
+    });
+    await sync.ingest(signEvent({
+      kind: 31925, created_at: 1000, content: '',
+      tags: [['a', `31923:${'a'.repeat(64)}:${dTag('events', 'e1')}`], ['h', HOLON], ['status', 'accepted']],
+    }, bobSk));
+    expect(put).toEqual([]); // Bob is already on it
+  });
+});
 
 describe('reverse sync on the wire', () => {
   let relay;

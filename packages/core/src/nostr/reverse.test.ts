@@ -12,6 +12,7 @@ import {
   REVERSE_KINDS,
   SET_KIND,
   buildProjections,
+  calendarRsvpTemplate,
   parseProjectionAddress,
   parseProjectionDTag,
   projectionAddress,
@@ -102,6 +103,24 @@ describe('calendar reverse', () => {
     expect(stranger.rsvp!.userId).toBeUndefined();
     expect(quests.merge!(record, stranger, ctx)!.participants).toEqual([{ id: 42, first_name: 'A' }, { id: 'd'.repeat(64) }]);
     expect(quests.parse!(ev(CALENDAR_RSVP_KIND, [['a', a], ['status', 'tentative']]), ctx)).toBeNull();
+  });
+  it('never folds the RSVP a projection published for a participant: it mirrors the roster, it does not claim a place on it', () => {
+    // What the bot publishes beside the record, signed with Bob's derived key.
+    const out = quests.project(HOLON, { ...record, participants: [{ id: 7, first_name: 'Bob' }] }, ctx)!;
+    const mirror = out.companions!.find((c) => c.template.kind === CALENDAR_RSVP_KIND)!.template;
+    // A reader that knows whose key it is, and one that does not (the kiosk, the chat bots, MCP).
+    for (const reader of [ctx, { ...ctx, userIdFor: undefined }]) {
+      expect(quests.parse!(ev(CALENDAR_RSVP_KIND, mirror.tags, '', BOB), reader)).toBeNull();
+    }
+    // The person's own RSVP carries the same origin tags and still counts.
+    const own = calendarRsvpTemplate(ctx, HOLON, 'quests', record, true);
+    expect(quests.parse!(ev(CALENDAR_RSVP_KIND, own.tags, '', BOB), ctx)!.rsvp).toMatchObject({ pubkey: BOB, status: 'accepted' });
+  });
+  it('names the signer at merge time, when the host may have learned whose key it is since parsing', () => {
+    const a = projectionAddress(CALENDAR_TIME_KIND, PUB, projectionDTag('quests', HOLON, 734));
+    const cold = quests.parse!(ev(CALENDAR_RSVP_KIND, [['a', a], ['status', 'accepted']], '', ALICE), { ...ctx, userIdFor: () => undefined })!;
+    expect(cold.rsvp!.userId).toBeUndefined();
+    expect(quests.merge!(record, cold, ctx)).toBeNull(); // Alice (42) is already on the card
   });
   it('routes 30402 edits of need quests through the classified codec', () => {
     const need = { id: 9, type: 'need', title: 'Ladder', status: 'requested' };
