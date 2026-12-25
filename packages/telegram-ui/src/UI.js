@@ -2,7 +2,6 @@
  * @fileoverview User Interface components for HolonsBot.
  * @module src/UI
  */
-import puppeteer from 'puppeteer';
 import i18next from 'i18next';
 import * as utils from './utilities.js';
 import { fileLink } from './FileBots.js';
@@ -34,6 +33,7 @@ import {
   QUEST_CARD_SELECTOR,
   tick,
 } from '@holons/chat-ui/images';
+import { closePictureBrowser, pictureBrowser } from '@holons/chat-ui/browser';
 
 /** How far ahead /eventboard looks — a lunation and change. */
 const AGENDA_DAYS = 60;
@@ -41,11 +41,9 @@ const AGENDA_DAYS = 60;
 const DASHBOARD_ADDRESS =
   process.env.DASHBOARD_ADDRESS || 'https://dashboard.holons.io';
 
-let browser = null;
 // The word-cloud page and its vendored d3 libs live next to the bot, so the
 // render never depends on a CDN (rawgit went away and left blank clouds).
 const CLOUD_PAGE_URL = new URL('../html/cloud.html', import.meta.url).href;
-let browserAvailable = false;
 
 /** A number cell coloured by sign (the image kit's table). */
 function signedCell(value, extra = '') {
@@ -69,6 +67,16 @@ function getPool(klass) {
   return pool;
 }
 
+/** The pool's page, or a new one when it was closed or its browser has gone. */
+async function livePage(pool) {
+  if (!pool.page || pool.page.isClosed() || !pool.page.browser().connected) {
+    pool.page = null;
+    pool.page = await (await pictureBrowser()).newPage();
+  }
+  return pool.page;
+}
+
+/** A page of this class, or null when no browser can be had. */
 async function acquirePage(klass) {
   const pool = getPool(klass);
   if (pool.busy) {
@@ -76,11 +84,13 @@ async function acquirePage(klass) {
     return new Promise(resolve => pool.queue.push(resolve));
   }
   pool.busy = true;
-  if (pool.page && !pool.page.isClosed()) {
-    return pool.page;
+  try {
+    return await livePage(pool);
+  } catch (error) {
+    console.warn('No browser to draw with:', error.message);
+    releasePage(klass);
+    return null;
   }
-  pool.page = await browser.newPage();
-  return pool.page;
 }
 
 function releasePage(klass, { discard = false } = {}) {
@@ -91,25 +101,17 @@ function releasePage(klass, { discard = false } = {}) {
     pool.page = null;
     dead.close().catch(() => {});
   }
-  if (pool.queue.length > 0) {
-    const next = pool.queue.shift();
-    // Pool stays busy — handing off ownership to the next waiter.
-    Promise.resolve().then(async () => {
-      if (!pool.page || pool.page.isClosed()) {
-        try {
-          pool.page = await browser.newPage();
-        } catch (e) {
-          pool.busy = false;
-          // Reject by resolving with null so caller can fail soft.
-          next(null);
-          return;
-        }
-      }
-      next(pool.page);
-    });
-  } else {
+  const next = pool.queue.shift();
+  if (!next) {
     pool.busy = false;
+    return;
   }
+  // Pool stays busy — handing off ownership to the next waiter. One that
+  // gets no page gives up, so whoever waits behind it still has its turn.
+  livePage(pool).then(next, () => {
+    next(null);
+    releasePage(klass);
+  });
 }
 
 async function closePagePool() {
@@ -305,64 +307,15 @@ class UI {
     });
   }
 
-  // Get optimized Puppeteer launch options for emoji support
-  getPuppeteerLaunchOptions() {
-    return {
-      headless: 'new',
-      // Tall quest boards (1400x3000+) legitimately need >8s to lay out and
-      // rasterize on low-RAM hosts, so an aggressive fast-fail kills healthy
-      // renders mid-capture. Genuinely stuck commands still hit the recovery
-      // path (discard page, relaunch browser), just slower.
-      protocolTimeout: 30000,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-        '--no-first-run',
-        // '--disable-images', // Disabled: breaks emoji rendering
-        // Emoji and font rendering support
-        '--font-render-hinting=none',
-        '--disable-font-subpixel-positioning',
-        // Enable emoji fonts
-        '--enable-features=FontAccess',
-        '--disable-web-security', // Allow access to system fonts
-        '--allow-running-insecure-content',
-        // Force enable color emoji
-        '--force-color-profile=srgb',
-        '--disable-background-timer-throttling',
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding',
-      ],
-    };
-  }
-
   async init() {
-    // Initialize browser on startup (skip if DISABLE_PUPPETEER is set)
-    if (process.env.DISABLE_PUPPETEER === 'true') {
-      browserAvailable = false;
-      console.log('Puppeteer disabled via env — text-only mode');
-      return;
-    }
+    // Start the browser with the bot, so the first picture does not wait for it.
     try {
-      if (!browser || !browser.connected) {
-        console.log('Initializing Puppeteer browser...');
-        browser = await puppeteer.launch(this.getPuppeteerLaunchOptions());
-        browserAvailable = true;
-        console.log('Browser initialized successfully');
-      }
+      await pictureBrowser();
+      console.log('Browser initialized successfully');
     } catch (error) {
-      browserAvailable = false;
-      console.warn(
-        '⚠️  Browser initialization failed - running in text-only mode'
-      );
-      console.warn('   Image generation features will be disabled.');
-      console.warn('   Reason:', error.message);
+      console.warn('⚠️  No browser to draw pictures with yet:', error.message);
+      console.warn('   Replies go out as text until there is one.');
     }
-  }
-
-  isBrowserAvailable() {
-    return browserAvailable && browser && browser.connected;
   }
 
   setExpensesInstance(expensesInstance) {
@@ -371,16 +324,7 @@ class UI {
 
   async closeBrowser() {
     await closePagePool();
-    if (browser) {
-      try {
-        console.log('Closing Puppeteer browser...');
-        await browser.close();
-        browser = null;
-        console.log('Browser closed successfully');
-      } catch (error) {
-        console.error('Error closing browser:', error);
-      }
-    }
+    await closePictureBrowser();
   }
 
   async leaderboard(ctx) {
@@ -623,7 +567,8 @@ class UI {
       values = values.concat(users[i].values || []);
     }
 
-    if (!this.isBrowserAvailable()) {
+    const browser = await pictureBrowser().catch(() => null);
+    if (!browser) {
       await ctx.reply(
         i18next.t(
           'Image generation is not available. Please try the dashboard.',
@@ -706,7 +651,8 @@ class UI {
       needs = needs.concat(users[i].needs || []);
     }
 
-    if (!this.isBrowserAvailable()) {
+    const browser = await pictureBrowser().catch(() => null);
+    if (!browser) {
       await ctx.reply(
         i18next.t(
           'Image generation is not available. Please try the dashboard.',
@@ -1642,19 +1588,6 @@ class UI {
   }
 
   async screenshotHtml(html, pathToSave, onElement) {
-    if (!browserAvailable) {
-      console.warn('Browser not available, skipping screenshot generation');
-      return null;
-    }
-
-    if (!browser || !browser.connected) {
-      console.log('Launching optimized browser instance...');
-      // Drop any pages from a previous (dead) browser before relaunching.
-      await closePagePool();
-      browser = await puppeteer.launch(this.getPuppeteerLaunchOptions());
-      browserAvailable = true;
-    }
-
     // Puppeteer will not create parent dirs for `path:`. Different launchers
     // (root vs. package cwd) put `./images` in different places, so make it
     // here rather than relying on a checked-in folder.
@@ -1866,13 +1799,8 @@ class UI {
         error.message?.includes('timed out')
       ) {
         pageBroken = true;
-        console.log('Browser connection lost, attempting quick restart...');
-        try {
-          if (browser) await browser.close().catch(() => {});
-        } catch (closeError) {
-          console.error('Error closing browser:', closeError);
-        }
-        browser = null;
+        console.log('Browser connection lost, the next picture restarts it');
+        await closePictureBrowser();
       }
       throw error;
     } finally {

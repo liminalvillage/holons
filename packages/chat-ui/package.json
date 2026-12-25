@@ -11,6 +11,7 @@
     "./runtime": "./src/runtime/index.ts",
     "./questCard": "./src/render/questCard.ts",
     "./images": "./src/render/images.ts",
+    "./browser": "./src/render/browser.ts",
     "./premium": "./src/premium.ts"
   },
   "scripts": {
