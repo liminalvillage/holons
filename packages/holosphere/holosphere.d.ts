@@ -516,6 +516,12 @@ interface HoloSphereConfig {
     maxConcurrentQueries?: number;
     /** Filters per live REQ before a second REQ is opened (default 10). */
     maxFiltersPerReq?: number;
+    /** How often every connected relay is asked for a sign of life; one that stays silent is reconnected (ms, default 25000; 0 = only on wake). */
+    heartbeatMs?: number;
+    /** How long an asked relay may stay silent before its connection counts as dead (ms, default 5000). */
+    probeTimeoutMs?: number;
+    /** Waits between attempts to reopen a relay's live REQ (ms, the last one repeats; default 3 s, 10 s, 30 s, 60 s). */
+    reopenBackoffMs?: number[];
     verbose?: boolean;
     /** Standard-kind projection hooks (build with `buildProjections` from `@holons/core/nostr`). */
     projections?: ProjectionHook[];

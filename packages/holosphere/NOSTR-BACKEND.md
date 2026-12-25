@@ -22,6 +22,13 @@ network, and a local event-sourced store (`STORE.md`) is the cache.
   pulls run through a budget of `nostr.maxConcurrentQueries` (6) at a time.
   A read leaves **no** subscription behind; the holon's `_vault` rides every
   pull so a lens locked since the last look hides at once.
+- **links** — a connection is alive while the relay *answers* on it, not while
+  the socket reads "open": one that died without a close event (a laptop slept,
+  a phone changed network) looks open for good. Every `nostr.heartbeatMs`
+  (25 s) each connected relay is asked for an answer, and a tab coming back
+  into view or online asks at once; a relay silent for `nostr.probeTimeoutMs`
+  (5 s) is disconnected. The live REQ is reopened per relay, with backoff
+  (`nostr.reopenBackoffMs`), and what was missed is pulled from the cursors.
 - **subscribe** — a push, owned by the subscriber. A `subscribe` holds its
   `(holon, lens)` live until `unsubscribe`; every watched pair, every
   reverse-sync shape and every raw listener (grant DMs, join requests) share
@@ -72,7 +79,7 @@ Guard rails:
 | Layer | role |
 |---|---|
 | Local store (`store/`) | records, per-author events, backlinks, cursors, private lenses |
-| Networking | `relay-transport.js` (SimplePool, paginated backfill, cursor catch-up, reconnect) |
+| Networking | `relay-transport.js` (SimplePool, paginated backfill, cursor catch-up, heartbeat and reopening per relay) |
 | Signing layer | always on, **envelope-only**; the transport is the single publisher |
 | shadow / enforce | library-only test modes (`config.signing`); no product surface sets them |
 

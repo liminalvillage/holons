@@ -23,6 +23,13 @@
 //             listener share ONE multiplexed REQ per relay (a handful when the
 //             filter list is long), re-issued when the set changes. Nothing
 //             watched → nothing open.
+//   links  →  a connection counts as alive only while the relay ANSWERS on
+//             it. A socket can die without a close event (a laptop slept, a
+//             phone changed network) and still read "open", so a heartbeat
+//             asks every connected relay for an answer, and a wake (tab in
+//             view, back online) asks at once; one that stays silent is
+//             dropped. Reopening is ours, one relay at a time and with
+//             backoff, and a relay that comes back is pulled from.
 //
 // Relays cap concurrent REQs per connection (strfry: 20 by default). A
 // process that touches hundreds of (holon, lens) pairs — the bot serves
@@ -106,8 +113,17 @@ const CATCHUP_OVERLAP_SEC = 900;
  *  as read before a projection over it asks the relays again. */
 const CURRENT_TTL_MS = 5 * 60 * 1000;
 
-/** Backoff for reopening the live REQ the relay hard-closed. */
+/** Backoff for reopening a relay's live REQ after its connection dropped or it closed the REQ. */
 const REOPEN_BACKOFF_MS = [3000, 10000, 30000, 60000];
+
+/** How often every connected relay is asked for a sign of life. */
+const DEFAULT_HEARTBEAT_MS = 25000;
+
+/** How long a relay may stay silent, asked, before its connection counts as dead. */
+const DEFAULT_PROBE_TIMEOUT_MS = 5000;
+
+/** What a probe asks for: an event nobody has, so the answer is a bare EOSE. */
+const PROBE_FILTER = { ids: ['0'.repeat(64)], limit: 1 };
 
 /** Watch/release bursts (a view mounting ten components) coalesce into one REQ. */
 const FIRE_DEBOUNCE_MS = 50;
@@ -230,6 +246,9 @@ export function createRelayTransport(holo, {
   maxConcurrentQueries = DEFAULT_MAX_CONCURRENT_QUERIES,
   maxFiltersPerReq = DEFAULT_MAX_FILTERS_PER_REQ,
   maxFilterList = DEFAULT_MAX_FILTER_LIST,
+  heartbeatMs = DEFAULT_HEARTBEAT_MS, // 0 turns the heartbeat off (a wake still checks)
+  probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+  reopenBackoffMs = REOPEN_BACKOFF_MS,
   verbose = false,
   // Standard-kind projections (see projections.js / @holons/core/nostr).
   projections = [],
@@ -315,15 +334,17 @@ export function createRelayTransport(holo, {
         console.warn('[nostr-transport] no WebSocket implementation available:', e?.message);
       }
     }
-    // Reconnect keeps the live REQ alive across relay drops: nostr-tools
-    // reopens the socket and re-fires open subscriptions with `since` set
-    // past what they last emitted.
+    // Neither `enableReconnect` nor `enablePing`: links are kept here (see
+    // `checkLinks` and `openLive`). The pool's reconnect gives a relay up
+    // after one refused attempt, does not say when it succeeded, and resumes
+    // every filter after the last event seen, which skips events of that same
+    // second and back-dated ones (gift wraps).
     // NIP-42 rides the per-call `onauth` (see `authParams`), not the pool's
     // `automaticallyAuth`: nostr-tools rethrows a REFUSED automatic AUTH as an
     // unhandled rejection — a key the relay does not list would crash a Node
     // host — while a per-call retry settles into the REQ's or EVENT's own
     // result (a CLOSED reason, a `restricted:` verdict).
-    pool = new mod.SimplePool({ enableReconnect: true });
+    pool = new mod.SimplePool({ enableReconnect: false, enablePing: false });
     return pool;
   })();
 
@@ -444,6 +465,7 @@ export function createRelayTransport(holo, {
         p.subscribeEose(relays, filter, {
           maxWait: syncTimeoutMs,
           ...authParams,
+          receivedEvent,
           onevent(event) { events.push(event); },
           onclose(reasons) {
             // nostr-tools ≥ 2.24 gives each close as { url, reason }, before that a string.
@@ -457,6 +479,59 @@ export function createRelayTransport(holo, {
 
   /** One bounded relay query through the budget: the events. */
   const query = (filter) => queryDetailed(filter).then((r) => r.events);
+
+  // ---- links: is anybody there? ----------------------------------------------
+
+  const heard = new Map(); // relay URL (normalised) → when an event last came from it
+  /** Per-REQ hook: an event off a relay is a sign of life (see `answers`). */
+  const receivedEvent = (relay) => { if (relay?.url) heard.set(relay.url, Date.now()); };
+
+  /**
+   * Does this relay answer on the connection we hold? Any answer counts, a
+   * refusal included, and so does any event it sent meanwhile: a slow link
+   * busy with a long backfill is alive.
+   */
+  function answers(p, url) {
+    const started = Date.now();
+    return new Promise((resolve) => {
+      p.subscribeEose([url], { ...PROBE_FILTER }, {
+        maxWait: probeTimeoutMs,
+        onevent() {},
+        onclose: () => resolve(Date.now() - started < probeTimeoutMs || (heard.get(url) || 0) > started),
+      });
+    });
+  }
+
+  /**
+   * Close the connections to `urls`; what was open on them ends now, and the
+   * next REQ or EVENT opens a new one. nostr-tools forgets a relay by URL
+   * when its socket finally closes, which for a dead one is long after a new
+   * connection took its place, so the old one is told to keep quiet.
+   */
+  function dropLinks(p, urls) {
+    const old = urls.map((url) => p.relays?.get?.(normalizeURL(url)));
+    try { p.close(urls); } catch { /* already gone */ }
+    for (const relay of old) if (relay) relay.onclose = null;
+  }
+
+  /** Ask every connected relay for an answer and drop the ones that stay silent. */
+  let checking = null;
+  function checkLinks() {
+    if (closed) return Promise.resolve();
+    checking ??= (async () => {
+      const p = await poolReady;
+      const connected = [...p.listConnectionStatus()].filter(([, up]) => up).map(([url]) => url);
+      await Promise.all(connected.map(async (url) => {
+        if (closed || await answers(p, url) || closed) return;
+        vlog('no answer, dropping the connection to', url);
+        dropLinks(p, [url]);
+      }));
+    })().catch((e) => vlog('link check failed:', e?.message)).finally(() => { checking = null; });
+    return checking;
+  }
+
+  const heartbeat = heartbeatMs > 0 ? setInterval(checkLinks, heartbeatMs) : null;
+  if (typeof heartbeat?.unref === 'function') heartbeat.unref();
 
   // What a key has NOW for a kind that is one event per key (kind 0), for a
   // projection that must be signed over it (projections.js `over`). Kept for
@@ -882,8 +957,8 @@ export function createRelayTransport(holo, {
     return { newest, complete: answered };
   }
 
-  /** Is this pair carried by the live REQ right now (so a pull is redundant)? */
-  const liveCovers = (st) => st.watchers > 0 && live.covers.has(st.key) && st.wires.every((w) => w.synced);
+  /** Is this pair carried by the live REQ right now (so a pull is redundant)? `freshAt` 0: not until it is pulled again. */
+  const liveCovers = (st) => st.watchers > 0 && st.freshAt > 0 && live.covers.has(st.key) && st.wires.every((w) => w.synced);
 
   /**
    * Catch a (holon, lens) up from the relays. The returned promise resolves
@@ -944,21 +1019,34 @@ export function createRelayTransport(holo, {
     return st.bounded;
   }
 
-  /** Mark every pair stale, re-pull the watched ones and resend the outbox (reconnect / wake). */
+  /** Pull every watched pair again, whatever the live REQ carries. */
+  function pullWatched() {
+    return Promise.all([...pairs.values()].filter((st) => st.watchers > 0).map((st) => {
+      const pull = () => { st.freshAt = 0; return ensureSync(st.holon, st.lens); };
+      if (!st.inflight) return pull();
+      // A pull already out may have asked before the relay was back: go again
+      // once it is over, without making the caller wait for a long walk.
+      st.inflight.then(pull, pull).catch(() => {});
+      return st.bounded;
+    }));
+  }
+
+  /**
+   * After a wake or a reconnect: drop the connections that died meanwhile (a
+   * pull over one would wait for an answer that never comes), then re-pull
+   * the watched pairs, mark the rest stale, reopen what is down without
+   * waiting for its backoff and resend the outbox.
+   */
   let resyncing = null;
   function resync() {
     if (closed || resyncing) return resyncing || Promise.resolve();
     resyncing = (async () => {
-      const work = [flushOutbox().catch(() => 0)];
-      for (const st of pairs.values()) {
-        st.freshAt = 0;
-        if (st.watchers > 0) {
-          live.covers.delete(st.key);
-          work.push(ensureSync(st.holon, st.lens).catch(() => {}));
-        }
-      }
-      await Promise.all(work);
-      scheduleFire();
+      await checkLinks();
+      if (closed) return;
+      for (const link of links.values()) resetLink(link);
+      for (const st of pairs.values()) st.freshAt = 0;
+      scheduleFire(0);
+      await Promise.all([flushOutbox().catch(() => 0), pullWatched().catch(() => {})]);
     })().finally(() => { resyncing = null; });
     return resyncing;
   }
@@ -974,7 +1062,12 @@ export function createRelayTransport(holo, {
   // ---- push: ONE multiplexed live REQ per relay ---------------------------------
 
   const raws = new Set(); // { filter, onevent }
-  const live = { subs: [], gen: 0, covers: new Set(), sig: '', timer: null, reopenAttempts: 0 };
+  // `sig` names the filter set wanted open, `covers` the pairs it carries,
+  // `seen` the events it already brought (every relay sends each of them).
+  const live = { covers: new Set(), sig: '', timer: null, seen: new Set(), run: 0 };
+  // One link per relay: the REQs open on it (none: it is down) and, while it
+  // is down, the timer that opens them again.
+  const links = new Map(relays.map((url) => [url, { url, subs: [], attempts: 0, timer: null, missed: false }]));
 
   /** Keep (holon, lens) live until the returned release is called. */
   function watch(holon, lens) {
@@ -1041,11 +1134,67 @@ export function createRelayTransport(holo, {
     return { filters, keys };
   }
 
+  /** Forget a link's backoff: the next `fire` opens it if it is down. */
+  function resetLink(link) {
+    if (link.timer) clearTimeout(link.timer);
+    link.timer = null;
+    link.attempts = 0;
+  }
+
+  /** Close a link's REQs. Emptied first: what they report from here on is not a drop. */
+  function closeLink(link) {
+    const subs = link.subs;
+    link.subs = [];
+    for (const s of subs) { try { s.close('closed by caller'); } catch { /* ignore */ } }
+  }
+
   function closeLive() {
-    live.gen++;
-    for (const s of live.subs.splice(0)) { try { s.close('closed by caller'); } catch { /* ignore */ } }
+    for (const link of links.values()) {
+      closeLink(link);
+      if (link.timer) clearTimeout(link.timer);
+      link.timer = null;
+    }
     live.covers = new Set();
     live.sig = '';
+    live.seen = new Set();
+  }
+
+  /** A relay's live REQ ended without us closing it: open it again after a while. */
+  function linkDown(link) {
+    closeLink(link);
+    link.missed = true;
+    if (![...links.values()].some((l) => l.subs.length)) live.covers = new Set();
+    if (link.timer) clearTimeout(link.timer);
+    link.timer = setTimeout(() => {
+      link.timer = null;
+      fire().catch((e) => vlog('live REQ failed:', e?.message));
+    }, reopenBackoffMs[Math.min(link.attempts++, reopenBackoffMs.length - 1)]);
+    if (typeof link.timer.unref === 'function') link.timer.unref();
+  }
+
+  /** Open the live REQ on one relay. */
+  function openLive(p, link, filters) {
+    const subs = [];
+    link.subs = subs;
+    const seen = live.seen;
+    for (const group of chunks(filters, maxFiltersPerReq)) {
+      subs.push(p.subscribeMap(group.map((filter) => ({ url: link.url, filter })), {
+        ...authParams,
+        receivedEvent,
+        // Marked as seen on arrival, verified, and not before: a relay cannot
+        // hide an event by sending a forgery under its id first.
+        alreadyHaveEvent: (id) => seen.has(id),
+        onevent: (evt) => { seen.add(evt.id); dispatch(evt); },
+        oneose: () => {
+          if (closed || link.subs !== subs) return;
+          link.attempts = 0;
+          // Back after an outage: the REQ only reaches `CATCHUP_OVERLAP_SEC`
+          // into the past, so what came before is pulled from the cursors.
+          if (link.missed) { link.missed = false; pullWatched().catch(() => {}); }
+        },
+        onclose: () => { if (!closed && link.subs === subs) linkDown(link); },
+      }));
+    }
   }
 
   function dispatch(evt) {
@@ -1072,44 +1221,28 @@ export function createRelayTransport(holo, {
     reverse?.ingest(evt)?.catch?.(() => {});
   }
 
-  /** (Re)issue the live REQ for the current set. Same set → no-op. */
+  /**
+   * Make what is open match what is wanted: a changed set replaces the live
+   * REQ everywhere, an unchanged one is only opened on the relays where it is
+   * down (and not waiting out a backoff). Nothing to do → no-op.
+   */
   async function fire() {
     if (closed) return;
+    const run = ++live.run;
     const p = await poolReady;
     if (closed) return;
     const { filters, keys } = await liveFilters();
-    if (closed) return;
+    // A later call has read a later set: that one decides.
+    if (closed || run !== live.run) return;
     const sig = JSON.stringify(filters.map((f) => ({ ...f, since: 0 })));
-    if (sig === live.sig && live.subs.length) return;
     // Replace: the old REQ is closed before the new one opens, so the relay
     // never counts both. The overlap `since` covers the gap.
-    closeLive();
+    if (sig !== live.sig) closeLive();
     live.sig = sig;
-    live.covers = keys;
     if (!filters.length) return;
-    const gen = live.gen;
-    for (const group of chunks(filters, maxFiltersPerReq)) {
-      const requests = relays.flatMap((url) => group.map((filter) => ({ url, filter })));
-      const sub = p.subscribeMap(requests, {
-        ...authParams,
-        onevent: dispatch,
-        oneose: () => { live.reopenAttempts = 0; },
-        onclose: (reasons) => {
-          // With reconnect enabled nostr-tools handles transient drops itself;
-          // this fires when a relay hard-fails (connection refused / timed
-          // out) or we replaced the REQ. Reopen with backoff, pulling the
-          // watched pairs from their cursors first.
-          if (closed || gen !== live.gen) return;
-          if ((reasons || []).every((r) => /closed by caller/i.test(String(r?.reason ?? r)))) return;
-          const delay = REOPEN_BACKOFF_MS[Math.min(live.reopenAttempts++, REOPEN_BACKOFF_MS.length - 1)];
-          live.covers = new Set();
-          live.sig = '';
-          for (const st of pairs.values()) if (st.watchers > 0) st.freshAt = 0;
-          scheduleFire(delay);
-        },
-      });
-      live.subs.push(sub);
-    }
+    for (const link of links.values()) if (!link.subs.length && !link.timer) openLive(p, link, filters);
+    if (![...links.values()].some((l) => l.subs.length)) return;
+    live.covers = keys;
     // A pair that joined the live set never caught up, or went stale while
     // the REQ was down: pull it now so the store is current under the REQ.
     for (const key of keys) {
@@ -1189,7 +1322,7 @@ export function createRelayTransport(holo, {
     for (const st of pairs.values()) if (st.watchers > 0) st.freshAt = 0;
     poolUp.then((p) => {
       if (closed) return;
-      try { p.close(stale); } catch { /* already gone */ }
+      dropLinks(p, stale);
       // Signed out with nothing but authenticated relays: there is nobody to
       // listen as. The next login fires the live REQ again.
       if (!pubkey && !authSigner && stale.length === relays.length) return;
@@ -1231,7 +1364,11 @@ export function createRelayTransport(holo, {
     /** Pairs currently held live by a watcher. */
     watchCount: () => [...pairs.values()].filter((s) => s.watchers > 0).length,
     /** Live REQs open per relay right now (0 when nothing is watched). */
-    liveCount: () => live.subs.length,
+    liveCount: () => Math.max(...[...links.values()].map((l) => l.subs.length)),
+    /** Relays the live REQ is open on right now. */
+    liveRelays: () => [...links.values()].filter((l) => l.subs.length).map((l) => l.url),
+    /** Ask every connected relay for an answer now; the silent ones are dropped. */
+    checkLinks,
     /** Whether every wire of a lens has been caught up from a relay that ANSWERED (a timeout or a refused connection is not a catch-up). */
     isSynced: (holon, lens) => !!pairs.get(pairKey(normHolon(holon), lens))?.wires.every((w) => w.synced),
     /**
@@ -1259,6 +1396,7 @@ export function createRelayTransport(holo, {
         if (left) console.warn(`[nostr-transport] closing with ${left} event(s) no relay has taken yet; they stay in the outbox`);
       }
       closed = true;
+      if (heartbeat) clearInterval(heartbeat);
       if (live.timer) clearTimeout(live.timer);
       live.timer = null;
       if (outbox.timer) clearTimeout(outbox.timer);

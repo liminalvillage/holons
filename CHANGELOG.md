@@ -11,6 +11,9 @@ their `package.json`.
 
 ### Fixed
 
+- holosphere: a screen whose connection died silently (sleep, a change of
+  network) notices and catches up by itself instead of staying stale until a
+  reload, and a relay that refused one reconnect gets its live REQ back.
 - core/nostr: events shared into a holon from a personal calendar (`calendarLink`)
   are kept off NIP-52 and out of the public ICS feeds.
 - core/rea: a sealed card's privacy is judged where the write lands, so its
