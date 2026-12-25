@@ -8,12 +8,15 @@ let standing: "accepted" | "held" | "open" = "accepted";
 let pubkey = "aa";
 let acceptanceCalls = 0;
 let acceptanceFails = false;
+/** Links published by kind-31926 providers, as the directory lens holds them. */
+const links: unknown[] = [];
 
 vi.mock("./holosphere", () => ({
   getHolosphere: vi.fn(async () => ({
     currentPubkey: pubkey,
     get: async (holon: string, lens: string, key: string) =>
       store.get(`${holon}/${lens}/${key}`) ?? null,
+    getAllGlobal: async () => links,
   })),
   getWriter: vi.fn(async (holon: string) => ({
     put: async (lens: string, data: any) => {
@@ -38,10 +41,19 @@ vi.mock("@holons/core/holosphere", async (orig) => ({
   }),
 }));
 
-import { acceptedIn, forgetStanding, joinOnly, toggleJoin } from "./membership";
+import {
+  acceptedIn,
+  addMember,
+  appreciateOnly,
+  forgetStanding,
+  joinOnly,
+  toggleAppreciate,
+  toggleJoin,
+} from "./membership";
 
 beforeEach(() => {
   store.clear();
+  links.length = 0;
   puts.length = 0;
   standing = "accepted";
   pubkey = "aa";
@@ -52,6 +64,46 @@ beforeEach(() => {
     "fetch",
     vi.fn(async () => new Response("{}")),
   );
+});
+
+describe("signed in with a key of one's own, on a card that lists the Telegram id", () => {
+  const KEY = "b".repeat(64);
+  const PROVIDER = "f".repeat(64);
+  const me = { id: KEY, first_name: "Ada" };
+  const cardIs = (card: object) => {
+    store.set("P/quests/q1", { id: "q1", ...card });
+    store.set("P/settings/P", { id: "P", identityProviders: [PROVIDER] });
+    links.push({
+      provider: PROVIDER,
+      identifier: "telegram:42",
+      pubkeys: [KEY],
+      createdAt: 1,
+      eventId: "e",
+    });
+  };
+  const ref = { holon: "P", key: "q1" };
+
+  it("leaves instead of joining a second time", async () => {
+    cardIs({ participants: [{ id: 42 }, { id: 9 }] });
+    expect(await toggleJoin("H", "q1", me, ref)).toBe(true);
+    expect(puts[0].data.participants).toEqual([{ id: 9 }]);
+  });
+
+  it("is already in, and already appreciates", async () => {
+    cardIs({ participants: [{ id: 42 }] });
+    expect(await joinOnly("H", "q1", me, ref)).toBe("already");
+    expect(await addMember("H", "q1", me, ref)).toBe("already");
+    cardIs({ appreciation: [{ id: 42 }] });
+    expect(await appreciateOnly("H", "q1", me, ref)).toBe("already");
+    expect(puts).toHaveLength(0);
+  });
+
+  it("takes part or appreciates, never both", async () => {
+    cardIs({ participants: [{ id: 42 }], appreciation: [] });
+    expect(await toggleAppreciate("H", "q1", me, ref)).toBe(true);
+    expect(puts[0].data.participants).toEqual([]);
+    expect(puts[0].data.appreciation).toEqual([{ id: KEY, first_name: "Ada" }]);
+  });
 });
 
 describe("toggleJoin (#316 stopgap)", () => {

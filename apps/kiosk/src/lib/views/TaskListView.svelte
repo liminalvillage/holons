@@ -10,8 +10,7 @@
   import { glide } from "$lib/glide";
   import Avatars, { hideImg } from "$lib/components/Avatars.svelte";
   import { pictureUrl } from "$lib/native/api";
-  import { currentUser } from "$lib/auth";
-  import { sameId } from "$lib/ids";
+  import { isMe } from "$lib/me";
   import type { BacklogTask } from "$lib/data";
   import { holoSeed, PRIORITY_KEYS } from "$lib/data";
   import { t } from "$lib/i18n";
@@ -39,10 +38,9 @@
   /** Id of the row currently lifted as a drag clone; it holds its gap. */
   export let dragId: string | null = null;
 
-  $: uid = $currentUser?.id;
-  function amAppreciating(t: BacklogTask): boolean {
-    return t.appreciatedBy.some((id) => sameId(id, uid));
-  }
+  // Reactive, so a row follows a sign-in and the directory's late answer.
+  $: amAppreciating = (t: BacklogTask): boolean =>
+    t.appreciatedBy.some((id) => $isMe(id, t.sourceId));
   function onKey(e: KeyboardEvent, id: string) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();

@@ -1,7 +1,7 @@
 <script lang="ts">
   // SPDX-License-Identifier: AGPL-3.0-or-later
   import Icon from "$lib/components/Icon.svelte";
-  import { personName } from "$lib/data";
+  import { personName, sourceHolonId } from "$lib/data";
   // Confirm who took part before a completion is recorded — the participant set
   // drives the REA accounting, so this keeps credit honest. Toggle people off
   // who didn't actually participate, and add anyone not already listed through
@@ -16,6 +16,7 @@
   import { avatarUrl } from "./Avatars.svelte";
   import { completionRequest } from "$lib/stores";
   import { currentUser } from "$lib/auth";
+  import { isMe } from "$lib/me";
   import type { Member } from "$lib/members";
   import { t } from "$lib/i18n";
   import { hostsOf, type Quest } from "@holons/core/tasks";
@@ -57,10 +58,11 @@
     // on the task — with a team already listed, tapping ✓ for them shouldn't
     // quietly hand you a share of the credit.
     const me = get(currentUser);
+    const mine = get(isMe);
     if (
       !hosted &&
       me?.id != null &&
-      !rows.some((r) => String(r.user?.id) === String(me.id))
+      !rows.some((r) => mine(r.user?.id, sourceHolonId(req.task)))
     )
       rows = [
         ...rows,

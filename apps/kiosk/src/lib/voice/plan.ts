@@ -21,7 +21,7 @@ import {
   projectQuests,
   removeChange,
   resolveAction,
-  stageAction,
+  stageOnHolon,
   type ApplyOutcome,
   type ApplyPorts,
   type Changeset,
@@ -117,7 +117,11 @@ export async function stageCall(
     },
   );
   if (outcome.kind !== "ok") return fail(outcome.message);
-  const staged = stageAction(outcome.resolved, outcome.warnings);
+  const staged = await stageOnHolon(
+    await getHolosphere(),
+    outcome.resolved,
+    outcome.warnings,
+  );
   if ("error" in staged) {
     // "Add Marco" again while Marco's add is still pending: the projection
     // already has him, so staging refuses — but the request IS fulfilled, by

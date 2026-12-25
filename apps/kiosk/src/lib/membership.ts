@@ -5,10 +5,12 @@
 // invariant (owned by @holons/core/tasks) is applied to current data.
 
 import {
+  appreciateCard,
+  joinCard,
   mayAskQuestRefresh,
   questChats,
-  toggleAppreciation,
-  toggleParticipant,
+  toggleAppreciate as toggleAppreciateCard,
+  toggleJoin as toggleJoinCard,
   type Quest,
   type QuestChatsInput,
   type QuestParticipant,
@@ -125,7 +127,12 @@ export async function toggleAppreciate(
   const key = ref?.key ?? questId;
   const q = await freshQuest(holon, key);
   if (!q) return false;
-  const updated = toggleAppreciation(q, person(user));
+  const { quest: updated } = await toggleAppreciateCard(
+    await getHolosphere(),
+    holon,
+    q,
+    person(user),
+  );
   const writer = await getWriter(holon);
   const ok = !!(await writer.put("quests", updated));
   if (ok)
@@ -138,12 +145,6 @@ export async function toggleAppreciate(
       user,
     });
   return ok;
-}
-
-/** Is the user a participant of the (already-toggled) quest? */
-function isParticipant(quest: Quest, userId: number | string): boolean {
-  const list = (quest.participants ?? []) as QuestParticipant[];
-  return list.some((p) => String(p?.id) === String(userId));
 }
 
 /**
@@ -194,9 +195,13 @@ export async function toggleJoin(
   const key = ref?.key ?? questId;
   const q = await freshQuest(holon, key);
   if (!q) return false;
-  if (!(await acceptedIn(holon)))
-    return isParticipant(q, user.id) ? "held-leave" : "held-join";
-  const updated = toggleParticipant(q, person(user));
+  const { quest: updated, on } = await toggleJoinCard(
+    await getHolosphere(),
+    holon,
+    q,
+    person(user),
+  );
+  if (!(await acceptedIn(holon))) return on ? "held-join" : "held-leave";
   const writer = await getWriter(holon);
   const ok = await writer.put("quests", updated);
   if (!ok) return false;
@@ -229,11 +234,14 @@ export async function addMember(
   const key = ref?.key ?? questId;
   const q = await freshQuest(holon, key);
   if (!q) return "failed";
-  if (isParticipant(q, member.id)) return "already";
+  const { quest: updated, changed } = await joinCard(
+    await getHolosphere(),
+    holon,
+    q,
+    person(member),
+  );
+  if (!changed) return "already";
   try {
-    // Not on the roster (checked above), so the toggle adds — and, by core's
-    // participate-XOR-appreciate rule, takes them off the appreciation list.
-    const updated = toggleParticipant(q, person(member));
     const writer = await getWriter(holon);
     if (!(await writer.put("quests", updated))) return "failed";
     void refreshQuestMessages({
@@ -265,11 +273,16 @@ export async function joinOnly(
   const key = ref?.key ?? questId;
   const q = await freshQuest(holon, key);
   if (!q) return "failed";
-  if (isParticipant(q, user.id)) return "already";
+  const { quest: updated, changed } = await joinCard(
+    await getHolosphere(),
+    holon,
+    q,
+    person(user),
+  );
+  if (!changed) return "already";
   // Same rule as toggleJoin: a join the key could never undo isn't written.
   if (!(await acceptedIn(holon))) return "held";
   try {
-    const updated = toggleParticipant(q, person(user));
     const writer = await getWriter(holon);
     const ok = await writer.put("quests", updated);
     if (!ok) return "failed";
@@ -287,12 +300,6 @@ export async function joinOnly(
   }
 }
 
-/** Is the user among the quest's appreciators? */
-function isAppreciating(quest: Quest, userId: number | string): boolean {
-  const list = (quest.appreciation ?? []) as QuestParticipant[];
-  return list.some((p) => String(p?.id) === String(userId));
-}
-
 /** One-way appreciation for the swipe deck — see {@link joinOnly}. */
 export async function appreciateOnly(
   holonId: string,
@@ -304,9 +311,14 @@ export async function appreciateOnly(
   const key = ref?.key ?? questId;
   const q = await freshQuest(holon, key);
   if (!q) return "failed";
-  if (isAppreciating(q, user.id)) return "already";
+  const { quest: updated, changed } = await appreciateCard(
+    await getHolosphere(),
+    holon,
+    q,
+    person(user),
+  );
+  if (!changed) return "already";
   try {
-    const updated = toggleAppreciation(q, person(user));
     const writer = await getWriter(holon);
     const ok = await writer.put("quests", updated);
     if (ok)

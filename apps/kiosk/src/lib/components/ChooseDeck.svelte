@@ -29,6 +29,7 @@
   import Avatars, { hideImg } from "./Avatars.svelte";
   import Confetti from "./Confetti.svelte";
   import { currentUser, loginOpen } from "$lib/auth";
+  import { isMe } from "$lib/me";
   import {
     chooseOpen,
     holonId,
@@ -38,7 +39,6 @@
     swipeDecks,
   } from "$lib/stores";
   import { requestSwitch } from "$lib/dock";
-  import { sameId } from "$lib/ids";
   import { pictureUrl } from "$lib/native/api";
   import {
     dealOrder,
@@ -77,12 +77,11 @@
   export let onRevert: (t: BacklogTask, kind: "join" | "like") => Promise<void>;
 
   $: uid = $currentUser?.id;
-  function participating(t: BacklogTask): boolean {
-    return t.people.some((p) => sameId(p.id, uid));
-  }
-  function appreciating(t: BacklogTask): boolean {
-    return t.appreciatedBy.some((id) => sameId(id, uid));
-  }
+  // Reactive, so a card follows a sign-in and the directory's late answer.
+  $: participating = (t: BacklogTask): boolean =>
+    t.people.some((p) => $isMe(p.id, t.sourceId));
+  $: appreciating = (t: BacklogTask): boolean =>
+    t.appreciatedBy.some((id) => $isMe(id, t.sourceId));
 
   // ── The person's deck (one per hub and person, see $lib/deck) ────────────
   $: key = deckKey($holonId, uid);

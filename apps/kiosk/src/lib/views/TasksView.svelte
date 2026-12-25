@@ -30,6 +30,7 @@
   import { nameFor } from "$lib/names";
   import type { TaskSort } from "$lib/data";
   import { isLoggedIn, loginOpen, currentUser } from "$lib/auth";
+  import { isMe } from "$lib/me";
   import { getHolosphere, getWriter } from "$lib/holosphere";
   import { pictureUrl } from "$lib/native/api";
   import { hideImg } from "$lib/components/Avatars.svelte";
@@ -51,7 +52,6 @@
     type BacklogTask,
     holoSeed,
   } from "$lib/data";
-  import { sameId } from "$lib/ids";
   import { refreshQuestMessages } from "$lib/membership";
   import {
     createTask,
@@ -153,10 +153,9 @@
   }
 
   // Does the logged-in user currently appreciate this task?
-  $: appreciatorId = $currentUser?.id;
-  function amAppreciating(task: BacklogTask): boolean {
-    return task.appreciatedBy.some((id) => sameId(id, appreciatorId));
-  }
+  // Reactive, so a card follows a sign-in and the directory's late answer.
+  $: amAppreciating = (task: BacklogTask): boolean =>
+    task.appreciatedBy.some((id) => $isMe(id, task.sourceId));
 
   // Appreciating is exclusive of participating (core's participate-XOR-appreciate
   // invariant), so turning it on while you're a participant silently drops you
@@ -164,7 +163,7 @@
   function wouldDropParticipation(task: BacklogTask): boolean {
     return (
       !amAppreciating(task) &&
-      task.people.some((p) => sameId(p.id, appreciatorId))
+      task.people.some((p) => $isMe(p.id, task.sourceId))
     );
   }
 

@@ -38,6 +38,7 @@
   import { selectionCardUrl } from "$lib/cardlink";
   import { requestSwitch, segmentFor } from "$lib/dock";
   import { isLoggedIn, currentUser, loginOpen, borrowActor } from "$lib/auth";
+  import { isMe } from "$lib/me";
   import { getWriter, getLibraryDb, getHolosphere } from "$lib/holosphere";
   import { HIDDEN_LENS, buildHiddenEntry } from "@holons/core/hidden";
   import { getFederationSnapshot } from "@holons/core/federation";
@@ -319,14 +320,15 @@
   // The details drawer: schedule, kind, cadence, category, location.
   let detailsOpen = false;
 
+  // The holon the card lives in, when it is not this one.
+  $: ownerHolon =
+    quest && sourceRef(quest, String(quest.id ?? quest.title))?.holon;
+
   // Whether the logged-in user is already a participant of this quest.
   $: amParticipant =
     quest != null &&
-    $currentUser != null &&
     Array.isArray(quest.participants) &&
-    quest.participants.some(
-      (p: any) => String(p?.id) === String($currentUser?.id),
-    );
+    quest.participants.some((p: any) => $isMe(p?.id, ownerHolon));
 
   // Participants as display people (id + friendly name) for the chips below.
   $: people = toPeople(quest?.participants);
@@ -340,11 +342,8 @@
     : 0;
   $: amAppreciating =
     quest != null &&
-    $currentUser != null &&
     Array.isArray(quest.appreciation) &&
-    quest.appreciation.some(
-      (a: any) => String(a?.id) === String($currentUser?.id),
-    );
+    quest.appreciation.some((a: any) => $isMe(a?.id, ownerHolon));
 
   let editing = false;
   let saving = false;
