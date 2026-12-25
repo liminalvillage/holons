@@ -7,7 +7,7 @@
     import type { HoloSphere } from "holosphere";
     import { nameMap, resolvedName, resolvedInitials } from '$lib/stores/nameResolver';
     import DisplayName from './shared/DisplayName.svelte';
-    import { removeParticipant as coreRemoveParticipant, toggleParticipant as coreToggleParticipant } from '@holons/core/tasks';
+    import { leaveCard, takesPart, toggleJoin } from '@holons/core/tasks';
     import { refreshQuestMessages } from '../utils/refreshQuestMessages';
     // Allow either quest or role to be passed
     export let quest: any = undefined;
@@ -170,7 +170,7 @@
     async function removeParticipant(participantId: string) {
         const target = (quest || role) as any;
         const base = { ...target, participants: target.participants || [] };
-        const updated = coreRemoveParticipant(base, participantId);
+        const { quest: updated } = await leaveCard(holosphere, holonId, base, { id: participantId });
         if (quest) quest.participants = updated.participants;
         if (role) role.participants = updated.participants;
         item.participants = updated.participants;
@@ -182,18 +182,22 @@
         const base = { ...target, participants: target.participants || [] };
         const u = userStore[userId];
         // If user isn't in the store and isn't already a participant, nothing to add.
-        if (!u && !base.participants.some((p: any) => String(p.id) === String(userId))) {
+        if (!u && !(await takesPart(holosphere, holonId, base, userId))) {
             showDropdown = false;
             return;
         }
         const candidate = u
             ? { id: userId, first_name: u.first_name, last_name: u.last_name, username: u.username }
             : { id: userId };
-        const updated = coreToggleParticipant(base, candidate);
+        const { quest: updated } = await toggleJoin(holosphere, holonId, base, candidate);
         if (quest) quest.participants = updated.participants;
         if (role) role.participants = updated.participants;
         item.participants = updated.participants;
-        await updateItem({ participants: updated.participants });
+        // A doer is not also a thanker: joining may have cleared their thanks.
+        await updateItem({
+            participants: updated.participants,
+            ...(itemType === 'quests' ? { appreciation: updated.appreciation } : {}),
+        });
 
         // Core mirrored the change into the member's personal holon with the
         // write; the quest's Telegram messages re-render (core names the

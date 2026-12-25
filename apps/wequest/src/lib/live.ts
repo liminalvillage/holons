@@ -68,6 +68,7 @@ import {
   classifyMarketItem,
   createMarketItem,
   deleteTaskWithCascade,
+  toggleJoin,
 } from "@holons/core/tasks";
 import { REAEventStore } from "@holons/core/rea";
 import { sourceRef } from "@holons/core/holosphere";
@@ -948,25 +949,16 @@ export async function toggleGroupBuyParticipation(item: any): Promise<void> {
   const ref = sourceRef(item, String(item.id));
   const owner = ref?.holon ?? get(holonId);
   const key = ref?.key ?? String(item.id);
-  const me = initiator();
-  const already = (item.participants ?? []).some(
-    (p: any) => String(p?.id) === me.id,
-  );
-  const participants = already
-    ? (item.participants ?? []).filter((p: any) => String(p?.id) !== me.id)
-    : [...(item.participants ?? []), { id: me.id, username: me.username }];
-  const { _hologram, _federation, ...record } = item;
+  const { quest, on } = await toggleJoin(hs, owner, item, initiator());
+  const { _hologram, _federation, ...record } = quest as any;
   try {
     await putAs(hs, owner, NEED_RECORD_LENS, {
       ...record,
       id: key,
-      participants,
     });
-    selectedNeed.set({ ...item, participants });
+    selectedNeed.set(quest);
     flash(
-      already
-        ? "You left the group buy."
-        : "You're in — one order, split at cost.",
+      on ? "You're in — one order, split at cost." : "You left the group buy.",
     );
   } catch {
     flash("Could not update the group buy.");
@@ -1620,16 +1612,10 @@ export async function toggleRunParticipation(run: any): Promise<void> {
   const holon = get(holonId);
   if (!holon || !run) return;
   const hs = await getHolosphere();
-  const me = initiator();
-  const already = (run.participants ?? []).some(
-    (p: any) => String(p?.id) === me.id,
-  );
-  const participants = already
-    ? (run.participants ?? []).filter((p: any) => String(p?.id) !== me.id)
-    : [...(run.participants ?? []), { id: me.id, username: me.username }];
+  const { quest, on } = await toggleJoin(hs, holon, run, initiator());
   try {
-    await putAs(hs, holon, "quests", { ...run, participants });
-    flash(already ? "You left the run." : "You're in — the carrier sees you.");
+    await putAs(hs, holon, "quests", quest);
+    flash(on ? "You're in — the carrier sees you." : "You left the run.");
   } catch {
     flash("Could not update the run.");
   }
@@ -1657,16 +1643,10 @@ export async function voteOnProposal(proposal: any): Promise<void> {
   const holon = get(holonId);
   if (!holon || !proposal) return;
   const hs = await getHolosphere();
-  const me = initiator();
-  const already = (proposal.participants ?? []).some(
-    (p: any) => String(p?.id) === me.id,
-  );
-  const participants = already
-    ? (proposal.participants ?? []).filter((p: any) => String(p?.id) !== me.id)
-    : [...(proposal.participants ?? []), { id: me.id, username: me.username }];
+  const { quest, on } = await toggleJoin(hs, holon, proposal, initiator());
   try {
-    await putAs(hs, holon, "quests", { ...proposal, participants });
-    flash(already ? "Vote withdrawn." : "Vote cast.");
+    await putAs(hs, holon, "quests", quest);
+    flash(on ? "Vote cast." : "Vote withdrawn.");
   } catch {
     flash("Voting is closed to you on this holon.");
   }

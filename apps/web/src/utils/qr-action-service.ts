@@ -1,7 +1,7 @@
 import type { HoloSphere } from "holosphere";
 // @ts-ignore — registry is exported from holosphere ESM but missing from type declarations
 import { registry } from "holosphere";
-import { addParticipant as addTaskParticipant } from "@holons/core/tasks";
+import { joinCard } from "@holons/core/tasks";
 import {
   clearParticipants as clearRoleParticipants,
   setPermanent as setRoleHolder,
@@ -581,7 +581,9 @@ export class QRActionService {
         );
         if (existing && existing.title) {
           await this.saveUserRecord(params, user);
-          const updated = addTaskParticipant(
+          const { quest: updated } = await joinCard(
+            this.holosphere,
+            params.holonID,
             existing,
             this.participantFor(user),
           );
@@ -728,7 +730,9 @@ export class QRActionService {
         );
         if (existing && existing.title) {
           await this.saveUserRecord(params, user);
-          const updated = addTaskParticipant(
+          const { quest: updated } = await joinCard(
+            this.holosphere,
+            params.holonID,
             existing,
             this.participantFor(user),
           );

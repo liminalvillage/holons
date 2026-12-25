@@ -14,7 +14,8 @@
     import ProposalVote from './governance/ProposalVote.svelte';
     import TaskChat from './TaskChat.svelte';
     import { formatDate } from "../utils/date";
-    import { get } from "svelte/store";
+    import { get, readable } from "svelte/store";
+    import { idsOfPerson, personDirectory } from "@holons/core/users";
     import { resolveMediaServers, uploadBlob } from "@holons/core/media";
     import { pictureUrl } from "$lib/native/api";
     import { signerFromSecretKey } from "@holons/core/holosphere";
@@ -334,13 +335,14 @@
             lastName: user.last_name,
             username: user.username,
         };
-        let updatedQuest: any = coreToggleParticipant(base, newParticipant);
+        const ids = idsOfPerson($people, user.id);
+        let updatedQuest: any = coreToggleParticipant(base, newParticipant, ids);
 
         // Dropping a participant also drops their time-tracking entry (a UI
         // concern not owned by core).
         if (isSelected) {
             const newTime = { ...(quest.timeTracking || {}) };
-            if (newTime[user.id] != null) delete newTime[user.id];
+            for (const id of ids) delete newTime[id];
             updatedQuest = { ...updatedQuest, timeTracking: newTime };
         }
 
@@ -382,13 +384,13 @@
     // Hosts of an event: when any is named they get the credit for it;
     // otherwise every participant does (core's creditedMembers).
     $: isEvent = isEventQuest(quest);
-    $: hostIds = new Set(hostsOf(quest).map((h: any) => String(h.id)));
+    $: hostIds = new Set(hostsOf(quest).flatMap((h: any) => idsOfPerson($people, h.id)));
 
     function toggleUserHost(user: User) {
         const host: any = { id: user.id };
         if (user.username) host.username = user.username;
         if (user.first_name) host.first_name = user.first_name;
-        const updatedQuest: any = coreToggleHost(quest, host);
+        const updatedQuest: any = coreToggleHost(quest, host, idsOfPerson($people, user.id));
         const previousQuest = quest;
         quest = updatedQuest;
         dispatch("updated", { questId, quest: updatedQuest });
@@ -517,7 +519,10 @@
     // Reactive Set of participant IDs for Svelte template reactivity.
     // Ids can arrive as number (Telegram-native) or string (MCP/web writes), so
     // normalize to string before comparing in the template.
-    $: participantIds = new Set((quest.participants || []).map((p: any) => String(p.id)));
+    // Someone listed by a key they linked counts under their other ids too.
+    $: people = readable<ReadonlyMap<string, string>>(new Map(), (set) =>
+        holosphere && holonId ? personDirectory(holosphere).watch(holonId, set) : undefined);
+    $: participantIds = new Set((quest.participants || []).flatMap((p: any) => idsOfPerson($people, p.id)));
 
     // Filter + sort the team list. Selected users float to the top so the
     // current participants are always visible without scrolling; the rest

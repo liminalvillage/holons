@@ -447,6 +447,10 @@
 			...(remote ? { signer: remote } : { privateKey: privateKey ? hexToBytes(privateKey) : null }),
 			...tenantOptions,
 			store: { adapter: 'indexeddb' },
+			// The public directory of who is who (kind 31926): it is how one
+			// person's keys and Telegram id count as one, here as on the kiosk
+			// and the bots.
+			standardWires: { shiftIdentity: {} },
 			// Core registers its append-only logs (fund claims, mints, rights,
 			// votes — kind 1808) itself; entries are signed here with the member's
 			// own derived key (see components/flows/Flows.svelte,

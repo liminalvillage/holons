@@ -13,7 +13,7 @@
 	import { nameMap, resolvedName } from '$lib/stores/nameResolver';
 	import DisplayName from './shared/DisplayName.svelte';
 	import { getColorFromCategory } from '@holons/core/categories';
-	import { toggleParticipant as coreToggleParticipant } from '@holons/core/tasks';
+	import { toggleJoin } from '@holons/core/tasks';
 	import { refreshQuestMessages } from '../utils/refreshQuestMessages';
 
 	let holosphere = getContext("holosphere") as HoloSphere;
@@ -213,10 +213,10 @@
 			participants: quest.participants || [],
 			appreciation: quest.appreciation || [],
 		};
-		const updated = coreToggleParticipant(base, candidate);
+		const { quest: updated } = await toggleJoin(holosphere, holonID, base, candidate);
 
 		quest.participants = updated.participants;
-		quest.appreciation = base.appreciation;
+		quest.appreciation = updated.appreciation;
 
 		await holosphere.put(holonID, "quests", quest);
 

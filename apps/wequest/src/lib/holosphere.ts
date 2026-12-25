@@ -64,6 +64,9 @@ export function getHolosphere(): Promise<HoloSphere> {
           (import.meta.env.VITE_HOLOSPHERE_PROJECTIONS as string | undefined),
         cellToLatLng,
       }),
+      // The public directory of who is who (kind 31926): it is how one
+      // person's keys and chat id count as one, here as on every surface.
+      standardWires: { shiftIdentity: {} },
       awaitReady: true,
     });
     // Dev-only console/smoke-test hook.

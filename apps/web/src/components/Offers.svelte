@@ -32,6 +32,7 @@
   import { loadFilters, saveFilters } from "$lib/util/persistedFilters";
   import { notifyWriteDenied } from "$lib/stores/writeNotifications";
   import { getSelfInitiator, mergeSelfIntoUsers } from "$lib/util/usersWithSelf";
+  import { joinCard, leaveCard, type Quest } from "@holons/core/tasks";
   import { getFederationSnapshot, readSettingsHex } from "$lib/holosphere/publish";
     import {
     acceptMatch,
@@ -717,15 +718,16 @@
   async function setParticipation(item: Record<string, unknown>, user: { id: string | number; first_name?: string; last_name?: string; username?: string }, join: boolean) {
     const id = holonID;
     if (!id) return;
-    const list = (Array.isArray(item.participants) ? item.participants : []) as { id: string | number }[];
-    const has = list.some((p) => String(p.id) === String(user.id));
-    if (join === has) return;
-    const participants = join
-      ? [...list, { id: user.id, firstName: user.first_name, lastName: user.last_name, username: user.username }]
-      : list.filter((p) => String(p.id) !== String(user.id));
+    const { quest, changed } = await (join ? joinCard : leaveCard)(holosphere, id, item as unknown as Quest, {
+      id: user.id,
+      firstName: user.first_name,
+      lastName: user.last_name,
+      username: user.username,
+    });
+    if (!changed) return;
     try {
-      await holosphere.put(id, "quests", { ...item, participants });
-      if (openNeed && openNeed.need.id === item.id) openNeed = { ...openNeed, raw: { ...item, participants } };
+      await holosphere.put(id, "quests", quest);
+      if (openNeed && openNeed.need.id === item.id) openNeed = { ...openNeed, raw: quest };
     } catch (err) {
       fail(err, "Couldn't update.");
     }
