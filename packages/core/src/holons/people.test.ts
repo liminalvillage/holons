@@ -229,8 +229,9 @@ describe('holonPeople', () => {
 });
 
 describe('loadHolonMembers', () => {
-	const host = (users: unknown[], attested: Array<{ key: string; id: string }> = []) => ({
+	const host = (users: unknown[], attested: Array<{ key: string; id: string }> = [], settings: unknown = { identityProviders: ['f'.repeat(64)] }) => ({
 		getAll: vi.fn(async () => users),
+		get: vi.fn(async () => settings),
 		getAllGlobal: vi.fn(async () =>
 			attested.map(({ key, id }) => ({
 				id: `prov|telegram:${id}`, provider: 'f'.repeat(64), identifier: `telegram:${id}`, platform: 'telegram', platformId: id, pubkeys: [key], createdAt: 1, eventId: 'e',
@@ -248,6 +249,11 @@ describe('loadHolonMembers', () => {
 	it('keeps a key whose person the roster does not list, and one nobody linked', async () => {
 		const users = [{ id: KEY_A, first_name: 'Ada' }, { id: KEY_B, first_name: 'Cy' }];
 		expect(await loadHolonMembers(host(users, [{ key: KEY_A, id: '7' }]), '-100')).toEqual(users);
+	});
+
+	it('hides nobody on the word of a provider the holon does not name', async () => {
+		const users = [{ id: KEY_A, first_name: 'Ada K' }, { id: 7, first_name: 'Ada' }];
+		expect(await loadHolonMembers(host(users, [{ key: KEY_A, id: '7' }], {}), '-100')).toEqual(users);
 	});
 
 	it('leaves out records with no id, and lets a failed read reach the caller', async () => {

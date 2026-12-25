@@ -32,6 +32,7 @@
 import { HoloSphere } from 'holosphere';
 import { attachLedger, type LedgerHost } from '../rea/attach.js';
 import { attachRosterMirror, type RosterMirrorHost } from '../tasks/roster-mirror.js';
+import { attachOnePerson, type OnePersonHost } from '../tasks/one-person.js';
 import { attachRegistry, type RegistryHost } from './registry.js';
 import { attachGroupState, type GroupStateHost } from '../holons/attach.js';
 import { createWireRegistry } from 'holosphere/store';
@@ -369,5 +370,7 @@ export function createHoloSphere(
   if (rosterMirror !== false) attachRosterMirror(instance as unknown as RosterMirrorHost);
   if (registry !== false) attachRegistry(instance as unknown as RegistryHost);
   if (groupState !== false) attachGroupState(instance as unknown as GroupStateHost);
+  // Outermost: the hooks above see a card as it is stored, each person once.
+  attachOnePerson(instance as unknown as OnePersonHost);
   return awaitReady ? instance.ready().then(() => instance) : instance;
 }

@@ -16,6 +16,9 @@
 import type { Quest, QuestParticipant } from '../tasks/types.js';
 import {
   addParticipant,
+  hasAppreciation,
+  hasParticipant,
+  removeAppreciation,
   removeParticipant,
 } from '../tasks/participants.js';
 import { applyTaskCompletion } from '../tasks/completion.js';
@@ -24,6 +27,7 @@ import { isEventQuest } from '../tasks/kind.js';
 import { sourceRef } from '../holosphere/provenance.js';
 import { toLocalDateField, toLocalTimeField } from '../datetime/index.js';
 import { userName } from '../identity/index.js';
+import { isOneOf, personDirectory, type PersonDirectoryHost, type PersonIds } from '../users/person.js';
 const personLabel = (p: Parameters<typeof userName>[0]) => userName(p, { at: true });
 import type { HolonLike, ResolvedAction } from './resolve.js';
 
@@ -32,7 +36,11 @@ export type ChangeKind = 'create' | 'update' | 'participants' | 'hosts' | 'compl
 export interface ParticipantOp {
   mode: 'add' | 'remove';
   user: QuestParticipant;
+  /** Every id the person goes by in the card's holon, when more than their own. */
+  ids?: readonly string[];
 }
+
+const idsOf = (o: ParticipantOp): PersonIds => o.ids ?? o.user.id ?? [];
 
 export type PrivacyVerb = 'lock' | 'unlock' | 'share' | 'unshare';
 
@@ -91,8 +99,11 @@ const changeId = (): string => `chg-${Date.now().toString(36)}-${(seq++).toStrin
 const participants = (q: Quest | null | undefined): QuestParticipant[] =>
   Array.isArray(q?.participants) ? q!.participants : [];
 
-const hasParticipant = (q: Quest, id: unknown): boolean =>
-  participants(q).some((p) => p?.id != null && String(p.id) === String(id));
+/** Join as every surface does: a doer is not also a thanker (`tasks/participants.ts`). */
+function join(q: Quest, o: ParticipantOp): Quest {
+  const next = addParticipant(q, o.user, idsOf(o));
+  return hasAppreciation(next, idsOf(o)) ? removeAppreciation(next, idsOf(o)) : next;
+}
 
 /** The record an op yields from a base record. Shared by preview and apply. */
 export function applyOp(base: Quest | null, op: ChangeOp): Quest {
@@ -104,14 +115,14 @@ export function applyOp(base: Quest | null, op: ChangeOp): Quest {
     case 'participants': {
       let q = base as Quest;
       for (const o of op.ops) {
-        q = o.mode === 'add' ? addParticipant(q, o.user) : removeParticipant(q, o.user.id ?? '');
+        q = o.mode === 'add' ? join(q, o) : removeParticipant(q, idsOf(o));
       }
       return q;
     }
     case 'hosts': {
       let q = base as Quest;
       for (const o of op.ops) {
-        q = o.mode === 'add' ? addHost(q, o.user) : removeHost(q, o.user.id ?? '');
+        q = o.mode === 'add' ? addHost(q, o.user, idsOf(o)) : removeHost(q, idsOf(o));
       }
       return q;
     }
@@ -218,11 +229,34 @@ function withPreview(c: StagedChange): StagedChange {
 
 export type StageOutcome = { change: StagedChange } | { error: string };
 
+/** Where the record an action changes lives: its owner, for a federated one. */
+function targetOf(quest: Quest, holon: string): { holon: string; key: string } {
+  const localId = String(quest.id ?? '');
+  const ref = sourceRef(quest, localId);
+  return { holon: ref?.holon ?? holon, key: ref?.key ?? localId };
+}
+
+/**
+ * {@link stageAction} on a live holon, which is what a surface calls: a card
+ * may list the person the action names by another id of theirs, so the identity
+ * directory of the card's holon is asked first.
+ */
+export async function stageOnHolon(
+  host: PersonDirectoryHost,
+  resolved: ResolvedAction,
+  warnings: string[] = [],
+): Promise<StageOutcome> {
+  if (!('user' in resolved) || resolved.user.id == null) return stageAction(resolved, warnings);
+  const { holon } = targetOf(resolved.quest, resolved.holon);
+  return stageAction(resolved, warnings, await personDirectory(host).idsOf(holon, resolved.user.id));
+}
+
 /**
  * Stage a resolved action against the record as the user currently sees it
- * (already projected through earlier staged changes).
+ * (already projected through earlier staged changes). `ids` are all the ids
+ * the person it names goes by; left out, they are known by the one given.
  */
-export function stageAction(resolved: ResolvedAction, warnings: string[] = []): StageOutcome {
+export function stageAction(resolved: ResolvedAction, warnings: string[] = [], ids?: readonly string[]): StageOutcome {
   const base = {
     id: changeId(),
     lens: 'quests',
@@ -249,9 +283,9 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = []): 
 
   const quest = resolved.quest;
   const localId = String(quest.id ?? '');
-  const ref = sourceRef(quest, localId);
-  const holon = ref?.holon ?? resolved.holon;
-  const key = ref?.key ?? localId;
+  const { holon, key } = targetOf(quest, resolved.holon);
+  // Kept on the change: it is applied later, to a record read anew.
+  const also = ids && ids.length > 1 ? { ids } : {};
   const common = { ...base, holon, key, localId, title: quest.title, before: quest, after: quest };
 
   switch (resolved.name) {
@@ -270,7 +304,7 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = []): 
     case 'task_add_participant':
     case 'task_remove_participant':
     case 'task_toggle_participant': {
-      const has = hasParticipant(quest, resolved.user.id);
+      const has = hasParticipant(quest, ids ?? resolved.user.id ?? []);
       const mode: ParticipantOp['mode'] =
         resolved.name === 'task_add_participant'
           ? 'add'
@@ -290,7 +324,7 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = []): 
           ...common,
           action: resolved.name,
           kind: 'participants',
-          op: { type: 'participants', ops: [{ mode, user: resolved.user }] },
+          op: { type: 'participants', ops: [{ mode, user: resolved.user, ...also }] },
         }),
       };
     }
@@ -299,7 +333,7 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = []): 
       if (!isEventQuest(quest)) {
         return { error: `"${quest.title}" is not a calendar event — only events have hosts.` };
       }
-      const has = isHost(quest, resolved.user.id ?? '');
+      const has = isHost(quest, ids ?? resolved.user.id ?? []);
       const mode: ParticipantOp['mode'] = resolved.name === 'task_add_host' ? 'add' : 'remove';
       if (mode === 'add' && has) return { error: `${personLabel(resolved.user)} already hosts "${quest.title}".` };
       if (mode === 'remove' && !has) return { error: `${personLabel(resolved.user)} does not host "${quest.title}".` };
@@ -308,7 +342,7 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = []): 
           ...common,
           action: resolved.name,
           kind: 'hosts',
-          op: { type: 'hosts', ops: [{ mode, user: resolved.user }] },
+          op: { type: 'hosts', ops: [{ mode, user: resolved.user, ...also }] },
         }),
       };
     }
@@ -344,7 +378,7 @@ const sameTarget = (a: StagedChange, b: StagedChange): boolean =>
 function mergeParticipantOps(existing: ParticipantOp[], incoming: ParticipantOp[]): ParticipantOp[] {
   const ops = [...existing];
   for (const o of incoming) {
-    const idx = ops.findIndex((e) => String(e.user.id) === String(o.user.id));
+    const idx = ops.findIndex((e) => isOneOf(e.user.id, idsOf(o)));
     if (idx < 0) {
       ops.push(o);
     } else if (ops[idx].mode === o.mode) {

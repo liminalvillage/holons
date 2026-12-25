@@ -1,11 +1,16 @@
 // Pure helpers for task `participants` and `appreciation` arrays.
 // Returned tasks are new objects; inputs are not mutated.
+//
+// Someone can be on a card under any id they go by: their Telegram id, or a
+// key they signed in with. Where a helper takes `ids`, pass them all and the
+// person is found whichever one lists them; one id alone is looked for as it
+// is. `take-part.ts` looks the ids up and is what a surface calls.
 
+import { isOneOf, type PersonIds } from '../users/person.js';
 import type { Quest, QuestParticipant } from './types.js';
 
-function sameId(a: QuestParticipant | undefined, b: string | number): boolean {
-  if (!a || a.id == null) return false;
-  return String(a.id) === String(b);
+function sameId(a: QuestParticipant | undefined, ids: PersonIds): boolean {
+  return isOneOf(a?.id, ids);
 }
 
 /**
@@ -27,15 +32,15 @@ function listOf(value: unknown): QuestParticipant[] {
   return [];
 }
 
-export function addParticipant(task: Quest, user: QuestParticipant): Quest {
+export function addParticipant(task: Quest, user: QuestParticipant, ids: PersonIds = user.id ?? []): Quest {
   const participants = listOf(task.participants);
-  if (user.id != null && participants.some((p) => sameId(p, user.id!))) {
+  if (participants.some((p) => sameId(p, ids))) {
     return { ...task, participants };
   }
   return { ...task, participants: [...participants, user] };
 }
 
-export function removeParticipant(task: Quest, userId: string | number): Quest {
+export function removeParticipant(task: Quest, userId: PersonIds): Quest {
   return {
     ...task,
     participants: listOf(task.participants).filter((p) => !sameId(p, userId)),
@@ -48,26 +53,23 @@ export function removeParticipant(task: Quest, userId: string | number): Quest {
  * (appreciator) of a quest, never both — so joining always clears that member's
  * appreciation.
  */
-export function toggleParticipant(task: Quest, user: QuestParticipant): Quest {
+export function toggleParticipant(task: Quest, user: QuestParticipant, ids: PersonIds = user.id ?? []): Quest {
   if (user.id == null) return addParticipant(task, user);
-  const isParticipant = listOf(task.participants).some((p) =>
-    sameId(p, user.id!)
-  );
-  const next = isParticipant
-    ? removeParticipant(task, user.id)
-    : addParticipant(task, user);
-  return removeAppreciation(next, user.id);
+  const next = hasParticipant(task, ids)
+    ? removeParticipant(task, ids)
+    : addParticipant(task, user, ids);
+  return removeAppreciation(next, ids);
 }
 
-export function addAppreciation(task: Quest, user: QuestParticipant): Quest {
+export function addAppreciation(task: Quest, user: QuestParticipant, ids: PersonIds = user.id ?? []): Quest {
   const current = listOf(task.appreciation);
-  if (user.id != null && current.some((p: QuestParticipant) => sameId(p, user.id!))) {
+  if (current.some((p: QuestParticipant) => sameId(p, ids))) {
     return { ...task, appreciation: current };
   }
   return { ...task, appreciation: [...current, user] };
 }
 
-export function removeAppreciation(task: Quest, userId: string | number): Quest {
+export function removeAppreciation(task: Quest, userId: PersonIds): Quest {
   return {
     ...task,
     appreciation: listOf(task.appreciation).filter(
@@ -81,13 +83,12 @@ export function removeAppreciation(task: Quest, userId: string | number): Quest 
  * {@link toggleParticipant}) — appreciating always removes the member from the
  * participants first.
  */
-export function toggleAppreciation(task: Quest, user: QuestParticipant): Quest {
+export function toggleAppreciation(task: Quest, user: QuestParticipant, ids: PersonIds = user.id ?? []): Quest {
   if (user.id == null) return addAppreciation(task, user);
-  const cleared = removeParticipant(task, user.id);
-  const current = listOf(cleared.appreciation);
-  return current.some((p: QuestParticipant) => sameId(p, user.id!))
-    ? removeAppreciation(cleared, user.id)
-    : addAppreciation(cleared, user);
+  const cleared = removeParticipant(task, ids);
+  return hasAppreciation(cleared, ids)
+    ? removeAppreciation(cleared, ids)
+    : addAppreciation(cleared, user, ids);
 }
 
 /**
@@ -118,8 +119,13 @@ export function participantsOf(task: Pick<Quest, 'participants'> | null | undefi
 }
 
 /** Does this person take part? By id, however it was written (`7` or `"7"`). */
-export function hasParticipant(task: Pick<Quest, 'participants'> | null | undefined, userId: string | number): boolean {
+export function hasParticipant(task: Pick<Quest, 'participants'> | null | undefined, userId: PersonIds): boolean {
   return participantsOf(task).some((p) => sameId(p, userId));
+}
+
+/** Is this person among those who appreciate the quest? */
+export function hasAppreciation(task: Pick<Quest, 'appreciation'> | null | undefined, userId: PersonIds): boolean {
+  return listOf(task?.appreciation).some((p) => sameId(p, userId));
 }
 
 /**

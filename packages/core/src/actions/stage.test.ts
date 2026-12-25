@@ -4,6 +4,7 @@ import type { Quest } from '../tasks/types.js';
 import { localFieldsToStored } from '../datetime/index.js';
 import { resolveAction, type ResolveContext } from './resolve.js';
 import {
+  applyOp,
   describeChange,
   describeChangeset,
   emptyChangeset,
@@ -12,6 +13,7 @@ import {
   projectQuests,
   removeChange,
   stageAction,
+  stageOnHolon,
   type Changeset,
   type StagedChange,
 } from './stage.js';
@@ -108,6 +110,46 @@ describe('stageAction', () => {
     expect(c.after.participants).toEqual([actor]);
     expect(describeChange(c)).toBe('Complete "Wash the van" (credits Roberto)');
     expect(c.diff.map((d) => d.field)).toEqual(['participants', 'status']);
+  });
+});
+
+describe('stageOnHolon — a card that lists someone by another id of theirs', () => {
+  const KEY = 'a'.repeat(64);
+  const PROVIDER = 'f'.repeat(64);
+  const host = {
+    getAllGlobal: async () => [{ provider: PROVIDER, identifier: 'telegram:3', pubkeys: [KEY], createdAt: 1, eventId: 'e' }],
+    get: async (holon: string, lens: string) => (lens === 'settings' && holon === 'owner' ? { identityProviders: [PROVIDER] } : null),
+  };
+  const picnic = { ...foreign, participants: [{ id: KEY }] } as Quest;
+  const say = async (name: string, quests: Quest[]) => {
+    const r = resolveAction({ name, input: { taskRef: 'picnic' } }, ctx('the picnic', quests));
+    if (r.kind !== 'ok') throw new Error(r.kind);
+    return stageOnHolon(host, r.resolved);
+  };
+
+  it('takes them off, by the word of the holon the card lives in', async () => {
+    const out = await say('task_remove_participant', [picnic]);
+    expect('change' in out && out.change.after.participants).toEqual([]);
+    // Applied later, to the record as it is then.
+    expect('change' in out && applyOp({ ...picnic, participants: [{ id: '1' }, { id: KEY }] }, out.change.op).participants).toEqual([{ id: '1' }]);
+    const turned = await say('task_toggle_participant', [picnic]);
+    expect('change' in turned && turned.change.op).toMatchObject({ ops: [{ mode: 'remove', user: actor }] });
+  });
+
+  it('does not add them again', async () => {
+    expect(await say('task_add_participant', [picnic])).toEqual({ error: 'Roberto already takes part in "Partner picnic".' });
+  });
+
+  it('knows a host too', async () => {
+    const event = { ...picnic, type: 'event', hosts: [{ id: KEY }] } as Quest;
+    expect(await say('task_add_host', [event])).toEqual({ error: 'Roberto already hosts "Partner picnic".' });
+    const out = await say('task_remove_host', [event]);
+    expect('change' in out && out.change.after.hosts).toEqual([]);
+  });
+
+  it('takes back their thanks when they join, as every surface does', async () => {
+    const out = await say('task_add_participant', [{ ...picnic, participants: [], appreciation: [{ id: KEY }, { id: '1' }] }]);
+    expect('change' in out && out.change.after).toMatchObject({ participants: [actor], appreciation: [{ id: '1' }] });
   });
 });
 

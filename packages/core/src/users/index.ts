@@ -54,3 +54,13 @@ export {
   type ProofEventLike,
   type LinkedKeysResolverOptions,
 } from './keys.js';
+
+export {
+  personDirectory,
+  idsOfPerson,
+  isOneOf,
+  peopleByKey,
+  type PersonDirectory,
+  type PersonDirectoryHost,
+  type PersonIds,
+} from './person.js';

@@ -12,7 +12,9 @@
 //   - Telegram message editing, reminder cancellation, federation propagation.
 
 import type { Quest } from './types.js';
+import { isOneOf, type PersonIds } from '../users/person.js';
 import { isHost } from './hosts.js';
+import { hasParticipant } from './participants.js';
 import {
   isOccurrenceCompleted,
   isRecurring,
@@ -31,13 +33,13 @@ export type CompleteTaskResult =
   | { ok: true; task: Quest; releasedHolograms: unknown[] }
   | { ok: false; reason: 'already-completed' | 'stopped' | 'forbidden' };
 
-function isParticipant(task: Quest, userId: string | number): boolean {
-  return task.participants.some((p) => p?.id != null && String(p.id) === String(userId));
-}
-
-function isInitiator(task: Quest, userId: string | number): boolean {
-  const id = task.initiator?.id;
-  return id != null && String(id) === String(userId);
+/**
+ * May this person complete the card: they started it, host it or take part.
+ * By one id, or by every id they go by (`mayCompleteCard` looks them up). An
+ * ambassador of the holon may too; that is the caller's to ask.
+ */
+export function mayComplete(task: Quest, completer: PersonIds): boolean {
+  return isOneOf(task.initiator?.id, completer) || isHost(task, completer) || hasParticipant(task, completer);
 }
 
 export function applyTaskCompletion(
@@ -48,11 +50,7 @@ export function applyTaskCompletion(
   if (task.status === 'completed') return { ok: false, reason: 'already-completed' };
   if (task.status === 'stopped') return { ok: false, reason: 'stopped' };
 
-  const allowed = options.isAmbassador === true
-    || isInitiator(task, completerId)
-    || isHost(task, completerId)
-    || isParticipant(task, completerId);
-  if (!allowed) return { ok: false, reason: 'forbidden' };
+  if (options.isAmbassador !== true && !mayComplete(task, completerId)) return { ok: false, reason: 'forbidden' };
 
   const releasedHolograms = (task as any).activeHolograms ?? [];
   const updated: Quest = {
@@ -89,11 +87,7 @@ export function applyOccurrenceCompletion(
   if (isOccurrenceCompleted(task, occurrence)) {
     return { ok: false, reason: 'already-completed' };
   }
-  const allowed = options.isAmbassador === true
-    || isInitiator(task, completerId)
-    || isHost(task, completerId)
-    || isParticipant(task, completerId);
-  if (!allowed) return { ok: false, reason: 'forbidden' };
+  if (options.isAmbassador !== true && !mayComplete(task, completerId)) return { ok: false, reason: 'forbidden' };
 
   const updated: Quest = {
     ...task,

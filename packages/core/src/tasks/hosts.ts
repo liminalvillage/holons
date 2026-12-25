@@ -9,12 +9,9 @@
 // Core owns the rule; UIs edit the list with the helpers below and never
 // decide for themselves who gets the credit.
 
+import { isOneOf, type PersonIds } from '../users/person.js';
 import { isEventQuest } from './kind.js';
 import type { Quest, QuestParticipant } from './types.js';
-
-function sameId(a: unknown, b: unknown): boolean {
-  return a != null && b != null && String(a) !== '' && String(a) === String(b);
-}
 
 /** The stored list, tolerating a missing field or a JSON string off the wire. */
 function stored(value: unknown): QuestParticipant[] {
@@ -32,7 +29,7 @@ function stored(value: unknown): QuestParticipant[] {
     if (!raw || typeof raw !== 'object') continue;
     const host = raw as QuestParticipant;
     if (host.id == null || String(host.id) === '') continue;
-    if (out.some((h) => sameId(h.id, host.id))) continue;
+    if (out.some((h) => isOneOf(h.id, host.id!))) continue;
     out.push(host);
   }
   return out;
@@ -47,23 +44,24 @@ export function hostsOf(quest: Quest | null | undefined): QuestParticipant[] {
   return stored(quest.hosts);
 }
 
-export function isHost(quest: Quest | null | undefined, userId: string | number): boolean {
-  return hostsOf(quest).some((h) => sameId(h.id, userId));
+/** Does this person host the event? By one id, or by every id they go by. */
+export function isHost(quest: Quest | null | undefined, userId: PersonIds): boolean {
+  return hostsOf(quest).some((h) => isOneOf(h.id, userId));
 }
 
-export function addHost(quest: Quest, user: QuestParticipant): Quest {
+export function addHost(quest: Quest, user: QuestParticipant, ids: PersonIds = user.id ?? []): Quest {
   const hosts = stored(quest.hosts);
-  if (user.id == null || hosts.some((h) => sameId(h.id, user.id))) return { ...quest, hosts };
+  if (user.id == null || hosts.some((h) => isOneOf(h.id, ids))) return { ...quest, hosts };
   return { ...quest, hosts: [...hosts, user] };
 }
 
-export function removeHost(quest: Quest, userId: string | number): Quest {
-  return { ...quest, hosts: stored(quest.hosts).filter((h) => !sameId(h.id, userId)) };
+export function removeHost(quest: Quest, userId: PersonIds): Quest {
+  return { ...quest, hosts: stored(quest.hosts).filter((h) => !isOneOf(h.id, userId)) };
 }
 
-export function toggleHost(quest: Quest, user: QuestParticipant): Quest {
+export function toggleHost(quest: Quest, user: QuestParticipant, ids: PersonIds = user.id ?? []): Quest {
   if (user.id == null) return quest;
-  return stored(quest.hosts).some((h) => sameId(h.id, user.id)) ? removeHost(quest, user.id) : addHost(quest, user);
+  return stored(quest.hosts).some((h) => isOneOf(h.id, ids)) ? removeHost(quest, ids) : addHost(quest, user, ids);
 }
 
 /**

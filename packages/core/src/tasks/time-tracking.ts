@@ -12,6 +12,7 @@
 //   they started the quest or appreciated it;
 // - a completed quest is closed to time logging.
 
+import { isOneOf, type PersonIds } from '../users/person.js';
 import type { Quest, QuestParticipant } from './types.js';
 
 export type LogTimeResult =
@@ -23,17 +24,17 @@ export type LogTimeResult =
       logged: number;
     };
 
-const sameId = (a: unknown, b: unknown): boolean => a != null && b != null && String(a) === String(b);
-
 // Quarter-hour steps are exact in binary; arbitrary decimals are not. Keep the
 // stored total free of float dust so "back to zero" really is zero.
 const tidy = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 /**
  * Add (positive `hours`) or remove (negative) time the member logged on the
- * quest. Pure: returns a copy, or why the change is refused.
+ * quest. Pure: returns a copy, or why the change is refused. `ids` are all the
+ * ids the member goes by, so a card listing them by another one is not given a
+ * second entry; the hours go under the id they act with.
  */
-export function logTime(quest: Quest, user: QuestParticipant, hours: number): LogTimeResult {
+export function logTime(quest: Quest, user: QuestParticipant, hours: number, ids: PersonIds = user?.id ?? []): LogTimeResult {
   const key = String(user?.id ?? '');
   const tracking = { ...((quest.timeTracking ?? {}) as Record<string, number>) };
   const logged = Number(tracking[key]) || 0;
@@ -43,7 +44,7 @@ export function logTime(quest: Quest, user: QuestParticipant, hours: number): Lo
   const participants = Array.isArray(quest.participants) ? [...quest.participants] : [];
   if (hours > 0) {
     tracking[key] = tidy(logged + hours);
-    if (!participants.some((p) => sameId(p?.id, key))) participants.push(user);
+    if (!participants.some((p) => isOneOf(p?.id, ids))) participants.push(user);
     return { ok: true, task: { ...quest, timeTracking: tracking, participants }, logged: tracking[key] };
   }
 
@@ -52,10 +53,10 @@ export function logTime(quest: Quest, user: QuestParticipant, hours: number): Lo
   tracking[key] = tidy(logged - amount);
   let nextParticipants = participants;
   const appreciated = Array.isArray(quest.appreciation)
-    ? quest.appreciation.some((u: any) => sameId(u?.id ?? u, key))
+    ? quest.appreciation.some((u: any) => isOneOf(u?.id ?? u, ids))
     : false;
-  if (tracking[key] === 0 && !sameId(quest.initiator?.id, key) && !appreciated) {
-    nextParticipants = participants.filter((p) => !sameId(p?.id, key));
+  if (tracking[key] === 0 && !isOneOf(quest.initiator?.id, ids) && !appreciated) {
+    nextParticipants = participants.filter((p) => !isOneOf(p?.id, ids));
   }
   return {
     ok: true,

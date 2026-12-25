@@ -25,6 +25,7 @@ import { attestationIdentityMap, parseIdentifier, type IdentityAttestation } fro
 import { SHIFT_IDENTITY_LENS, attestationsFrom } from '../shifts/wire.js';
 import { normalizeId } from '../identity/ids.js';
 import { linkedKeysOf } from '../users/keys.js';
+import { personDirectory, type PersonDirectoryHost } from '../users/person.js';
 import { userName, type NameOptions, type NameRecord } from '../identity/index.js';
 import { getFederationSnapshot } from '../federation/snapshot.js';
 
@@ -206,12 +207,14 @@ export async function loadPeopleAcross(hs: PeopleHost, holons: Iterable<string>,
  * under their Telegram id (the bot wrote it) and under a key of theirs (they
  * signed in with it), which offers the same person twice to whoever is
  * picking people. When both are there the key's record is left out; a key
- * whose person the holon does not list stays. The records are returned as
+ * whose person the holon does not list stays, and so does one linked only by
+ * a provider the holon does not name. The records are returned as
  * written, ids and all. A roster that cannot be read throws: "unknown" is
  * not "nobody".
  */
-export async function loadHolonMembers(hs: PeopleHost, holon: string): Promise<Array<Record<string, unknown> & { id: string | number }>> {
-  const [raw, identity] = await Promise.all([hs.getAll(normalizeId(holon), 'users'), loadIdentity(hs)]);
+export async function loadHolonMembers(hs: PeopleHost & PersonDirectoryHost, holon: string): Promise<Array<Record<string, unknown> & { id: string | number }>> {
+  const h = normalizeId(holon);
+  const [raw, identity] = await Promise.all([hs.getAll(h, 'users'), personDirectory(hs).byKey(h)]);
   const members = recordsOf(raw).filter(
     (m): m is Record<string, unknown> & { id: string | number } => !!m && typeof m === 'object' && (m as { id?: unknown }).id != null,
   );
