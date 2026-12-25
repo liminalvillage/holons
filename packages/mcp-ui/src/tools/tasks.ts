@@ -13,9 +13,9 @@ import {
   planTaskCompletion,
   saveTaskToHolon,
   saveTasksToHolon,
-  addAppreciation,
-  removeAppreciation,
-  toggleAppreciation,
+  appreciateCard,
+  unappreciateCard,
+  toggleAppreciate,
   applyTaskWorkPatch,
   assignTask,
   unassignTask,
@@ -33,7 +33,9 @@ import {
   canDeleteTask,
   deleteTaskWithCascade,
   toggleStopper,
-  logTime,
+  logTimeOnCard,
+  mayCompleteCard,
+  type CardChange,
   type QuestFrequency,
   type Quest,
   type QuestParticipant,
@@ -218,20 +220,21 @@ const userSchema = z
   })
   .passthrough();
 
-// Mutate-then-save helper used by add/remove/toggle tools.
-async function mutateAndSave(
+/** Run one of core's card functions on the live card and save what it says. */
+async function changeCard(
   deps: ToolDeps,
   holon: string,
   taskId: string,
-  mutate: (task: Quest) => Quest,
+  user: QuestParticipant,
+  act: typeof appreciateCard,
 ) {
+  if (user.id == null) return fail('No such member in this holon.', { holon, user });
   const hs = await deps.getHoloSphere();
   const existing = await hs.get(holon, 'quests', taskId);
   if (!existing) return fail('Task not found.', { holon, taskId });
-  const updated = mutate(existing as Quest);
-  const saved = await saveTaskToHolon(hs, holon, updated);
-  if (!saved) return fail('Save failed.', { holon, taskId });
-  return ok({ success: true, task: updated });
+  const { quest, changed }: CardChange = await act(hs, holon, existing as Quest, user);
+  if (changed && !(await saveTaskToHolon(hs, holon, quest))) return fail('Save failed.', { holon, taskId });
+  return ok({ success: true, task: quest });
 }
 
 const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : v ? Object.values(v) : []);
@@ -845,7 +848,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
     'task_add_appreciation',
     {
       description:
-        'Add a user to a task\'s appreciation list. Defaults to the configured actor when `user` is omitted. No-op if already present.',
+        'Add a user to a task\'s appreciation list. Defaults to the configured actor when `user` is omitted. No-op if already present. Someone is either a doer or a thanker: a participant who appreciates leaves the participants, and the credit that goes with it.',
       inputSchema: {
         holon: z.string(),
         taskId: z.string(),
@@ -855,9 +858,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
     async (args) => {
       try {
         const user = await resolveParticipant(deps, args.holon, args.user ?? actorAsParticipant(deps.resolveActor()));
-        return await mutateAndSave(deps, args.holon, args.taskId, (t) =>
-          addAppreciation(t, user),
-        );
+        return await changeCard(deps, args.holon, args.taskId, user, appreciateCard);
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -878,10 +879,8 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
     },
     async (args) => {
       try {
-        const userId = args.userId ?? deps.resolveActor().id;
-        return await mutateAndSave(deps, args.holon, args.taskId, (t) =>
-          removeAppreciation(t, userId),
-        );
+        const id = args.userId ?? deps.resolveActor().id;
+        return await changeCard(deps, args.holon, args.taskId, { id }, unappreciateCard);
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -903,9 +902,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
     async (args) => {
       try {
         const user = await resolveParticipant(deps, args.holon, args.user ?? actorAsParticipant(deps.resolveActor()));
-        return await mutateAndSave(deps, args.holon, args.taskId, (t) =>
-          toggleAppreciation(t, user),
-        );
+        return await changeCard(deps, args.holon, args.taskId, user, toggleAppreciate);
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -952,13 +949,16 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         if (!existing) {
           return fail('Task not found.', { holon: args.holon, taskId });
         }
+        // Who may is core's rule, asked for every id they go by here.
+        const isAmbassador =
+          args.isAmbassador === true || (await mayCompleteCard(hs, args.holon, existing as Quest, completerId));
         // A recurring task is never closed by doing it once: one occurrence
         // is ticked off and credited, the series stays open (the same rule
         // the kiosk and the dashboard follow).
         if (isRecurring(existing as Quest)) {
           const occurrence = args.occurrence?.trim() || nextOpenOccurrence(existing as Quest, new Date())?.when;
           if (!occurrence) return fail('This recurring task has no occurrence left to complete.', { holon: args.holon, taskId });
-          const ticked = applyOccurrenceCompletion(existing as Quest, occurrence, completerId, { isAmbassador: args.isAmbassador });
+          const ticked = applyOccurrenceCompletion(existing as Quest, occurrence, completerId, { isAmbassador });
           if (!ticked.ok) {
             return fail(`Cannot complete this occurrence: ${ticked.reason}.`, { holon: args.holon, taskId, occurrence, reason: ticked.reason });
           }
@@ -982,9 +982,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
             errors: occOutcome.errors,
           });
         }
-        const result = applyTaskCompletion(existing as Quest, completerId, {
-          isAmbassador: args.isAmbassador,
-        });
+        const result = applyTaskCompletion(existing as Quest, completerId, { isAmbassador });
         if (!result.ok) {
           return fail(`Cannot complete task: ${result.reason}.`, {
             holon: args.holon,
@@ -1112,7 +1110,7 @@ export function registerTasksTools(server: McpServer, deps: ToolDeps): void {
         const hs = await deps.getHoloSphere();
         const found = await findTask(hs, args.holon, args.taskId, args.taskRef);
         if ('error' in found) return fail(found.error, found.extra);
-        const result = logTime(found.task, actorAsParticipant(deps.resolveActor()), args.hours);
+        const result = await logTimeOnCard(hs, args.holon, found.task, actorAsParticipant(deps.resolveActor()), args.hours);
         if (!result.ok) {
           const why =
             result.reason === 'completed'

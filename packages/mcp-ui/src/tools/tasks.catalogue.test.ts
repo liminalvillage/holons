@@ -116,3 +116,49 @@ describe('task tools run through core', () => {
     expect(nf.isError).toBe(true);
   });
 });
+
+describe('someone the card lists by a key they linked', () => {
+  const KEY = 'a'.repeat(64);
+  const PROVIDER = 'f'.repeat(64);
+  const links = [{ provider: PROVIDER, identifier: 'telegram:3', pubkeys: [KEY], createdAt: 1, eventId: 'e' }];
+  /** The actor is Telegram id 3; the card lists them as their key. */
+  const acting = (card: Partial<Quest>) => {
+    const db = {
+      'h/quests': { k1: { id: 'k1', title: 'Clean the kitchen', status: 'ongoing', initiator: { id: '1' }, participants: [], ...card } as Quest },
+      'h/users': { 3: { id: 3, username: 'roberto', first_name: 'Roberto', last_name: '' } },
+      'h/settings': { h: { id: 'h', identityProviders: [PROVIDER] } },
+    };
+    const deps = fakeDeps(db);
+    const { server, tools } = capture();
+    registerTasksTools(server, {
+      ...deps,
+      getHoloSphere: async () => Object.assign(await deps.getHoloSphere(), { getAllGlobal: async () => links }),
+    });
+    return (name: string, args: Record<string, unknown> = {}) => tools.get(name)!.handler({ holon: 'h', taskId: 'k1', ...args });
+  };
+
+  it('leaves, and is not added again', async () => {
+    const call = acting({ participants: [{ id: KEY }, { id: '1' }] });
+    expect((await call('task_add_participant')).isError).toBe(true);
+    expect(payload(await call('task_remove_participant')).task.participants).toEqual([{ id: '1' }]);
+  });
+
+  it('takes back their appreciation, and appreciates once', async () => {
+    const call = acting({ appreciation: [{ id: KEY }] });
+    expect(payload(await call('task_add_appreciation')).task.appreciation).toEqual([{ id: KEY }]);
+    expect(payload(await call('task_remove_appreciation')).task.appreciation).toEqual([]);
+    expect(payload(await call('task_toggle_appreciation')).task.appreciation).toMatchObject([{ id: '3' }]);
+  });
+
+  it('logs hours without a second entry, and may complete the task', async () => {
+    const call = acting({ participants: [{ id: KEY }] });
+    expect(payload(await call('task_log_time', { hours: 1 })).task.participants).toEqual([{ id: KEY }]);
+    expect(payload(await call('task_complete')).task.status).toBe('completed');
+    expect((await acting({ participants: [{ id: '1' }] })('task_complete')).isError).toBe(true);
+  });
+
+  it('refuses to appreciate as nobody the holon knows', async () => {
+    const out = await acting({})('task_add_appreciation', { user: { username: 'nobody' } });
+    expect(out.isError).toBe(true);
+  });
+});

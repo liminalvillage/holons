@@ -57,6 +57,9 @@ export function createHoloSphere(
       privateKey,
       lenses: process.env.HOLOSPHERE_PROJECTIONS,
     }),
+    // The public directory of who is who (kind 31926): it is how one person's
+    // keys and chat id count as one on a card, here as on every other surface.
+    standardWires: { shiftIdentity: {} },
     extra: { logLevel: options.logLevel || 'INFO' },
   });
 }

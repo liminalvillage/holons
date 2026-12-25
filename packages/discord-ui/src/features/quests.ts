@@ -18,9 +18,10 @@ import {
   createMarketItem,
   createTask,
   deleteTaskWithCascade,
+  mayCompleteCard,
   saveTaskToHolon,
-  toggleAppreciation,
-  toggleParticipant,
+  toggleAppreciate,
+  toggleJoin,
   toggleStopper,
   type Quest,
   type QuestInitiator,
@@ -206,7 +207,12 @@ export const questsFeature: Feature = {
     }
 
     if (parsed.action === 'toggle') {
-      const updated = toggleParticipant(quest, initiatorFrom(user));
+      const { quest: updated } = await toggleJoin(
+        ctx.holosphere,
+        holonId,
+        quest,
+        initiatorFrom(user)
+      );
       await saveTaskToHolon(ctx.holosphere, holonId, updated);
       await interaction.editReply({
         embeds: [questEmbed(updated)],
@@ -216,7 +222,12 @@ export const questsFeature: Feature = {
     }
 
     if (parsed.action === 'appreciate') {
-      const updated = toggleAppreciation(quest, initiatorFrom(user));
+      const { quest: updated } = await toggleAppreciate(
+        ctx.holosphere,
+        holonId,
+        quest,
+        initiatorFrom(user)
+      );
       await saveTaskToHolon(ctx.holosphere, holonId, updated);
       await interaction.editReply({
         embeds: [questEmbed(updated)],
@@ -226,7 +237,14 @@ export const questsFeature: Feature = {
     }
 
     if (parsed.action === 'complete') {
-      const result = applyTaskCompletion(quest, user.id);
+      const result = applyTaskCompletion(quest, user.id, {
+        isAmbassador: await mayCompleteCard(
+          ctx.holosphere,
+          holonId,
+          quest,
+          user.id
+        ),
+      });
       if (!result.ok) {
         await interaction.followUp({
           content:

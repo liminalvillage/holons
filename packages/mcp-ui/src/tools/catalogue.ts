@@ -11,7 +11,7 @@ import { z, type ZodTypeAny } from 'zod';
 import {
   applyChange,
   resolveAction,
-  stageAction,
+  stageOnHolon,
   type ActionSpec,
   type ApplyPorts,
   type FieldSpec,
@@ -159,7 +159,7 @@ export async function runAction(
       ...(resolved.kind === 'ambiguous' ? { extra: { candidates: resolved.candidates } } : {}),
     };
   }
-  const staged = stageAction(resolved.resolved, resolved.warnings);
+  const staged = await stageOnHolon(await deps.getHoloSphere(), resolved.resolved, resolved.warnings);
   if ('error' in staged) return { ok: false, error: staged.error };
   if (options.dryRun) return { ok: true, change: staged.change, task: staged.change.after };
   const outcome = await applyChange(staged.change, ports(deps));
