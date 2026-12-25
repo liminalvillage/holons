@@ -56,7 +56,6 @@
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.4",
-    "@holons/ai-ui": "workspace:*",
     "@holons/auth-server": "workspace:*",
     "@holons/core": "workspace:*",
     "@holons/site-ui": "workspace:*",

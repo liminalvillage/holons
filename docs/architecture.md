@@ -82,7 +82,7 @@ every text-AI surface uses, server-side only: `ANTHROPIC_API_KEY`,
 `HOLONS_AI_MODEL` (default `claude-opus-5-5`), effort per route, the refusal
 fallback, structured JSON output and one `AIError` a route maps to a status;
 `tasks` (breakdown) and `drafting` own the schemas and prompts it fills.
-Speech (STT/TTS, the kiosk voice relay) stays on OpenAI (`OPENAI_API_KEY`).
+Speech (STT/TTS) stays on OpenAI (`OPENAI_API_KEY`).
 The `package.json` wildcard
 export (`"./*"`) makes a new domain folder importable immediately — no edit
 to the barrel needed.

@@ -114,9 +114,6 @@ importers:
       '@capacitor/status-bar':
         specifier: ^8.0.4
         version: 8.0.4(@capacitor/core@8.6.3)
-      '@holons/ai-ui':
-        specifier: workspace:*
-        version: link:../../packages/ai-ui
       '@holons/auth-server':
         specifier: workspace:*
         version: link:../../packages/auth-server

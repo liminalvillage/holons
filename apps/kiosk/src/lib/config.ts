@@ -65,7 +65,6 @@ const OFFERS_SCALE_KEY = "kiosk_offers_scale";
 const CAL_VIEW_KEY = "kiosk_cal_view";
 const LIBRARY_CAL_VIEW_KEY = "kiosk_library_cal_view";
 const YEAR_SHAPE_KEY = "kiosk_year_shape";
-const VOICE_KEY_KEY = "kiosk_voice_key";
 const LANG_KEY = "kiosk_lang";
 const LANG_RESOLVED_KEY = "kiosk_lang_resolved";
 
@@ -545,31 +544,6 @@ export function resolveBrandLogo(): string | null {
 export function setBrandLogo(value: string | null): void {
   if (value && value.trim()) persist(BRAND_LOGO_KEY, value);
   else forget(BRAND_LOGO_KEY);
-}
-
-/**
- * OpenAI API key for the serverless "direct" voice mode. Settings no longer
- * offers a field for it — a deploy holds its key server-side (/api/ai/voice)
- * instead — but a key an earlier build stored on THIS device is still
- * honoured, so a kiosk already set up that way keeps speaking. There is no
- * build-time key: anything baked into the bundle is readable by whoever can
- * load the site.
- */
-export function resolveVoiceKey(): string | null {
-  return deviceVoiceKey();
-}
-
-/**
- * Just the key stored on THIS device (no env fallback). Its presence is an
- * explicit "speak via the API" choice a caretaker made in an earlier build, so
- * the voice mode resolution lets it outrank a VITE_VOICE_WS_URL baked into the
- * build — a dev machine's localhost WS URL means nothing on a kiosk device.
- * Nothing writes this key any more; clearing one means clearing the device's
- * site data.
- */
-export function deviceVoiceKey(): string | null {
-  const stored = persisted(VOICE_KEY_KEY);
-  return stored && stored.trim() ? stored.trim() : null;
 }
 
 /** The accent colour (hex), used for the teal-derived UI. Defaults to teal. */

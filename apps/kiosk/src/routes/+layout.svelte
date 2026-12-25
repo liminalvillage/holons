@@ -196,7 +196,6 @@
   import SwitchConfirm from "$lib/components/SwitchConfirm.svelte";
   import ModerationSheet from "$lib/components/ModerationSheet.svelte";
   import VoiceWidget from "$lib/components/VoiceWidget.svelte";
-  import VoiceDrawer from "$lib/components/VoiceDrawer.svelte";
   import { swallowsContextMenu } from "$lib/holdmenu";
   import { lockPageZoom } from "$lib/nozoom";
   import { boardFullscreen, fullscreenMotion } from "$lib/fullscreen";
@@ -1425,11 +1424,9 @@
   <!-- "Leave this hub for that one?" before a provenance badge travels. -->
   <SwitchConfirm />
 
-  <!-- Push-to-talk voice agent; renders only when a voice server is reachable.
-     Sends the displayed holon + active view + open record as turn context. -->
+  <!-- Push-to-talk: what a spoken request proposes, for the person to accept,
+       change or discard. Nothing shows unless the server offers voice. -->
   <VoiceWidget />
-  <!-- Changes the voice agent proposed, awaiting the user's Apply. -->
-  <VoiceDrawer />
 {/if}
 
 <!-- Transient one-line feedback for taps that can't proceed. -->

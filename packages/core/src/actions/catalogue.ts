@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Roberto Valenti and the Holons contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The task actions an agent may take, in one place. The names are the MCP
+// The task and library actions an agent may take, in one place. The names are the MCP
 // tool names, so a Claude session over mcp-ui and the kiosk's voice agent
 // speak the same vocabulary; the argument forms are the ones a spoken request
 // naturally produces — a title as heard, a person's name, a local date and
@@ -199,6 +199,50 @@ export const TASK_UNSHARE: ActionSpec = {
   fields: [HOLON, TASK_ID, TASK_REF, WITH_HOLON],
 };
 
+const ITEM_ID: FieldSpec = {
+  name: 'itemId',
+  type: 'string',
+  description: 'EXACT id of the library item, copied from a listing. Omit when you only know its name.',
+};
+
+const ITEM_REF: FieldSpec = {
+  name: 'itemRef',
+  type: 'string',
+  description: 'The library item as the user named it, when no exact id is known.',
+};
+
+export const LIBRARY_BORROW: ActionSpec = {
+  name: 'library_borrow',
+  kind: 'write',
+  lens: 'library',
+  description:
+    'Borrow a library item for the speaker, or book it ahead. Without dates it is out from now for a week.',
+  fields: [
+    HOLON,
+    ITEM_ID,
+    ITEM_REF,
+    {
+      name: 'start',
+      type: 'string',
+      description: 'Start: YYYY-MM-DD, or YYYY-MM-DDTHH:mm to book by the clock. Defaults to now.',
+    },
+    {
+      name: 'end',
+      type: 'string',
+      description:
+        'End: YYYY-MM-DD (the last day, inclusive), or YYYY-MM-DDTHH:mm. The same kind as start. Defaults to a week.',
+    },
+  ],
+};
+
+export const LIBRARY_RETURN: ActionSpec = {
+  name: 'library_return',
+  kind: 'write',
+  lens: 'library',
+  description: 'Return a library item the speaker has borrowed.',
+  fields: [HOLON, ITEM_ID, ITEM_REF],
+};
+
 /** Every task action, in the order consumers register them. */
 export const TASK_ACTIONS: readonly ActionSpec[] = [
   TASK_CREATE,
@@ -219,4 +263,14 @@ export const TASK_ACTION_NAMES: readonly string[] = TASK_ACTIONS.map((a) => a.na
 
 export function isTaskAction(name: string): boolean {
   return TASK_ACTION_NAMES.includes(name);
+}
+
+/** The library actions. */
+export const LIBRARY_ACTIONS: readonly ActionSpec[] = [LIBRARY_BORROW, LIBRARY_RETURN];
+
+/** Everything an agent may propose, whichever lens it lands on. */
+export const ACTIONS: readonly ActionSpec[] = [...TASK_ACTIONS, ...LIBRARY_ACTIONS];
+
+export function isAction(name: string): boolean {
+  return ACTIONS.some((a) => a.name === name);
 }

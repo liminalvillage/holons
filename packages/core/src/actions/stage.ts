@@ -29,9 +29,11 @@ import { toLocalDateField, toLocalTimeField } from '../datetime/index.js';
 import { userName } from '../identity/index.js';
 import { isOneOf, personDirectory, type PersonDirectoryHost, type PersonIds } from '../users/person.js';
 const personLabel = (p: Parameters<typeof userName>[0]) => userName(p, { at: true });
-import type { HolonLike, ResolvedAction } from './resolve.js';
+import { findOverlappingBooking, returnableBooking } from '../library/bookings.js';
+import type { BorrowActor, LibraryItem } from '../library/types.js';
+import { itemTitle, type HolonLike, type ResolvedAction } from './resolve.js';
 
-export type ChangeKind = 'create' | 'update' | 'participants' | 'hosts' | 'complete' | 'privacy';
+export type ChangeKind = 'create' | 'update' | 'participants' | 'hosts' | 'complete' | 'privacy' | 'loan';
 
 export interface ParticipantOp {
   mode: 'add' | 'remove';
@@ -51,13 +53,24 @@ export interface PrivacyOp {
   withHolon?: HolonLike;
 }
 
+/** Borrowing or returning a library item; the consumer's lending flow writes it. */
+export interface LoanOp {
+  type: 'loan';
+  verb: 'borrow' | 'return';
+  actor: BorrowActor;
+  /** The stretch borrowed, as booking bounds (borrow). */
+  start?: string;
+  end?: string;
+}
+
 export type ChangeOp =
   | { type: 'create'; task: Quest }
   | { type: 'patch'; fields: Partial<Quest> }
   | { type: 'participants'; ops: ParticipantOp[] }
   | { type: 'hosts'; ops: ParticipantOp[] }
   | { type: 'complete'; completer: QuestParticipant }
-  | PrivacyOp;
+  | PrivacyOp
+  | LoanOp;
 
 export interface FieldDiff {
   field: string;
@@ -127,6 +140,7 @@ export function applyOp(base: Quest | null, op: ChangeOp): Quest {
       return q;
     }
     case 'privacy':
+    case 'loan':
       return { ...(base ?? { id: '' }) } as Quest;
     case 'complete': {
       const q = creditedForCompletion(base as Quest, op.completer);
@@ -172,6 +186,8 @@ function diffOf(kind: ChangeKind, before: Quest | null, after: Quest): FieldDiff
     if (after.when) out.push({ field: 'schedule', before: null, after: scheduleLabel(after) });
     const people = names(after);
     if (people.length) out.push({ field: 'participants', before: [], after: people });
+    const hosts = hostNames(after);
+    if (hosts.length) out.push({ field: 'hosts', before: [], after: hosts });
     return out;
   }
   const b = before as Quest;
@@ -206,6 +222,8 @@ export function touchedFields(op: ChangeOp): string[] {
       return ['status', 'participants'];
     case 'privacy':
       return [];
+    case 'loan':
+      return ['bookings'];
   }
 }
 
@@ -224,10 +242,44 @@ export function hasDrifted(change: StagedChange, live: Quest | null | undefined)
 /** Recompute preview fields from `before` + `op`. */
 function withPreview(c: StagedChange): StagedChange {
   const after = applyOp(c.before, c.op);
-  return { ...c, after, title: after.title ?? c.title, diff: diffOf(c.kind, c.before, after) };
+  const diff =
+    c.op.type === 'loan'
+      ? c.op.verb === 'borrow'
+        ? [{ field: 'loan', before: '', after: loanLabel(c.op) }]
+        : []
+      : diffOf(c.kind, c.before, after);
+  return { ...c, after, title: after.title ?? c.title, diff };
 }
 
-export type StageOutcome = { change: StagedChange } | { error: string };
+const loanLabel = (op: LoanOp): string =>
+  [op.start, op.end].map((b) => (b ?? '').replace('T', ' ')).filter(Boolean).join('–');
+
+/**
+ * Why a request changes nothing. A code, so a surface can say it in the
+ * reader's language; `error` is the same thing in English, for a model.
+ */
+export type RefusalCode =
+  | 'no_change'
+  | 'already_in'
+  | 'not_in'
+  | 'not_event'
+  | 'already_host'
+  | 'not_host'
+  | 'completed'
+  | 'stopped'
+  | 'item_out'
+  | 'item_not_yours';
+
+export interface Refusal {
+  error: string;
+  code: RefusalCode;
+  /** The record it is about. */
+  title: string;
+  /** The person it is about. */
+  who?: string;
+}
+
+export type StageOutcome = { change: StagedChange } | Refusal;
 
 /** Where the record an action changes lives: its owner, for a federated one. */
 function targetOf(quest: Quest, holon: string): { holon: string; key: string } {
@@ -281,9 +333,17 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = [], i
     };
   }
 
+  if (resolved.name === 'library_borrow' || resolved.name === 'library_return') return stageLoan(resolved, base);
+
   const quest = resolved.quest;
   const localId = String(quest.id ?? '');
   const { holon, key } = targetOf(quest, resolved.holon);
+  const refuse = (code: RefusalCode, error: string, person?: QuestParticipant): Refusal => ({
+    code,
+    error,
+    title: quest.title,
+    ...(person ? { who: personLabel(person) } : {}),
+  });
   // Kept on the change: it is applied later, to a record read anew.
   const also = ids && ids.length > 1 ? { ids } : {};
   const common = { ...base, holon, key, localId, title: quest.title, before: quest, after: quest };
@@ -297,7 +357,7 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = [], i
         op: { type: 'patch', fields: resolved.patch },
       });
       if (change.diff.length === 0) {
-        return { error: `"${quest.title}" is already like that — nothing to change.` };
+        return refuse('no_change', `"${quest.title}" is already like that — nothing to change.`);
       }
       return { change };
     }
@@ -314,10 +374,10 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = [], i
               ? 'remove'
               : 'add';
       if (mode === 'add' && has) {
-        return { error: `${personLabel(resolved.user)} already takes part in "${quest.title}".` };
+        return refuse('already_in', `${personLabel(resolved.user)} already takes part in "${quest.title}".`, resolved.user);
       }
       if (mode === 'remove' && !has) {
-        return { error: `${personLabel(resolved.user)} is not on "${quest.title}".` };
+        return refuse('not_in', `${personLabel(resolved.user)} is not on "${quest.title}".`, resolved.user);
       }
       return {
         change: withPreview({
@@ -331,12 +391,16 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = [], i
     case 'task_add_host':
     case 'task_remove_host': {
       if (!isEventQuest(quest)) {
-        return { error: `"${quest.title}" is not a calendar event — only events have hosts.` };
+        return refuse('not_event', `"${quest.title}" is not a calendar event — only events have hosts.`);
       }
       const has = isHost(quest, ids ?? resolved.user.id ?? []);
       const mode: ParticipantOp['mode'] = resolved.name === 'task_add_host' ? 'add' : 'remove';
-      if (mode === 'add' && has) return { error: `${personLabel(resolved.user)} already hosts "${quest.title}".` };
-      if (mode === 'remove' && !has) return { error: `${personLabel(resolved.user)} does not host "${quest.title}".` };
+      if (mode === 'add' && has) {
+        return refuse('already_host', `${personLabel(resolved.user)} already hosts "${quest.title}".`, resolved.user);
+      }
+      if (mode === 'remove' && !has) {
+        return refuse('not_host', `${personLabel(resolved.user)} does not host "${quest.title}".`, resolved.user);
+      }
       return {
         change: withPreview({
           ...common,
@@ -356,8 +420,8 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = [], i
       return { change: withPreview({ ...common, action: resolved.name, kind: 'privacy', op }) };
     }
     case 'task_complete': {
-      if (quest.status === 'completed') return { error: `"${quest.title}" is already completed.` };
-      if (quest.status === 'stopped') return { error: `"${quest.title}" was stopped and cannot be completed.` };
+      if (quest.status === 'completed') return refuse('completed', `"${quest.title}" is already completed.`);
+      if (quest.status === 'stopped') return refuse('stopped', `"${quest.title}" was stopped and cannot be completed.`);
       return {
         change: withPreview({
           ...common,
@@ -370,10 +434,45 @@ export function stageAction(resolved: ResolvedAction, warnings: string[] = [], i
   }
 }
 
+/** A loan is checked against the bookings the user sees; the write checks again. */
+function stageLoan(
+  resolved: Extract<ResolvedAction, { name: 'library_borrow' | 'library_return' }>,
+  base: Pick<StagedChange, 'id' | 'warnings' | 'diff'>,
+): StageOutcome {
+  const { item, actor } = resolved;
+  const title = itemTitle(item);
+  // An item is not a quest: the preview only needs its name and its bookings.
+  const record = { ...item, title } as unknown as Quest;
+  const op: LoanOp =
+    resolved.name === 'library_borrow'
+      ? { type: 'loan', verb: 'borrow', actor, start: resolved.start, end: resolved.end }
+      : { type: 'loan', verb: 'return', actor };
+  if (op.verb === 'borrow' && findOverlappingBooking(item, op.start!, op.end!)) {
+    return { code: 'item_out', title, error: `"${title}" is already booked in that time.` };
+  }
+  if (op.verb === 'return' && !returnableBooking(item, actor)) {
+    return { code: 'item_not_yours', title, error: `"${title}" is not out with the speaker.` };
+  }
+  return {
+    change: withPreview({
+      ...base,
+      ...targetOf(record, resolved.holon),
+      lens: 'library',
+      action: resolved.name,
+      localId: String(item.id),
+      kind: 'loan',
+      title,
+      op,
+      before: record,
+      after: record,
+    }),
+  };
+}
+
 // ── Changeset ───────────────────────────────────────────────────────────────
 
 const sameTarget = (a: StagedChange, b: StagedChange): boolean =>
-  a.holon === b.holon && a.key === b.key;
+  a.holon === b.holon && a.lens === b.lens && a.key === b.key;
 
 function mergeParticipantOps(existing: ParticipantOp[], incoming: ParticipantOp[]): ParticipantOp[] {
   const ops = [...existing];
@@ -397,9 +496,10 @@ function mergeParticipantOps(existing: ParticipantOp[], incoming: ParticipantOp[
 export function mergeChange(set: Changeset, change: StagedChange): Changeset {
   const changes = [...set.changes];
 
-  // An edit to a task that is itself still staged folds into its creation.
+  // An edit to a task that is itself still staged folds into its creation. A
+  // completion or a lock is not part of the record, so it stays its own change.
   const creation = changes.findIndex((c) => c.kind === 'create' && sameTarget(c, change));
-  if (creation >= 0 && change.kind !== 'complete') {
+  if (creation >= 0 && change.kind !== 'complete' && change.kind !== 'privacy') {
     const c = changes[creation];
     const task = applyOp((c.op as { task: Quest }).task, change.op);
     changes[creation] = withPreview({
@@ -468,6 +568,39 @@ export function removeChange(set: Changeset, id: string): Changeset {
 }
 
 /**
+ * The person corrects a proposal by hand: the fields given replace the staged
+ * ones (a task's on a creation or an edit, `start`/`end` on a loan). An edit
+ * that ends up changing nothing leaves the set. People are changed by staging
+ * an add or a remove, which merges on its own.
+ */
+export function amendChange(
+  set: Changeset,
+  id: string,
+  fields: Partial<Quest> & Pick<LoanOp, 'start' | 'end'>,
+): Changeset {
+  const changes = set.changes.flatMap((c) => {
+    if (c.id !== id) return [c];
+    let op: ChangeOp;
+    switch (c.op.type) {
+      case 'create':
+        op = { type: 'create', task: { ...c.op.task, ...fields } };
+        break;
+      case 'patch':
+        op = { type: 'patch', fields: { ...c.op.fields, ...fields } };
+        break;
+      case 'loan':
+        op = { ...c.op, start: fields.start ?? c.op.start, end: fields.end ?? c.op.end };
+        break;
+      default:
+        return [c];
+    }
+    const next = withPreview({ ...c, op });
+    return next.kind === 'update' && next.diff.length === 0 ? [] : [next];
+  });
+  return { changes };
+}
+
+/**
  * The tasks as they would look with the set applied — what the next action
  * resolves against, so "create X, then add Marco to it" composes.
  */
@@ -492,10 +625,12 @@ export function describeChange(c: StagedChange): string {
     case 'create': {
       const when = scheduleLabel(c.after);
       const people = names(c.after);
+      const hosts = hostNames(c.after);
       return (
         `Create task ${t}` +
         (when ? ` on ${when}` : '') +
-        (people.length ? ` with ${people.join(', ')}` : '')
+        (people.length ? ` with ${people.join(', ')}` : '') +
+        (hosts.length ? ` hosted by ${hosts.join(', ')}` : '')
       );
     }
     case 'update':
@@ -533,6 +668,10 @@ export function describeChange(c: StagedChange): string {
     }
     case 'complete':
       return `Complete ${t} (credits ${(c.after ? creditedMembers(c.after) : []).map((p) => personLabel(p)).join(', ') || 'nobody'})`;
+    case 'loan': {
+      const op = c.op as LoanOp;
+      return op.verb === 'borrow' ? `Borrow ${t} ${loanLabel(op)}` : `Return ${t}`;
+    }
     case 'privacy': {
       const op = c.op as PrivacyOp;
       const who = op.withHolon ? op.withHolon.name ?? op.withHolon.id : '';

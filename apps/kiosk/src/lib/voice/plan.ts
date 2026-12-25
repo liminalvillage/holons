@@ -1,267 +1,217 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The voice agent's pending plan: every write the agent asks for is STAGED
-// here as a previewed change, and nothing reaches Holosphere until the user
-// reviews the drawer and taps Apply. Resolution ("it", "Marco", "at two") and
-// the preview itself come from @holons/core/actions; this module supplies the
-// kiosk's context — the live tasks, the roster, the open card, who is logged
-// in — and, on Apply, the kiosk's own write paths (identity-aware writer with
-// owner-holon targeting, the speaker's own Telegram DM after a join, the
-// full completion flow with its accounting). Whoever is added to a card gets
-// a hologram of it in their own holon from core's write itself.
+// What the talk button proposed: every change it asked for is STAGED here,
+// and nothing reaches Holosphere until the person accepts it. Resolution
+// ("it", "Marco", "at two") and the preview come from @holons/core/actions;
+// this module supplies the kiosk's context — the live tasks and library, the
+// roster, the open card, who is logged in — and, on accept, the kiosk's own
+// write paths (identity-aware writer with owner-holon targeting, the
+// speaker's own Telegram DM after a join, the completion flow with its
+// accounting, the lending flow with its credits).
+//
+// What could not be proposed is a note beside the changes: a choice to tap
+// when several records fit, or one line saying why nothing changed.
 
-import { get, writable } from "svelte/store";
-import type { ToolCall, ToolResult } from "@holons/ai-ui";
+import { derived, get, writable } from "svelte/store";
 import {
-  applyChangeset,
+  amendChange,
+  applyChange,
   describeChange,
   emptyChangeset,
-  isTaskAction,
+  isAction,
   mergeChange,
   projectQuests,
   removeChange,
   resolveAction,
   stageOnHolon,
-  type ApplyOutcome,
   type ApplyPorts,
   type Changeset,
+  type IntentCall,
+  type RefusalCode,
+  type ResolvedAction,
+  type ResolveField,
   type StagedChange,
 } from "@holons/core/actions";
-import type { Quest, QuestParticipant } from "@holons/core/tasks";
+import {
+  bookItem,
+  recordBorrowAccounting,
+  recordReturnAccounting,
+  returnItem,
+} from "@holons/core/library";
+import {
+  isAgendaQuest,
+  questSchedule,
+  type Quest,
+  type QuestParticipant,
+} from "@holons/core/tasks";
 import { lock, share, unlock, unshare } from "@holons/core/privacy";
 import { getFederationSnapshot } from "@holons/core/federation";
 import {
   holonId,
+  holonName,
   partnerNames,
+  rawLibrary,
   rawQuests,
   rotationHold,
   selection,
 } from "$lib/stores";
-import { currentUser } from "$lib/auth";
-import { getHolosphere, getWriter } from "$lib/holosphere";
+import { borrowActor, currentUser } from "$lib/auth";
+import { getHolosphere, getLibraryDb, getWriter } from "$lib/holosphere";
 import { loadMembers } from "$lib/members";
 import { person, refreshQuestMessages, type TgUser } from "$lib/membership";
 import { recordCompletion } from "$lib/complete";
 
-export interface PendingPlan {
-  changeset: Changeset;
-  /** Ticked change ids — the ones Apply writes. */
-  selected: Set<string>;
-  /** What the user said to get here, oldest first. */
-  utterances: string[];
-  applying: boolean;
-  /** Per change, once Apply ran. */
-  outcomes: Record<string, ApplyOutcome>;
+export type NoteKind =
+  /** Several records fit: `candidates` are there to tap. */
+  | "choose"
+  /** Nothing is called what was said (`ref`). */
+  | "missing"
+  /** The request asked for no change. */
+  | "nothing"
+  /** Nor did it, with proposals waiting: a spoken "yes" accepts nothing. */
+  | "waiting"
+  /** Nobody is logged in. */
+  | "login"
+  /** The service failed (`message`). */
+  | "failed"
+  | RefusalCode;
+
+export interface VoiceNote {
+  id: number;
+  kind: NoteKind;
+  field?: ResolveField;
+  ref?: string;
+  title?: string;
+  who?: string;
+  message?: string;
+  candidates?: Array<{ id: string; title: string }>;
+  /** What the choice decides: every call that hangs on it. */
+  calls?: IntentCall[];
 }
 
-export const pendingPlan = writable<PendingPlan | null>(null);
-export const drawerOpen = writable(false);
-/** The task the last staged change targeted — what "it" most likely means. */
+export interface VoicePlan {
+  /** The words of the last request, as they were understood. */
+  heard: string;
+  changeset: Changeset;
+  notes: VoiceNote[];
+  /** Changes being written right now. */
+  applying: ReadonlySet<string>;
+  /** Why a change was refused when it was accepted. */
+  errors: Readonly<Record<string, string>>;
+}
+
+const empty = (): VoicePlan => ({
+  heard: "",
+  changeset: emptyChangeset(),
+  notes: [],
+  applying: new Set(),
+  errors: {},
+});
+
+export const plan = writable<VoicePlan>(empty());
+export const panelOpen = writable(false);
+/** The task the last change was about: what "it" most likely means. */
 export const lastStagedTaskId = writable<string | null>(null);
 
-// The drawer holds the kiosk's auto-rotation like an open card does.
-drawerOpen.subscribe((open) => rotationHold.set(open));
+/** How long an untouched panel stays before it folds into its pill. */
+const FOLD_MS = 120_000;
+/** How long a panel that only says why nothing changed stays. */
+const BRIEF_MS = 8_000;
+let foldTimer: ReturnType<typeof setTimeout> | null = null;
 
-const LOGIN_REQUIRED =
-  "No one is logged in on this kiosk. Ask the user to log in with Telegram (the account button in the header) first.";
+/** Notes that ask for a tap, as opposed to ones that only inform. */
+export const asks = (n: VoiceNote): boolean =>
+  n.kind === "choose" || n.kind === "login";
 
-const changeCount = (): number =>
-  get(pendingPlan)?.changeset.changes.length ?? 0;
+/** What still waits for the person: the count on the folded panel's pill. */
+export const waiting = derived(
+  plan,
+  (p) => p.changeset.changes.length + p.notes.filter(asks).length,
+);
 
-/** The tasks as the user will see them once the pending plan is applied. */
-export function projectedQuests(): Quest[] {
-  const plan = get(pendingPlan);
-  const quests = get(rawQuests);
-  return plan ? projectQuests(quests, plan.changeset) : quests;
+// An open panel holds the kiosk's auto-rotation like an open card does. One
+// nobody touches folds away, so a walked-off screen starts turning again; the
+// proposals stay behind the pill.
+export function touch(): void {
+  if (foldTimer) clearTimeout(foldTimer);
+  foldTimer = get(panelOpen)
+    ? setTimeout(
+        () => (get(waiting) ? panelOpen.set(false) : discard()),
+        get(waiting) ? FOLD_MS : BRIEF_MS,
+      )
+    : null;
 }
 
-function openTaskId(): string | null {
-  const sel = get(selection);
-  if (!sel || sel.kind === "thing") return null;
-  return String(sel.quest.id ?? "");
+// Proposals belong to the hub and the person they were made for.
+let owner = "";
+derived([holonId, currentUser], ([$hid, $user]) =>
+  $user ? `${$hid}|${$user.id}` : "",
+).subscribe((now) => {
+  if (owner && now !== owner) {
+    discard();
+    lastStagedTaskId.set(null);
+  }
+  owner = now;
+});
+
+const changes = (): StagedChange[] => get(plan).changeset.changes;
+panelOpen.subscribe((open) => {
+  rotationHold.set(open);
+  touch();
+});
+plan.subscribe(touch);
+
+const setChangeset = (changeset: Changeset): void =>
+  plan.update((p) => ({ ...p, changeset }));
+
+/** Nothing left to decide: the panel goes. */
+function closeIfDone(): void {
+  const p = get(plan);
+  if (!p.changeset.changes.length && !p.notes.length) panelOpen.set(false);
 }
+
+// ── What the speaker can mean ───────────────────────────────────────────────
+
+const DAY_MS = 86_400_000;
 
 /**
- * Stage one write tool call. The result text goes back to the model: what
- * was staged (so it can summarise), or why it could not be (so it can ask).
+ * The tasks and events a request can be about, as they will look once the
+ * proposals are accepted: what is still open, not the year of finished chores
+ * with the same titles, nor the offers and needs that share the lens. The
+ * card open on screen always counts.
  */
-export async function stageCall(
-  call: ToolCall,
-  utterance: string,
-): Promise<ToolResult> {
-  const fail = (content: string): ToolResult => ({
-    id: call.id,
-    content,
-    isError: true,
-  });
-  const hid = get(holonId);
-  if (!hid) return fail("No holon is configured on this kiosk.");
-  if (!isTaskAction(call.name)) return fail(`Unknown tool "${call.name}".`);
-  const user = get(currentUser);
-  if (!user) return fail(LOGIN_REQUIRED);
-
-  const users = await loadMembers(hid);
-  const outcome = resolveAction(
-    { name: call.name, input: call.input ?? {} },
-    {
-      holonId: hid,
-      utterance,
-      quests: projectedQuests(),
-      users,
-      holons: await shareableHolons(hid),
-      actor: person(user as TgUser),
-      focus: {
-        lastStagedTaskId: get(lastStagedTaskId),
-        openTaskId: openTaskId(),
-      },
-    },
-  );
-  if (outcome.kind !== "ok") return fail(outcome.message);
-  const staged = await stageOnHolon(
-    await getHolosphere(),
-    outcome.resolved,
-    outcome.warnings,
-  );
-  if ("error" in staged) {
-    // "Add Marco" again while Marco's add is still pending: the projection
-    // already has him, so staging refuses — but the request IS fulfilled, by
-    // the pending row. Say so, as a staged outcome, not a failure.
-    const resolved = outcome.resolved;
-    const target =
-      resolved.name === "task_create" ? "" : String(resolved.quest.id ?? "");
-    const kind =
-      call.name === "task_update"
-        ? "update"
-        : call.name === "task_complete"
-          ? "complete"
-          : call.name === "task_add_host" || call.name === "task_remove_host"
-            ? "hosts"
-            : call.name === "task_lock" ||
-                call.name === "task_unlock" ||
-                call.name === "task_share" ||
-                call.name === "task_unshare"
-              ? "privacy"
-              : "participants";
-    const pending = get(pendingPlan)?.changeset.changes.find(
-      (c) => c.localId === target && (c.kind === kind || c.kind === "create"),
-    );
-    if (pending) {
-      return {
-        id: call.id,
-        content:
-          `Already proposed (pending the user's approval): ${describeChange(pending)}. ` +
-          "Nothing new to stage; the user must tap Apply.",
-        isError: false,
-      };
-    }
-    return fail(staged.error);
-  }
-
-  const change = staged.change;
-  pendingPlan.update((plan) => {
-    const base = plan ?? {
-      changeset: emptyChangeset(),
-      selected: new Set<string>(),
-      utterances: [],
-      applying: false,
-      outcomes: {},
-    };
-    const changeset = mergeChange(base.changeset, change);
-    // Every change in the merged set is ticked unless the user unticked it.
-    const selected = new Set(
-      changeset.changes
-        .filter(
-          (c) =>
-            base.selected.has(c.id) ||
-            !base.changeset.changes.some((p) => p.id === c.id),
-        )
-        .map((c) => c.id),
-    );
-    const utterances =
-      base.utterances[base.utterances.length - 1] === utterance
-        ? base.utterances
-        : [...base.utterances, utterance];
-    return { ...base, changeset, selected, utterances, outcomes: {} };
-  });
-  lastStagedTaskId.set(change.localId);
-  drawerOpen.set(true);
-
-  const set = get(pendingPlan)!.changeset;
-  // The row the call ended up in: its own kind, or the creation it folded into.
-  const kept =
-    set.changes.find(
-      (c) =>
-        c.kind === change.kind &&
-        c.holon === change.holon &&
-        c.key === change.key,
-    ) ??
-    set.changes.find(
-      (c) =>
-        c.kind === "create" && c.holon === change.holon && c.key === change.key,
-    );
-  const line = kept
-    ? describeChange(kept)
-    : "(cancelled out an earlier change)";
-  const note = change.warnings.length
-    ? ` Note: ${change.warnings.join(" ")}`
-    : "";
-  return {
-    id: call.id,
-    content:
-      `STAGED, not applied: ${line}. ${set.changes.length} change(s) now wait in the review ` +
-      `panel; the user must tap Apply. Say it is ready to review — never that it was done.${note}`,
-    isError: false,
-  };
-}
-
-/** Drop one change, or the whole plan. */
-export function discardPlan(changeId?: string): number {
-  const plan = get(pendingPlan);
-  if (!plan) return 0;
-  if (!changeId) {
-    pendingPlan.set(null);
-    drawerOpen.set(false);
-    return plan.changeset.changes.length;
-  }
-  const changeset = removeChange(plan.changeset, changeId);
-  if (changeset.changes.length === 0) {
-    pendingPlan.set(null);
-    drawerOpen.set(false);
-  } else {
-    plan.selected.delete(changeId);
-    pendingPlan.set({ ...plan, changeset, selected: new Set(plan.selected) });
-  }
-  return 1;
-}
-
-/** Find the staged change the model refers to, by id or by title words. */
-export function findChange(ref: string): StagedChange | undefined {
-  const plan = get(pendingPlan);
-  if (!plan) return undefined;
-  const r = ref.trim().toLowerCase();
-  return (
-    plan.changeset.changes.find((c) => c.id === r) ??
-    plan.changeset.changes.find((c) => c.title.toLowerCase().includes(r))
-  );
-}
-
-export function toggleSelected(id: string): void {
-  pendingPlan.update((plan) => {
-    if (!plan) return plan;
-    const selected = new Set(plan.selected);
-    if (selected.has(id)) selected.delete(id);
-    else selected.add(id);
-    return { ...plan, selected };
+export function openQuests(): Quest[] {
+  const open = openTaskId();
+  const cutoff = Date.now() - 2 * DAY_MS;
+  return projectQuests(get(rawQuests), get(plan).changeset).filter((q) => {
+    if (!isAgendaQuest(q)) return false;
+    if (String(q.id ?? "") === open) return true;
+    if (q.status === "completed" || q.status === "stopped") return false;
+    if (q.type !== "event" || q.frequency) return true;
+    const s = questSchedule(q);
+    return !s.start || (s.end ?? s.start).getTime() > cutoff;
   });
 }
 
-/** The holons a card may be shared with by name: this hub's federated partners. */
-async function shareableHolons(
-  hid: string,
-): Promise<Array<{ id: string; name?: string }>> {
+export function openTaskId(): string | null {
+  const sel = get(selection);
+  return sel && sel.kind !== "thing" ? String(sel.quest.id ?? "") : null;
+}
+
+function openItemId(): string | null {
+  const sel = get(selection);
+  return sel?.kind === "thing" ? String(sel.item.id ?? "") : null;
+}
+
+/** The holons a card may be shared with by name: this hub's partners. */
+export async function shareableHolons(): Promise<
+  Array<{ id: string; name?: string }>
+> {
   try {
-    const hs = await getHolosphere();
-    const fed = await getFederationSnapshot(hs, hid);
+    const fed = await getFederationSnapshot(
+      await getHolosphere(),
+      get(holonId) ?? "",
+    );
     const names = get(partnerNames);
     return fed.federated.map((id) => ({
       id,
@@ -271,6 +221,223 @@ async function shareableHolons(
     return [];
   }
 }
+
+// ── Proposing ───────────────────────────────────────────────────────────────
+
+/** A new request: its words, and a clean slate for what could not be done. */
+export function beginRequest(heard: string): void {
+  plan.update((p) => ({ ...p, heard, notes: [], errors: {} }));
+}
+
+let noteId = 0;
+export function addNote(note: Omit<VoiceNote, "id">): void {
+  plan.update((p) => {
+    // Two calls that hang on the same question ask it once.
+    const twin = p.notes.find(
+      (n) =>
+        n.kind === note.kind &&
+        n.field === note.field &&
+        n.ref === note.ref &&
+        n.title === note.title &&
+        n.who === note.who &&
+        ids(n) === ids(note),
+    );
+    if (!twin) return { ...p, notes: [...p.notes, { ...note, id: ++noteId }] };
+    const calls = [...(twin.calls ?? []), ...(note.calls ?? [])];
+    return {
+      ...p,
+      notes: p.notes.map((n) => (n === twin ? { ...n, calls } : n)),
+    };
+  });
+  panelOpen.set(true);
+}
+const ids = (n: Pick<VoiceNote, "candidates">): string =>
+  (n.candidates ?? []).map((c) => c.id).join();
+
+export function dismissNote(id: number): void {
+  plan.update((p) => ({ ...p, notes: p.notes.filter((n) => n.id !== id) }));
+  closeIfDone();
+}
+
+/**
+ * Stage one call. Returns the line that describes what it became, or null
+ * when it became a note.
+ */
+export async function propose(
+  call: IntentCall,
+  heard: string,
+): Promise<string | null> {
+  const hid = get(holonId);
+  if (!hid || !isAction(call.name)) return null;
+  const user = get(currentUser);
+  if (!user) {
+    addNote({ kind: "login" });
+    return null;
+  }
+  const outcome = resolveAction(call, {
+    holonId: hid,
+    utterance: heard,
+    quests: openQuests(),
+    users: await loadMembers(hid),
+    items: get(rawLibrary),
+    holons: call.input.withHolon ? await shareableHolons() : [],
+    actor: person(user as TgUser),
+    focus: {
+      lastStagedTaskId: get(lastStagedTaskId),
+      openTaskId: openTaskId(),
+      openItemId: openItemId(),
+    },
+  });
+  switch (outcome.kind) {
+    case "ambiguous":
+      addNote({
+        kind: "choose",
+        field: outcome.field,
+        candidates: outcome.candidates,
+        calls: [call],
+      });
+      return null;
+    case "not_found":
+      addNote({ kind: "missing", field: outcome.field, ref: outcome.ref });
+      return null;
+    case "invalid":
+      // A call with nothing usable in it: the request said no more than that.
+      addNote({ kind: "nothing" });
+      return null;
+  }
+
+  const staged = await stageOnHolon(await getHolosphere(), outcome.resolved);
+  if ("error" in staged) {
+    const same = await alreadyProposed(outcome.resolved, staged.code);
+    if (same) return describeChange(same);
+    addNote({ kind: staged.code, title: staged.title, who: staged.who });
+    return null;
+  }
+
+  const { change } = staged;
+  setChangeset(mergeChange(get(plan).changeset, change));
+  if (change.lens === "quests") lastStagedTaskId.set(change.localId);
+  panelOpen.set(true);
+  return describeChange(change);
+}
+
+/**
+ * The waiting proposal that already does what is asked again, if that is why
+ * it was refused: on the card as stored, the same request would still count.
+ */
+const ALREADY = new Set<RefusalCode>([
+  "no_change",
+  "already_in",
+  "already_host",
+  "completed",
+]);
+async function alreadyProposed(
+  resolved: ResolvedAction,
+  code: RefusalCode,
+): Promise<StagedChange | undefined> {
+  if (!("quest" in resolved)) return undefined;
+  const id = String(resolved.quest.id ?? "");
+  const proposed = changes().find((c) => c.localId === id);
+  if (!proposed) return undefined;
+  const stored = get(rawQuests).find((q) => String(q.id ?? "") === id);
+  // Still being created: only "that is so already" means it is on screen.
+  if (!stored) return ALREADY.has(code) ? proposed : undefined;
+  const again = await stageOnHolon(await getHolosphere(), {
+    ...resolved,
+    quest: stored,
+  });
+  return "change" in again ? proposed : undefined;
+}
+
+const CHOICE_KEY = {
+  task: "taskId",
+  item: "itemId",
+  holon: "withHolon",
+} as const;
+
+/** The person tapped the record they meant: the waiting calls go on with it. */
+export async function choose(note: VoiceNote, id: string): Promise<void> {
+  const heard = get(plan).heard;
+  plan.update((p) => ({
+    ...p,
+    notes: p.notes.filter((n) => n.id !== note.id),
+  }));
+  for (const call of note.calls ?? []) {
+    const { taskIds: _several, ...input } = call.input;
+    if (note.field === "user") {
+      await propose(
+        { name: call.name, input: { ...input, user: { id } } },
+        heard,
+      );
+    } else {
+      const key = CHOICE_KEY[note.field ?? "task"];
+      // Chosen by hand: the words no longer decide which record is meant.
+      await propose({ name: call.name, input: { ...input, [key]: id } }, "");
+    }
+  }
+  closeIfDone();
+}
+
+// ── Changing and dropping a proposal ────────────────────────────────────────
+
+/** The person corrected a proposal's fields in the panel. */
+export function amend(
+  id: string,
+  fields: Parameters<typeof amendChange>[2],
+): void {
+  setChangeset(amendChange(get(plan).changeset, id, fields));
+  closeIfDone();
+}
+
+/**
+ * The people on a proposal, as the panel's picker left them: whoever appeared
+ * is staged in, whoever went is staged out, and the merge settles the rest.
+ */
+export async function setPeople(
+  change: StagedChange,
+  role: "participant" | "host",
+  before: QuestParticipant[],
+  after: QuestParticipant[],
+): Promise<void> {
+  const quest = openQuests().find((q) => String(q.id ?? "") === change.localId);
+  if (!quest) return;
+  const has = (list: QuestParticipant[], p: QuestParticipant) =>
+    list.some((x) => String(x.id) === String(p.id));
+  const steps = [
+    ...before.filter((p) => !has(after, p)).map((p) => ["remove", p] as const),
+    ...after.filter((p) => !has(before, p)).map((p) => ["add", p] as const),
+  ];
+  for (const [verb, who] of steps) {
+    const staged = await stageOnHolon(await getHolosphere(), {
+      name: `task_${verb}_${role}`,
+      holon: change.holon,
+      quest,
+      user: who,
+    });
+    if ("change" in staged)
+      setChangeset(mergeChange(get(plan).changeset, staged.change));
+  }
+  closeIfDone();
+}
+
+/** Drop one proposal, or all of them and the notes. */
+export function discard(id?: string): number {
+  const n = id ? 1 : changes().length;
+  if (id) setChangeset(removeChange(get(plan).changeset, id));
+  else plan.set(empty());
+  closeIfDone();
+  return n;
+}
+
+/** Drop the proposals about a record, by the words of its title. */
+export function discardTitled(ref: string): number {
+  const r = ref.trim().toLowerCase();
+  const hit = changes().filter((c) => c.title.toLowerCase().includes(r));
+  for (const c of hit) discard(c.id);
+  return hit.length;
+}
+
+// ── Accepting ───────────────────────────────────────────────────────────────
 
 function kioskPorts(actor: TgUser): ApplyPorts {
   return {
@@ -298,6 +465,33 @@ function kioskPorts(actor: TgUser): ApplyPorts {
       window.dispatchEvent(new CustomEvent("kiosk:privacy-changed"));
       return true;
     },
+    // The same steps as a tapped borrow or return (DetailModal), credits
+    // included.
+    loan: async (holon, key, op) => {
+      const db = await getLibraryDb();
+      const who = borrowActor() ?? op.actor;
+      if (op.verb === "borrow") {
+        const res = await bookItem(
+          db,
+          holon,
+          key,
+          who,
+          { start: op.start, end: op.end ?? "" },
+          {
+            actingHolon: get(holonId),
+            actingHolonName: get(holonName) || null,
+          },
+        );
+        if (!res.ok) return res.reason ?? "failed";
+        if (res.item)
+          await recordBorrowAccounting({ db }, holon, who, res.item);
+        return null;
+      }
+      const res = await returnItem(db, holon, key, who);
+      if (!res.ok) return res.reason ?? "failed";
+      if (res.item) await recordReturnAccounting({ db }, holon, who, res.item);
+      return null;
+    },
     get: async (holon, lens, key) => {
       const hs = await getHolosphere();
       return ((await hs.get(holon, lens, key)) as Quest | null) ?? null;
@@ -323,42 +517,45 @@ function kioskPorts(actor: TgUser): ApplyPorts {
   };
 }
 
-/** Write the ticked changes, in staged order. Applied rows leave the plan. */
-export async function applyPlan(): Promise<ApplyOutcome[]> {
-  const plan = get(pendingPlan);
+/**
+ * Write one proposal, or all of them in the order they were made. What landed
+ * leaves the panel; what was refused stays, saying why.
+ */
+export async function accept(id?: string): Promise<void> {
   const user = get(currentUser);
-  if (!plan || plan.applying || !user) return [];
-  pendingPlan.set({ ...plan, applying: true });
-  const outcomes = await applyChangeset(
-    plan.changeset,
-    plan.selected,
-    kioskPorts(user as TgUser),
+  if (!user) return addNote({ kind: "login" });
+  const { applying } = get(plan);
+  const picked = changes().filter(
+    (c) => (!id || c.id === id) && !applying.has(c.id),
   );
-  const done = new Set(outcomes.filter((o) => o.ok).map((o) => o.id));
-  const remaining = {
-    changes: plan.changeset.changes.filter((c) => !done.has(c.id)),
-  };
-  const byId = Object.fromEntries(outcomes.map((o) => [o.id, o]));
-  // Applied rows leave; failed and unticked ones stay, with their outcome.
-  pendingPlan.set(
-    remaining.changes.length === 0
-      ? null
-      : { ...plan, changeset: remaining, applying: false, outcomes: byId },
-  );
-  if (remaining.changes.length === 0) drawerOpen.set(false);
-  return outcomes;
+  plan.update((p) => ({
+    ...p,
+    applying: new Set([...p.applying, ...picked.map((c) => c.id)]),
+    errors: {},
+  }));
+  const ports = kioskPorts(user as TgUser);
+  for (const change of picked) {
+    const out = await applyChange(change, ports);
+    plan.update((p) => {
+      const still = new Set(p.applying);
+      still.delete(change.id);
+      return {
+        ...p,
+        applying: still,
+        changeset: out.ok ? removeChange(p.changeset, change.id) : p.changeset,
+        errors: out.ok
+          ? p.errors
+          : { ...p.errors, [change.id]: out.error ?? "failed" },
+      };
+    });
+  }
+  // With nothing left to accept, only an open question keeps the panel.
+  if (!changes().length)
+    plan.update((p) => ({ ...p, notes: p.notes.filter(asks) }));
+  closeIfDone();
 }
 
-/** Human summary for the prompt: what is pending, so follow-ups refine it. */
-export function pendingLines(): string {
-  const plan = get(pendingPlan);
-  if (!plan || plan.changeset.changes.length === 0) return "";
-  return plan.changeset.changes
-    .map(
-      (c, i) =>
-        `${i + 1}. ${describeChange(c)} [target "${c.title}" id ${c.localId}]`,
-    )
-    .join("\n");
+/** One line per waiting proposal, so a follow-up refines instead of repeats. */
+export function pendingLines(): string[] {
+  return changes().map((c) => `${c.localId} | ${describeChange(c)}`);
 }
-
-export { changeCount };

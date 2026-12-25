@@ -1,404 +1,191 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Voice session controller — one backend shared by the inline VoiceButtons
-// (rendered in each view's fab row) and the VoiceWidget overlay (bubble +
-// type panel). The controller owns the mic, the speaker, and the widget
-// state; the pipeline itself runs behind the VoiceBackend seam:
+// The talk button: hold, speak, let go. What was said becomes proposals in
+// the panel (turn.ts, plan.ts). The kiosk never answers with sound or text.
 //
-//   ws     — a @holons/voice-ui server (local/self-hosted), the original mode
-//   direct — straight from the browser to the OpenAI API (Whisper/GPT/tts-1),
-//            for kiosks deployed with no companion server
-//
-// Selection (the pure matrix lives in transport.ts): VITE_VOICE_MODE=ws|direct
-// wins; otherwise a Settings-pasted device key, an explicit VITE_VOICE_WS_URL,
-// then the deploy's /api/ai/voice relay (OPENAI_API_KEY server-side), else ws
-// probes localhost. When
-// nothing is reachable/configured the buttons render nothing.
+// The mic is asked for on the first press and let go a minute after the last
+// one, so quick follow-ups start at once and an idle screen isn't listening.
 
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
+import { currentUser } from "$lib/auth";
+import { apiFetch } from "$lib/native/api";
+import { showNotice } from "$lib/stores";
+import { tr } from "$lib/i18n";
 import {
-  activeTab,
-  holonId,
-  holonName,
-  selection,
-  selectTab,
-  visibleTabs,
-  type Selection,
-} from "$lib/stores";
-import { encodeWav, PcmPlayer } from "$lib/voice/audio";
-import type {
-  BackendEvent,
-  VoiceBackend,
-  VoiceContext,
-} from "$lib/voice/backend";
-import { WsVoiceBackend } from "$lib/voice/ws";
-import {
-  DirectVoiceBackend,
-  hasDirectVoiceKey,
-  serverVoiceConfigured,
-} from "$lib/voice/direct";
-import { pickVoiceMode } from "$lib/voice/transport";
-import { drawerOpen } from "$lib/voice/plan";
-import { deviceVoiceKey } from "$lib/config";
+  concat,
+  downsample,
+  encodeWav,
+  judge,
+  SPEECH_RATE,
+} from "$lib/voice/audio";
+import { addNote, beginRequest } from "$lib/voice/plan";
+import { send, VOICE_ROUTE, type Spoken } from "$lib/voice/turn";
 
-const WS_URL_ENV = import.meta.env.VITE_VOICE_WS_URL as string | undefined;
-const MODE_ENV = (import.meta.env.VITE_VOICE_MODE as string | undefined)
-  ?.trim()
-  .toLowerCase();
-
-/**
- * Which pipeline to talk to (the priority matrix is pickVoiceMode). Resolved
- * on every (re)init, not once at module load, because direct availability
- * depends on the caretaker's device-local key (Settings) which can appear or
- * vanish while the app runs. Async because the last resort before the ws
- * localhost fallback is probing whether this deploy's serverless relay holds
- * a key — the same key AI breakdown speaks with.
- */
-async function resolveVoiceMode(): Promise<"ws" | "direct"> {
-  return pickVoiceMode({
-    modeEnv: MODE_ENV,
-    deviceKey: !!deviceVoiceKey(),
-    wsUrl: !!WS_URL_ENV,
-    clientKey: hasDirectVoiceKey(),
-    // Skip the network probe when an earlier rule already decides the mode.
-    serverConfigured:
-      !MODE_ENV && !deviceVoiceKey() && !WS_URL_ENV && !hasDirectVoiceKey()
-        ? await serverVoiceConfigured()
-        : false,
-  });
-}
-
-/** How long the reply bubble lingers after the agent finishes speaking. */
-const BUBBLE_LINGER_MS = 8_000;
-
+/** Requests can be understood here (typed ones at least). */
 export const available = writable(false);
-export const status = writable<"ready" | "recording" | "thinking" | "speaking">(
-  "ready",
-);
-/** Spoken replies off — the agent still works, answers appear as text only. */
-export const muted = writable(
-  typeof localStorage !== "undefined" &&
-    localStorage.getItem("voice-muted") === "1",
-);
+/** They can be spoken too. */
+export const speech = writable(false);
 export const recording = writable(false);
-export const youSaid = writable("");
-export const holonsSaid = writable("");
-export const activeTool = writable<string | null>(null);
-export const bubbleOpen = writable(false);
 export const typeOpen = writable(false);
-export { drawerOpen };
 
-let backend: VoiceBackend | null = null;
-let player: PcmPlayer | null = null;
+const inFlight = writable(0);
+export const status = derived([recording, inFlight], ([$rec, $n]) =>
+  $rec ? "recording" : $n ? "working" : "idle",
+);
+
+const MIC_KEEP_MS = 60_000;
+/** Under the server's size limit. */
+const MAX_RECORDING_MS = 110_000;
+/** Fingers leave the button before the last syllable has been captured. */
+const TAIL_MS = 180;
+const PROBE_RETRY_MS = 30_000;
+
+let held = false;
 let stream: MediaStream | null = null;
-let audioCtx: AudioContext | null = null;
-let sourceNode: MediaStreamAudioSourceNode | null = null;
-let procNode: ScriptProcessorNode | null = null;
-let pcmChunks: Float32Array[] = [];
-let bubbleTimer: ReturnType<typeof setTimeout> | null = null;
-let inited = false;
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+let limitTimer: ReturnType<typeof setTimeout> | null = null;
+let probeTimer: ReturnType<typeof setTimeout> | null = null;
+let take: {
+  ctx: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  proc: ScriptProcessorNode;
+  chunks: Float32Array[];
+} | null = null;
 
-function showBubble() {
-  bubbleOpen.set(true);
-  if (bubbleTimer) clearTimeout(bubbleTimer);
-  bubbleTimer = null;
+function releaseMic(): void {
+  if (releaseTimer) clearTimeout(releaseTimer);
+  releaseTimer = null;
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = null;
 }
 
-/**
- * Toggle spoken replies. Muting cuts any playback mid-word and tells the
- * backend to stop synthesizing TTS at all (text frames keep flowing).
- */
-export function toggleMute() {
-  muted.update((m) => {
-    const next = !m;
-    try {
-      localStorage.setItem("voice-muted", next ? "1" : "0");
-    } catch {
-      /* private mode — mute just won't survive a reload */
-    }
-    if (next) {
-      player?.stop();
-      status.update((s) => (s === "speaking" ? "ready" : s));
-    }
-    backend?.setMuted(next);
-    return next;
-  });
+/** A proposal is signed by whoever asks for it, so there has to be someone. */
+function signedIn(): boolean {
+  if (get(currentUser)) return true;
+  beginRequest("");
+  addNote({ kind: "login" });
+  return false;
 }
 
-function armBubbleFade() {
-  if (bubbleTimer) clearTimeout(bubbleTimer);
-  bubbleTimer = setTimeout(() => {
-    bubbleOpen.set(false);
-    bubbleTimer = null;
-  }, BUBBLE_LINGER_MS);
-}
-
-/**
- * Dismiss the popup: cut any playback, cancel the in-flight turn (barge-in,
- * same as starting to talk over it), and hide the bubble immediately.
- */
-export function closeBubble() {
-  player?.stop();
-  backend?.bargeIn();
-  status.set("ready");
-  activeTool.set(null);
-  bubbleOpen.set(false);
-  if (bubbleTimer) {
-    clearTimeout(bubbleTimer);
-    bubbleTimer = null;
-  }
-}
-
-function selectionSummary(sel: Selection): string | null {
-  if (!sel) return null;
-  if (sel.kind === "thing") {
-    const it = sel.item;
-    const from =
-      typeof it._holon === "string" ? ` from holon ${it._holon}` : "";
-    return `library item "${it.description || it.id}" (id ${it.id})${from}`;
-  }
-  const q = sel.quest as Record<string, unknown>;
-  const from = typeof q._holon === "string" ? ` from holon ${q._holon}` : "";
-  const kind = sel.kind === "event" ? "calendar event" : "task";
-  return `${kind} "${String(q.title ?? "")}" (id ${String(q.id ?? "")})${from}`;
-}
-
-function uiContext(): VoiceContext {
-  const ctx: VoiceContext = { app: "kiosk" };
-  const holon = get(holonId);
-  if (holon) ctx.holon = holon;
-  const name = get(holonName);
-  if (name) ctx.holonName = name;
-  ctx.view = get(activeTab);
-  // Advertise the tabs the agent may switch to — the backend validates
-  // navigate calls against this list.
-  ctx.views = get(visibleTabs)
-    .map((t) => t.id)
-    .join(",");
-  // Browser-local IANA timezone, so "today at 2" schedules in the user's
-  // local time even when the pipeline runs elsewhere.
+async function submit(said: Spoken): Promise<void> {
+  inFlight.update((n) => n + 1);
   try {
-    ctx.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch {
-    /* leave unset — the backend falls back to its own zone */
-  }
-  const editing = selectionSummary(get(selection));
-  if (editing) ctx.editing = editing;
-  return ctx;
-}
-
-// ── Backend events ─────────────────────────────────────────────────────────
-
-function onBackendEvent(ev: BackendEvent) {
-  switch (ev.type) {
-    case "ready":
-      player = new PcmPlayer(ev.sampleRate);
-      available.set(true);
-      status.set("ready");
-      // Announce where we are so the backend can pre-warm this holon's data
-      // before the first utterance (cold lens reads take seconds).
-      backend?.context(uiContext());
-      // Restore a persisted mute so the backend skips TTS from the first turn.
-      if (get(muted)) backend?.setMuted(true);
-      break;
-    case "down":
-      available.set(false);
-      stopRecording(true);
-      player?.stop();
-      break;
-    case "transcript":
-      youSaid.set(ev.text);
-      holonsSaid.set("");
-      status.set("thinking");
-      showBubble();
-      break;
-    case "tool":
-      activeTool.set(ev.name);
-      showBubble();
-      break;
-    case "assistant":
-      activeTool.set(null);
-      holonsSaid.set(ev.text);
-      showBubble();
-      break;
-    case "tts_start":
-      if (!get(muted)) status.set("speaking");
-      break;
-    case "tts_pcm":
-      // In-flight audio may still arrive right after muting — drop it.
-      if (!get(muted)) player?.enqueuePcm16(ev.pcm);
-      break;
-    case "tts_end":
-      status.set("ready");
-      armBubbleFade();
-      break;
-    case "navigate": {
-      // Agent-driven tab switch (the navigate tool). selectTab also counts
-      // as an interaction, pausing auto-rotation like a touch would.
-      const tab = get(visibleTabs).find((t) => t.id === ev.view);
-      if (tab) selectTab(tab.id);
-      break;
-    }
-    case "plan":
-      // Proposed changes wait in the drawer; the bubble stays for the reply.
-      if (ev.size > 0) drawerOpen.set(true);
-      showBubble();
-      break;
-    case "error":
-      activeTool.set(null);
-      holonsSaid.set(ev.message);
-      status.set("ready");
-      showBubble();
-      armBubbleFade();
-      break;
+    await send(said);
+  } catch (err) {
+    console.error("Voice request failed", err);
+    addNote({ kind: "failed" });
+  } finally {
+    inFlight.update((n) => n - 1);
   }
 }
-
-// ── Push-to-talk capture (mic acquired lazily on first press) ─────────────
 
 export async function startRecording(): Promise<void> {
-  if (get(recording) || !get(available) || !backend) return;
-  // Barge-in: cut any playback and tell the backend to cancel output.
-  player?.stop();
-  backend.bargeIn();
-
-  if (!stream) {
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      holonsSaid.set("Microphone unavailable");
-      showBubble();
-      armBubbleFade();
-      return;
-    }
-  }
-  if (get(recording) || !backend) return; // released while permission prompt was up
-
-  pcmChunks = [];
-  audioCtx = new (
+  if (held || take || !get(speech) || !signedIn()) return;
+  held = true;
+  if (releaseTimer) clearTimeout(releaseTimer);
+  // Made inside the press: Safari only lets a gesture start one.
+  const Ctx =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext: typeof AudioContext })
-      .webkitAudioContext
-  )();
-  sourceNode = audioCtx.createMediaStreamSource(stream);
-  procNode = audioCtx.createScriptProcessor(4096, 1, 1);
-  procNode.onaudioprocess = (e) => {
-    pcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-  };
-  sourceNode.connect(procNode);
-  procNode.connect(audioCtx.destination);
-  recording.set(true);
-  status.set("recording");
-  showBubble();
-}
-
-function concat(chunks: Float32Array[]): Float32Array {
-  let n = 0;
-  for (const c of chunks) n += c.length;
-  const out = new Float32Array(n);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out;
-}
-
-/** Stop capture; `discard` drops the audio (connection lost / teardown). */
-export function stopRecording(discard = false): void {
-  if (!get(recording)) return;
-  recording.set(false);
-  const ctx = audioCtx;
-  procNode?.disconnect();
-  sourceNode?.disconnect();
-  procNode = null;
-  sourceNode = null;
-  audioCtx = null;
-  if (!ctx) return;
-
-  const pcm = concat(pcmChunks);
-  pcmChunks = [];
-  const rate = ctx.sampleRate;
-  void ctx.close();
-  if (discard || pcm.length === 0 || !backend) {
-    status.set("ready");
+      .webkitAudioContext;
+  const ctx = new Ctx();
+  void ctx.resume();
+  try {
+    if (!stream?.active)
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+  } catch {
+    held = false;
+    void ctx.close();
+    showNotice(tr("voice.micUnavailable"));
     return;
   }
-
-  // Send WAV at the native capture rate; the STT normalizes it.
-  backend.utterance(encodeWav(pcm, rate), uiContext());
-  // Immediate feedback: the bubble opens with animated dots right away —
-  // STT + the first model pass can take a while and must not look frozen.
-  youSaid.set("");
-  holonsSaid.set("");
-  status.set("thinking");
-  showBubble();
+  if (!held) {
+    // Let go while the browser was still asking for the mic.
+    void ctx.close();
+    releaseMic();
+    return;
+  }
+  const source = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks: Float32Array[] = [];
+  proc.onaudioprocess = (e) => {
+    chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  };
+  source.connect(proc);
+  proc.connect(ctx.destination);
+  take = { ctx, source, proc, chunks };
+  recording.set(true);
+  limitTimer = setTimeout(() => stopRecording(), MAX_RECORDING_MS);
 }
 
-/** Run pasted/typed text through the same agent pipeline (STT skipped). */
+/** The button was let go; `discard` drops what was said (page going away). */
+export function stopRecording(discard = false): void {
+  held = false;
+  if (limitTimer) clearTimeout(limitTimer);
+  limitTimer = null;
+  if (!get(recording)) return;
+  recording.set(false);
+  if (discard) finish(true);
+  else setTimeout(() => finish(false), TAIL_MS);
+}
+
+function finish(discard: boolean): void {
+  if (!take) return;
+  const { ctx, source, proc, chunks } = take;
+  take = null;
+  source.disconnect();
+  proc.disconnect();
+  const rate = ctx.sampleRate;
+  void ctx.close();
+  releaseTimer = setTimeout(releaseMic, MIC_KEEP_MS);
+  if (discard) return;
+
+  const samples = concat(chunks);
+  const verdict = judge(samples, rate);
+  if (verdict !== "ok") {
+    showNotice(
+      tr(verdict === "short" ? "voice.holdToTalk" : "voice.nothingHeard"),
+    );
+    return;
+  }
+  const wav = encodeWav(downsample(samples, rate), Math.min(rate, SPEECH_RATE));
+  void submit({ audio: wav });
+}
+
+/** A typed or pasted request takes the same path, minus the recording. */
 export function sendTyped(text: string): boolean {
   const trimmed = text.trim();
-  if (!trimmed || !backend || !get(available)) return false;
-  player?.stop();
-  backend.bargeIn();
-  backend.text(trimmed, uiContext());
+  if (!trimmed || !get(available)) return false;
   typeOpen.set(false);
-  youSaid.set(trimmed);
-  holonsSaid.set("");
-  status.set("thinking");
-  showBubble();
+  if (signedIn()) void submit({ text: trimmed });
   return true;
 }
 
-function makeBackend(mode: "ws" | "direct"): VoiceBackend {
-  return mode === "direct"
-    ? new DirectVoiceBackend()
-    : new WsVoiceBackend(WS_URL_ENV ?? "ws://localhost:8787");
+async function probe(): Promise<void> {
+  try {
+    const res = await apiFetch(VOICE_ROUTE);
+    const body = (await res.json()) as {
+      configured?: boolean;
+      speech?: boolean;
+    };
+    available.set(!!body.configured);
+    speech.set(!!body.speech && !!navigator.mediaDevices?.getUserMedia);
+  } catch {
+    // A wall screen can boot before its network does.
+    probeTimer = setTimeout(() => void probe(), PROBE_RETRY_MS);
+  }
 }
 
-// Mode resolution can await the server-relay probe; the generation counter
-// makes sure only the latest (re)init's resolution installs a backend — a
-// teardown or refresh that lands mid-probe voids the older one.
-let generation = 0;
-
-function startBackend(): void {
-  const gen = ++generation;
-  void resolveVoiceMode().then((mode) => {
-    if (!inited || gen !== generation) return;
-    backend = makeBackend(mode);
-    backend.start(onBackendEvent);
-  });
-}
-
-/**
- * Re-evaluate mode + availability after a Settings change (e.g. the caretaker
- * added or cleared the device's voice API key) — no reload needed.
- */
-export function refreshVoice(): void {
-  if (!inited) return;
-  stopRecording(true);
-  player?.stop();
-  backend?.stop();
-  backend = null;
-  available.set(false);
-  status.set("ready");
-  startBackend();
-}
-
-/** Start the backend; returns a teardown. Safe to call once from the layout. */
+/** Ask the server what it offers; returns a teardown for the layout. */
 export function initVoice(): () => void {
-  if (inited) return () => {};
-  inited = true;
-  startBackend();
+  void probe();
   return () => {
-    inited = false;
-    if (bubbleTimer) clearTimeout(bubbleTimer);
+    if (probeTimer) clearTimeout(probeTimer);
     stopRecording(true);
-    player?.stop();
-    stream?.getTracks().forEach((t) => t.stop());
-    stream = null;
-    backend?.stop();
-    backend = null;
+    releaseMic();
     available.set(false);
+    speech.set(false);
   };
 }

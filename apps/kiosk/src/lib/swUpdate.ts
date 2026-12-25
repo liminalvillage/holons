@@ -13,7 +13,7 @@
 // (and whenever the screen wakes or the network comes back), and when one takes
 // control it reloads the page — but only once the screen is unattended, so an update
 // never yanks the board out from under someone reading, editing, or
-// mid-voice-conversation.
+// in the middle of a spoken request.
 
 import { get } from "svelte/store";
 import {
@@ -25,11 +25,8 @@ import {
   completionRequest,
 } from "./stores";
 import { loginOpen } from "./auth";
-import {
-  status as voiceStatus,
-  bubbleOpen,
-  typeOpen,
-} from "./voice/controller";
+import { status as voiceStatus, typeOpen } from "./voice/controller";
+import { panelOpen } from "./voice/plan";
 
 /**
  * How often to ask the browser to re-check the service worker script. Ten
@@ -50,9 +47,9 @@ function safeToReload(): boolean {
     !get(userMenuOpen) &&
     !get(keySheetOpen) &&
     !get(loginOpen) &&
-    !get(bubbleOpen) &&
+    !get(panelOpen) &&
     !get(typeOpen) &&
-    get(voiceStatus) === "ready"
+    get(voiceStatus) === "idle"
   );
 }
 

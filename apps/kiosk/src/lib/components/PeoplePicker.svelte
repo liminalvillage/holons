@@ -7,6 +7,7 @@
   // one go, unless the list holds one person at most. What the list *means* is core's
   // (`hostsOf`, `setParticipants`); this only edits the array the card form
   // will save.
+  import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import type { QuestParticipant } from "@holons/core/tasks";
   import { personName } from "$lib/data";
@@ -20,6 +21,14 @@
   export let removeLabel: (name: string) => string = (name) => name;
   /** One person at most (a role's fixed holder): a pick replaces them. */
   export let single = false;
+
+  /** The list as a pick or a removal left it, for a caller that only reads. */
+  const dispatch = createEventDispatcher<{ change: QuestParticipant[] }>();
+
+  function set(next: QuestParticipant[]) {
+    people = next;
+    dispatch("change", next);
+  }
 
   const nameOf = (p: QuestParticipant): string => personName(p);
 
@@ -36,18 +45,18 @@
 
   function put(m: PersonOption) {
     if (taken.has(String(m.id))) return;
-    people = single ? [toPerson(m)] : [...people, toPerson(m)];
+    set(single ? [toPerson(m)] : [...people, toPerson(m)]);
   }
 
   /** Several at once (the multi pick): everyone not already on the list. */
   function putMany(list: PersonOption[]) {
     const fresh = list.filter((m) => !taken.has(String(m.id)));
     if (!fresh.length) return;
-    people = [...people, ...fresh.map(toPerson)];
+    set([...people, ...fresh.map(toPerson)]);
   }
 
   function remove(id: string | number | undefined) {
-    people = people.filter((h) => String(h.id) !== String(id));
+    set(people.filter((h) => String(h.id) !== String(id)));
   }
 </script>
 

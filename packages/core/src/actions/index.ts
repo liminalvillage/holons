@@ -13,3 +13,4 @@ export * from './match.js';
 export * from './resolve.js';
 export * from './stage.js';
 export * from './apply.js';
+export * from './intent.js';

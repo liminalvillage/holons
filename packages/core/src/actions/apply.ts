@@ -11,7 +11,7 @@
 // person's own holon is not a port: the write itself makes it.
 
 import type { Quest, QuestParticipant } from '../tasks/types.js';
-import { applyOp, creditedForCompletion, type Changeset, type PrivacyOp, type StagedChange } from './stage.js';
+import { applyOp, creditedForCompletion, type Changeset, type LoanOp, type PrivacyOp, type StagedChange } from './stage.js';
 
 export interface ApplyPorts {
   get(holon: string, lens: string, key: string): Promise<Quest | null | undefined>;
@@ -26,6 +26,12 @@ export interface ApplyPorts {
    * Absent → privacy changes fail with a clear message.
    */
   privacy?(holon: string, lens: string, key: string, op: PrivacyOp): Promise<boolean>;
+  /**
+   * Lend or take back a library item with the consumer's lending flow, which
+   * re-checks the bookings and keeps the accounts. Null when it landed, else
+   * why not. Absent → loans fail with a clear message.
+   */
+  loan?(holon: string, key: string, op: LoanOp): Promise<string | null>;
   /** After a participant write landed — e.g. tell the person. */
   afterParticipants?(
     holon: string,
@@ -51,6 +57,11 @@ export async function applyChange(change: StagedChange, ports: ApplyPorts): Prom
     if (op.type === 'create') {
       const ok = await ports.put(holon, lens, op.task);
       return ok ? { id, ok, record: op.task } : fail(id, 'The write was denied.');
+    }
+    if (op.type === 'loan') {
+      if (!ports.loan) return fail(id, 'This surface cannot lend library items.');
+      const refused = await ports.loan(holon, key, op);
+      return refused ? fail(id, refused) : { id, ok: true };
     }
     let fresh: Quest | null | undefined;
     try {

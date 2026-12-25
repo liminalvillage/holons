@@ -192,30 +192,28 @@ dashboard takes the same modules as pages under `/<holon>/x/<id>`.
 
 ## Voice
 
-The voice widget (hold-to-talk + typed transcripts) runs one of two pipelines
-behind the same UI:
+Hold the button, speak, let go. What was said comes back as proposed changes,
+each to accept, correct by tapping the wrong value, or discard. Nothing is
+written before it is accepted, and the kiosk never answers with sound or text.
+The keyboard button takes the same request typed.
 
-| Mode     | Pipeline                                                                                                                                                                    | Enable with                                                     |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `ws`     | A [`@holons/voice-ui`](../../packages/voice-ui) server owns STT → agent → TTS (local models or hosted APIs)                                                                 | `VITE_VOICE_WS_URL` (defaults to probing `ws://localhost:8787`) |
-| `direct` | The browser drives the OpenAI pipeline through the deploy's `/api/ai/voice` relay: Whisper STT → chat-completions agent loop with in-page tools over Holosphere → tts-1 TTS | `OPENAI_API_KEY` in the deploy's server env                     |
+One request is one call to the deploy's `/api/ai/voice`: speech to text, then
+one Claude call that names the actions, which the browser stages with the
+person's own key ([`docs/voice-staging.md`](../../docs/voice-staging.md)). It
+needs, in the deploy's server env:
 
-Direct mode needs no companion server — a deployed kiosk speaks on its own,
-through its session-gated `/api/ai/voice` relay, so the key never leaves the
-server. (A key an earlier build stored on a device is still honoured.)
+- `ANTHROPIC_API_KEY`: understands requests. Without it the buttons stay hidden.
+- `OPENAI_API_KEY`: speech to text. Without it only the keyboard button shows.
+  `OPENAI_BASE_URL` points it at another server with the same transcription
+  endpoint, `VOICE_STT_MODEL` names another model (`whisper-1`).
+
+`/api/ai/*` allows 12 requests a minute per address (`@holons/core/ops`).
 
 Text AI — task breakdown and drafting a record from a description — runs on
 Claude through `/api/ai/breakdown` and `/api/ai/draft`, with
 `ANTHROPIC_API_KEY` (and optionally `HOLONS_AI_MODEL`, default
 `claude-opus-5-5`) in the deploy's server env. Without it those buttons stay
 hidden.
-
-`VITE_VOICE_MODE=ws|direct` picks the mode explicitly; otherwise an explicit
-`VITE_VOICE_WS_URL` keeps `ws`, else an available key enables `direct`. With
-neither, the buttons stay hidden. There is no build-time key — anything baked
-into the bundle is public. Optional model overrides:
-`VITE_VOICE_LLM_MODEL` (`gpt-4o-mini`), `VITE_VOICE_STT_MODEL` (`whisper-1`),
-`VITE_VOICE_TTS_MODEL` (`tts-1`), `VITE_VOICE_TTS_VOICE` (`alloy`).
 
 ## Develop
 

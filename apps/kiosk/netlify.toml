@@ -37,7 +37,7 @@
   # was skipped as "no content change" and never reached the screens. Build
   # whenever the app OR any workspace dependency it bundles has changed
   # (non-zero exit = build).
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../../packages/core ../../packages/holosphere ../../packages/ai-ui"
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../../packages/core ../../packages/holosphere"
 
 [build.environment]
   # Node 24: the functions runtime must have a global WebSocket (Node ≥ 22),
@@ -52,10 +52,8 @@
   # contract). Whitelist them so Netlify's secrets scanner doesn't flag them.
   # NEVER add a private key here.
   #
-  # Voice note: do NOT set VITE_OPENAI_API_KEY on Netlify — it would bake the
-  # key into the public bundle. The "direct" voice mode takes its key from the
-  # kiosk's Settings panel instead, per device (localStorage); the env var is a
-  # local-dev fallback only.
+  # Voice note: OPENAI_API_KEY (speech) and ANTHROPIC_API_KEY (understanding it)
+  # are read by the server route only. Never give either a VITE_ prefix.
   SECRETS_SCAN_OMIT_KEYS = "VITE_KIOSK_HOLON,VITE_KIOSK_APP,VITE_KIOSK_RELAYS,VITE_HOLONS_APP,VITE_TELEGRAM_BOT_USERNAME,VITE_HOLON_NOUN"
 
 # @sveltejs/adapter-netlify writes the render function to

@@ -19,6 +19,8 @@
 // Pure: everything it needs comes in the context.
 
 import type { Quest, QuestParticipant } from '../tasks/types.js';
+import type { BorrowActor, LibraryItem } from '../library/types.js';
+import { hasTime, minuteKey, ymd } from '../library/bookings.js';
 import { createTask } from '../tasks/creation.js';
 import {
   buildScheduleFields,
@@ -62,12 +64,14 @@ export interface ResolveContext {
   quests: Quest[];
   /** The holon's member roster (`users` lens rows). */
   users: PersonLike[];
+  /** The library as the user sees it, for the library actions. */
+  items?: LibraryItem[];
   /** Holons a task may be shared with (partners, registry hits): id + name. */
   holons?: HolonLike[];
   /** The speaker, as a participant record. */
   actor: QuestParticipant;
   /** What "it" may refer to. */
-  focus?: { lastStagedTaskId?: string | null; openTaskId?: string | null };
+  focus?: { lastStagedTaskId?: string | null; openTaskId?: string | null; openItemId?: string | null };
   /** Now — relative dates resolve against it. Defaults to the wall clock. */
   now?: Date;
 }
@@ -93,17 +97,28 @@ export type ResolvedAction =
       quest: Quest;
       user: QuestParticipant;
     }
-  | { name: 'task_complete'; holon: string; quest: Quest; completer: QuestParticipant };
+  | { name: 'task_complete'; holon: string; quest: Quest; completer: QuestParticipant }
+  | { name: 'library_borrow'; holon: string; item: LibraryItem; actor: BorrowActor; start: string; end: string }
+  | { name: 'library_return'; holon: string; item: LibraryItem; actor: BorrowActor };
+
+/** What a call may name that resolution has to find. */
+export type ResolveField = 'task' | 'user' | 'holon' | 'item';
 
 export type ResolveOutcome =
   | { kind: 'ok'; resolved: ResolvedAction; warnings: string[] }
   | {
       kind: 'ambiguous';
-      field: 'task' | 'user' | 'holon';
+      field: ResolveField;
       candidates: Array<{ id: string; title: string }>;
       message: string;
     }
-  | { kind: 'not_found'; field: 'task' | 'user' | 'holon'; message: string }
+  | {
+      kind: 'not_found';
+      field: ResolveField;
+      /** The reference that matched nothing, as it was given. */
+      ref: string;
+      message: string;
+    }
   | { kind: 'invalid'; message: string };
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v));
@@ -159,6 +174,21 @@ function resolveTask(input: Record<string, unknown>, ctx: ResolveContext): TaskL
   const taskRef = str(input.taskRef);
   const items = quests as Array<Record<string, unknown>>;
 
+  // The caller could not tell which of these is meant: neither can we.
+  const several = (Array.isArray(input.taskIds) ? input.taskIds : [])
+    .map((id) => byId(quests, str(id)))
+    .filter((q): q is Quest => !!q);
+  if (!taskId && several.length > 1) {
+    const candidates = several.map((q) => ({ id: String(q.id), title: q.title }));
+    return {
+      kind: 'ambiguous',
+      field: 'task',
+      candidates,
+      message: 'Several tasks match: ' + candidates.map((c) => `"${c.title}"`).join(', ') + '. Ask the user which one.',
+    };
+  }
+  if (!taskId && several.length === 1) return { quest: several[0], warnings: [] };
+
   if (taskId) {
     const quest = byId(quests, taskId);
     if (quest) {
@@ -207,6 +237,7 @@ function resolveTask(input: Record<string, unknown>, ctx: ResolveContext): TaskL
   return {
     kind: 'not_found',
     field: 'task',
+    ref: taskRef || taskId,
     message:
       `No task matches ${taskRef ? `"${taskRef}"` : taskId ? `id "${taskId}"` : 'the request'}. ` +
       `Real tasks: ${digest(quests)}. Ask the user which one they mean if unclear.`,
@@ -259,6 +290,7 @@ function resolvePerson(input: Record<string, unknown>, ctx: ResolveContext): Per
   return {
     kind: 'not_found',
     field: 'user',
+    ref,
     message:
       `No member matches "${ref}". Members: ` +
       ctx.users
@@ -344,14 +376,83 @@ export function resolveHolon(ref: string, holons: readonly HolonLike[]): { holon
   return {
     kind: 'not_found',
     field: 'holon',
+    ref: needle,
     message: `No holon called "${needle}"` + (holons.length ? ' among ' + holons.map((h) => `"${h.name ?? h.id}"`).join(', ') : '') + '.',
   };
+}
+
+// ── Library ─────────────────────────────────────────────────────────────────
+
+/** What a library item is called: `description` holds the name it was added under. */
+export function itemTitle(item: LibraryItem): string {
+  return str(item.description) || str(item.name) || str(item.id);
+}
+
+function resolveItem(
+  input: Record<string, unknown>,
+  ctx: ResolveContext,
+): { item: LibraryItem } | ResolveOutcome {
+  const items = ctx.items ?? [];
+  const itemId = str(input.itemId);
+  const exact = itemId ? items.find((i) => String(i.id) === itemId) : undefined;
+  if (exact) return { item: exact };
+  const itemRef = str(input.itemRef);
+  const titled = items.map((i) => ({ id: String(i.id), title: itemTitle(i) }));
+  for (const needle of [itemRef, itemId, ctx.utterance].filter(Boolean)) {
+    const found = fuzzyFindByTitle(needle, titled);
+    if (!found) continue;
+    if ('id' in found) return { item: items.find((i) => String(i.id) === found.id)! };
+    return {
+      kind: 'ambiguous',
+      field: 'item',
+      candidates: found.candidates,
+      message: 'Several items match: ' + found.candidates.map((c) => `"${c.title}"`).join(', ') + '. Ask the user which one.',
+    };
+  }
+  const ref = itemRef || itemId;
+  const open = !ref && ctx.focus?.openItemId;
+  const inFocus = open ? items.find((i) => String(i.id) === open) : undefined;
+  if (inFocus) return { item: inFocus };
+  return {
+    kind: 'not_found',
+    field: 'item',
+    ref,
+    message: `No library item matches "${ref}". Items: ${titled.slice(0, 40).map((i) => `"${i.title}"`).join(', ')}.`,
+  };
+}
+
+const LOAN_DAYS = 7;
+const BOUND = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+
+/** The stretch a loan covers: from now, for a week, unless the call says otherwise. */
+function resolveLoan(input: Record<string, unknown>, now: Date): { start: string; end: string } | { error: string } {
+  const start = str(input.start);
+  const end = str(input.end);
+  for (const b of [start, end]) if (b && !BOUND.test(b)) return { error: `Bad date "${b}" — use YYYY-MM-DD or YYYY-MM-DDTHH:mm.` };
+  const timed = hasTime(end || start);
+  const from = start || (timed ? minuteKey(now) : ymd(now));
+  if (end) return { start: from, end };
+  const until = new Date(timed ? from : `${from}T00:00`);
+  until.setDate(until.getDate() + LOAN_DAYS);
+  return { start: from, end: timed ? minuteKey(until) : ymd(until) };
 }
 
 export function resolveAction(call: ActionCall, ctx: ResolveContext): ResolveOutcome {
   const input = call.input ?? {};
   const now = ctx.now ?? new Date();
   const holon = str(input.holon) || ctx.holonId;
+
+  if (call.name === 'library_borrow' || call.name === 'library_return') {
+    const found = resolveItem(input, ctx);
+    if (!('item' in found)) return found;
+    const actor = { ...participantRecord(ctx.actor), id: ctx.actor.id ?? '' } as BorrowActor;
+    if (call.name === 'library_return') {
+      return { kind: 'ok', resolved: { name: call.name, holon, item: found.item, actor }, warnings: [] };
+    }
+    const span = resolveLoan(input, now);
+    if ('error' in span) return { kind: 'invalid', message: span.error };
+    return { kind: 'ok', resolved: { name: call.name, holon, item: found.item, actor, ...span }, warnings: [] };
+  }
 
   if (call.name === 'task_create') {
     const title = str(input.title);

@@ -1,17 +1,64 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Browser audio helpers for the voice widget (mirrors apps/web/src/lib/voice).
-//
-// - encodeWav: push-to-talk capture gives us Float32 mono PCM; we wrap it as a
-//   16-bit PCM WAV so the server's STT (OpenAI Whisper / whisper.cpp) can read it.
-// - PcmPlayer: the server streams 16-bit PCM chunks (24 kHz mono); we schedule
-//   them back-to-back via Web Audio and can stop instantly for barge-in.
+// What the talk button does to a recording before it is sent: 16 kHz mono,
+// which is all speech recognition uses and a third of the upload, as a WAV.
+
+/** The rate recordings are sent at. */
+export const SPEECH_RATE = 16_000;
+/** Shorter than this is a tap, not a message. */
+const MIN_SECONDS = 0.35;
+/** Below this loudness nobody spoke (full scale is 1). */
+const SILENCE_RMS = 0.004;
+
+export function concat(chunks: Float32Array[]): Float32Array {
+  const out = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+/** Averaged down to `to`; a slower recording is left as it is. */
+export function downsample(
+  samples: Float32Array,
+  from: number,
+  to = SPEECH_RATE,
+): Float32Array {
+  if (from <= to) return samples;
+  const step = from / to;
+  const out = new Float32Array(Math.floor(samples.length / step));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * step);
+    const b = Math.min(samples.length, Math.floor((i + 1) * step));
+    let sum = 0;
+    for (let k = a; k < b; k++) sum += samples[k];
+    out[i] = sum / Math.max(1, b - a);
+  }
+  return out;
+}
+
+/**
+ * Whether a recording is worth sending. A recogniser given silence makes
+ * words up, and those would come back as proposals nobody asked for.
+ */
+export function judge(
+  samples: Float32Array,
+  rate: number,
+): "ok" | "short" | "silent" {
+  if (samples.length < rate * MIN_SECONDS) return "short";
+  const win = Math.floor(rate / 10);
+  for (let at = 0; at + win <= samples.length; at += win) {
+    let sum = 0;
+    for (let i = at; i < at + win; i++) sum += samples[i] * samples[i];
+    if (Math.sqrt(sum / win) >= SILENCE_RMS) return "ok";
+  }
+  return "silent";
+}
 
 /** Encode mono Float32 samples as a 16-bit PCM WAV. */
-export function encodeWav(
-  samples: Float32Array,
-  sampleRate: number,
-): Uint8Array {
+export function encodeWav(samples: Float32Array, sampleRate: number): Blob {
   const bytes = new ArrayBuffer(44 + samples.length * 2);
   const view = new DataView(bytes);
   const writeStr = (off: number, s: string) => {
@@ -35,77 +82,5 @@ export function encodeWav(
     const s = Math.max(-1, Math.min(1, samples[i]));
     view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
   }
-  return new Uint8Array(bytes);
-}
-
-export function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + step));
-  }
-  return btoa(bin);
-}
-
-export function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/** Gapless player for streamed 16-bit PCM chunks; stop() enables barge-in. */
-export class PcmPlayer {
-  private ctx: AudioContext | null = null;
-  private nextTime = 0;
-  private sources: AudioBufferSourceNode[] = [];
-
-  constructor(private readonly sampleRate: number) {}
-
-  private context(): AudioContext {
-    if (!this.ctx) {
-      const Ctor: typeof AudioContext =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      this.ctx = new Ctor({ sampleRate: this.sampleRate });
-    }
-    return this.ctx;
-  }
-
-  enqueuePcm16(bytes: Uint8Array): void {
-    const ctx = this.context();
-    const usable = bytes.length - (bytes.length % 2);
-    const int16 = new Int16Array(usable / 2);
-    for (let i = 0; i < int16.length; i++) {
-      int16[i] = ((bytes[i * 2] | (bytes[i * 2 + 1] << 8)) << 16) >> 16;
-    }
-    const f32 = new Float32Array(int16.length);
-    for (let i = 0; i < int16.length; i++) f32[i] = int16[i] / 0x8000;
-
-    const buffer = ctx.createBuffer(1, f32.length, this.sampleRate);
-    buffer.getChannelData(0).set(f32);
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(ctx.destination);
-    const at = Math.max(ctx.currentTime, this.nextTime);
-    src.start(at);
-    this.nextTime = at + buffer.duration;
-    src.onended = () => {
-      this.sources = this.sources.filter((s) => s !== src);
-    };
-    this.sources.push(src);
-  }
-
-  stop(): void {
-    for (const s of this.sources) {
-      try {
-        s.stop();
-      } catch {
-        /* already stopped */
-      }
-    }
-    this.sources = [];
-    this.nextTime = 0;
-  }
+  return new Blob([bytes], { type: "audio/wav" });
 }

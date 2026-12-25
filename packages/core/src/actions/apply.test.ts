@@ -107,3 +107,23 @@ describe('applyChange', () => {
     expect(db.v1.participants).toEqual([actor]); // the failed add never landed; completer credited
   });
 });
+
+describe('loans', () => {
+  const item = { id: 'd1', description: 'Cordless drill', bookings: [] } as never;
+  const change = stage({ name: 'library_borrow', input: { itemRef: 'drill' } }, { ...ctx('take the drill'), items: [item] });
+
+  it('go through the consumer\'s lending flow, never a plain write', async () => {
+    const put = vi.fn(async () => true);
+    const loan = vi.fn(async () => null);
+    const { ports } = fakeStore({});
+    expect(await applyChange(change, { ...ports, put, loan })).toEqual({ id: change.id, ok: true });
+    expect(loan).toHaveBeenCalledWith('h', 'd1', expect.objectContaining({ verb: 'borrow' }));
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('say why when refused, or when the surface has no library', async () => {
+    const { ports } = fakeStore({});
+    expect(await applyChange(change, { ...ports, loan: async () => 'overlaps' })).toMatchObject({ ok: false, error: 'overlaps' });
+    expect(await applyChange(change, ports)).toMatchObject({ ok: false });
+  });
+});
