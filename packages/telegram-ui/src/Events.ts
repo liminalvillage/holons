@@ -22,9 +22,9 @@ import {
     saveTasksToHolon,
     planTaskCompletion,
     executeCompletionPlan,
-    hasParticipant,
-    toggleParticipant,
-    toggleAppreciation,
+    toggleJoin,
+    toggleAppreciate,
+    mayCompleteCard,
     hostsOf,
     agendaEntries,
     isEventQuest,
@@ -369,9 +369,8 @@ export default class Events {
 
             // Participation XOR appreciation is owned by @holons/core; completed
             // events are short-circuited by handleCompletedEventInteraction above.
-            const toggled = action === 'join'
-                ? toggleParticipant(event, sender)
-                : toggleAppreciation(event, sender);
+            const press = action === 'join' ? toggleJoin : toggleAppreciate;
+            const { quest: toggled } = await press(this.db, holonId, event, sender);
             event.participants = toggled.participants;
             event.appreciation = toggled.appreciation;
 
@@ -399,8 +398,7 @@ export default class Events {
         if (!await this.eventExists(event, ctx, eventID)) return;
 
         const completerId = ctx.from.id;
-        const canComplete = event.initiator.id === completerId ||
-                           hasParticipant(event, completerId) ||
+        const canComplete = await mayCompleteCard(this.db, holonId, event, completerId) ||
                            await this.checkUserAdmin(completerId, holonId);
 
         if (!canComplete) {

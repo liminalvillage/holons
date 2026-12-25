@@ -24,11 +24,14 @@ import {
     saveTasksToHolon,
     planTaskCompletion,
     executeCompletionPlan,
-    addParticipant,
     removeParticipant,
-    hasParticipant,
-    toggleParticipant,
-    toggleAppreciation,
+    joinCard,
+    leaveCard,
+    toggleJoin,
+    toggleAppreciate,
+    takesPart,
+    mayCompleteCard,
+    logTimeOnCard,
     toggleStopper,
     questChats,
     myTasks,
@@ -558,9 +561,8 @@ export default class Quests {
             // Participation and appreciation are mutually exclusive per member;
             // @holons/core owns that rule (doer XOR thanker). Completed quests
             // are already short-circuited by handleCompletedQuestInteraction above.
-            const toggled = action === 'join'
-                ? toggleParticipant(quest, sender)
-                : toggleAppreciation(quest, sender);
+            const press = action === 'join' ? toggleJoin : toggleAppreciate;
+            const { quest: toggled, on } = await press(this.db, holonId, quest, sender);
             quest.participants = toggled.participants;
             quest.appreciation = toggled.appreciation;
 
@@ -570,9 +572,7 @@ export default class Quests {
             // holon" across UIs. Here only the DM: drop it on leave.
             let joined = false;
             if (action === 'join') {
-                joined = (quest.participants || []).some(
-                    (p) => String(p?.id) === String(sender.id)
-                );
+                joined = on;
                 if (!joined) await this.removeTelegramHologramMessage(ctx, quest, sender.id);
             }
 
@@ -655,8 +655,7 @@ export default class Quests {
         }
 
         const completerId = ctx.from.id;
-        const canComplete = quest.initiator.id === completerId ||
-                           hasParticipant(quest, completerId) ||
+        const canComplete = await mayCompleteCard(this.db, holonId, quest, completerId) ||
                            await this.checkUserAdmin(completerId, holonId);
 
         if (!canComplete) {
@@ -781,25 +780,11 @@ export default class Quests {
             }
             if (await this.handleCompletedQuestInteraction(ctx, quest, holonId, messageId, language)) return;
 
-            const userId = sender.id;
-
-            if (!quest.timeTracking[userId]) quest.timeTracking[userId] = 0;
-
-            // Perform the time tracking operation
-            if (isAdding) {
-                quest.timeTracking[userId] += amount;
-                quest.participants = addParticipant(quest, sender).participants;
-            } else if (quest.timeTracking[userId] >= amount) {
-                quest.timeTracking[userId] -= amount;
-
-                if (quest.timeTracking[userId] === 0 &&
-                    quest.initiator.id !== sender.id &&
-                    !quest.appreciation.some(u => String(u.id) === String(sender.id))) {
-                    quest.participants = removeParticipant(quest, sender.id).participants;
-                }
-            } else {
-                return; // Not enough time to remove
-            }
+            // Whose hours, and what they do to the participants, is core's rule.
+            const logged = await logTimeOnCard(this.db, holonId, quest, sender, isAdding ? amount : -amount);
+            if (!logged.ok) return; // Not enough time to remove
+            quest.timeTracking = logged.task.timeTracking;
+            quest.participants = logged.task.participants;
 
             // Unified save and update - pass interacting user for personal hologram
             await this.updateMessage(ctx, quest, language, {
@@ -2287,7 +2272,7 @@ export default class Quests {
 
             // Add individual user buttons
             for (const user of users) {
-                const isSelected = hasParticipant(quest, user.id);
+                const isSelected = await takesPart(this.db, holonId, quest, user.id);
                 const status = isSelected ? '✅' : '⬜️';
                 const displayName = getDisplayName(user);
 
@@ -2355,16 +2340,17 @@ export default class Quests {
             }
 
             // Toggle participant
-            if (hasParticipant(quest, userId)) {
-                // Remove user from participants
-                quest = removeParticipant(quest, userId);
+            const left = await leaveCard(this.db, holonId, quest, { id: userId });
+            if (left.changed) {
+                quest = left.quest;
             } else {
                 // Add user to participants
                 const users = await this.getUsers(holonId);
                 const user = users.find(u => String(u.id) === String(userId));
                 if (user) {
                     // Remove holonId ("This Holon") if it exists
-                    quest = removeParticipant(addParticipant(quest, user), holonId);
+                    const joined = await joinCard(this.db, holonId, quest, user);
+                    quest = removeParticipant(joined.quest, holonId);
                 }
             }
 

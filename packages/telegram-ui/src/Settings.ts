@@ -34,6 +34,7 @@ import {
 import { REAEventStore } from '@holons/core/rea';
 import { audience, lock, share, unlock, unshare } from '@holons/core/privacy';
 import { parseClaimPayload, recordHolonClaim } from '@holons/core/claims';
+import { joinCard, takesPart } from '@holons/core/tasks';
 import { KEY_LINK_DEEPLINK_PREFIX } from '@holons/core/users';
 import {
   acceptTelegramLink,
@@ -6047,11 +6048,20 @@ export default class Settings {
         }
       }
 
-      const alreadyIn = participants.some(
-        p =>
-          (p.id && String(p.id) === String(user.id)) ||
-          (p.username && p.username === user.username)
-      );
+      const isCard = lens === 'quests';
+      const alreadyIn =
+        participants.some(
+          p =>
+            (p.id && String(p.id) === String(user.id)) ||
+            (p.username && p.username === user.username)
+        ) ||
+        (isCard &&
+          (await takesPart(
+            this.db,
+            targetHolonId,
+            { ...item, participants },
+            user.id
+          )));
 
       if (alreadyIn) {
         await ctx.reply(
@@ -6060,16 +6070,22 @@ export default class Settings {
         return;
       }
 
-      participants.push({
+      const entry = {
         id: user.id,
         first_name: user.first_name,
         last_name: user.last_name || '',
         username: user.username || '',
         name: userName,
         date: Date.now(),
-      });
-
-      item.participants = participants;
+      };
+      if (isCard) {
+        const card = { ...item, participants };
+        item = (await joinCard(this.db, targetHolonId, card, entry)).quest;
+        participants = item.participants;
+      } else {
+        participants.push(entry);
+        item.participants = participants;
+      }
       // Use the holosphere wrapper so nested fields land as a graph node,
       // not as a stringified blob that breaks subsequent reads.
       await this.db.put(targetHolonId, lens, item);
