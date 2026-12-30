@@ -41,7 +41,9 @@ export const handle: Handle = async ({ event, resolve }) => {
   try {
     set("X-Frame-Options", "DENY");
     set("Content-Security-Policy", "frame-ancestors 'none'");
-    set("Referrer-Policy", "no-referrer");
+    // Nothing to any other site, but not "no-referrer": with that a browser
+    // sends `Origin: null` with our own forms, and SvelteKit refuses them.
+    set("Referrer-Policy", "same-origin");
     set("X-Content-Type-Options", "nosniff");
     if (!event.url.pathname.startsWith("/_app/"))
       set("Cache-Control", "no-store");
