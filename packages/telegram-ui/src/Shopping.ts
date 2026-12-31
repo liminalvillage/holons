@@ -9,8 +9,10 @@
  */
 
 import { Markup, Telegraf } from 'telegraf';
+import type { InlineKeyboardButton } from 'telegraf/types';
 import * as utils from './utilities.js';
 import { askArgs } from './AskMissing.js';
+import { miniAppButton } from './MiniApps.js';
 
 import {
   createEmptyChecklist,
@@ -128,6 +130,8 @@ interface AnyCtx {
   chat?: { id: number | string };
   match?: RegExpMatchArray;
   from?: { id: number; username?: string; first_name?: string };
+  /** The bot the update came to: its username names the Mini App links. */
+  botInfo?: { username?: string };
   message?: TopicMessage & { text: string };
   /** Present on inline-button taps; `message` is the bot's list message. */
   callbackQuery?: { message?: TopicMessage };
@@ -250,7 +254,12 @@ class Shopping {
     await ctx
       .reply(
         utils.i18next.t('shoppinglist', { lng: language }),
-        this.getShoppingListKeyboard(visible, language, !category),
+        this.getShoppingListKeyboard(
+          visible,
+          language,
+          !category,
+          miniAppButton(ctx, 'checklists', holonId, language),
+        ),
       )
       .catch((error: unknown) => {
         console.log(error);
@@ -274,7 +283,12 @@ class Shopping {
     await ctx
       .editMessageText(
         utils.i18next.t('shoppinglist', { lng: language }),
-        this.getShoppingListKeyboard(visible, language, !category),
+        this.getShoppingListKeyboard(
+          visible,
+          language,
+          !category,
+          miniAppButton(ctx, 'checklists', holonId, language),
+        ),
       )
       .catch((error: unknown) => {
         console.log(error);
@@ -328,7 +342,12 @@ class Shopping {
           : updated.items;
         await cbCtx.reply(
           utils.i18next.t('shoppinglist', { lng: cbLanguage }),
-          this.getShoppingListKeyboard(visible, cbLanguage, !category),
+          this.getShoppingListKeyboard(
+            visible,
+            cbLanguage,
+            !category,
+            miniAppButton(cbCtx, 'checklists', cbHolonId, cbLanguage),
+          ),
         );
       },
     });
@@ -349,11 +368,14 @@ class Shopping {
    * Build the inline keyboard for a shopping list. When `showCategoryHeaders`
    * is true (the unscoped /shopping view), items are grouped under a non-
    * clickable header row per category — uncategorized items appear first.
+   * `openApp` is the lists Mini App's button (MiniApps.ts), the last row when
+   * this bot has it registered.
    */
   getShoppingListKeyboard(
     items: ShoppingItem[],
     language: string,
     showCategoryHeaders = false,
+    openApp: InlineKeyboardButton | null = null,
   ): any {
     const mu: any[][] = [];
 
@@ -396,6 +418,7 @@ class Shopping {
         'done_shopping',
       ),
     ]);
+    if (openApp) mu.push([openApp]);
     return Markup.inlineKeyboard(mu);
   }
 }

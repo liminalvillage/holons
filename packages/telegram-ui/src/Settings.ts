@@ -47,7 +47,8 @@ import { purposeAbout, readGenes } from '@holons/core/dna';
 
 /** Where a holon's DNA (its purpose gene included) is edited: the kiosk editor, as /dna links to it. */
 export const dnaEditUrl = (holonId: string | number): string =>
-  `https://hubs.network/${encodeURIComponent(String(holonId))}/dna?edit`;
+  kioskUrl(holonId, 'dna?edit');
+import { kioskUrl } from '../utils/kiosk.js';
 import { linkContext, outcomeText } from './federationLinks.js';
 import {
   initiatorAmbassador,
@@ -73,14 +74,11 @@ const DASHBOARD_ADDRESS =
   process.env.DASHBOARD_ADDRESS || 'https://dashboard.holons.io';
 
 /**
- * The kiosk / hub board (apps/kiosk). `<base>/<holon id>` is a whole holon's
- * screen — a wildcard domain serves every one of them from a single deploy.
+ * The kiosk link for a holon — its own board (apps/kiosk), docked on sight
+ * there. `<this bot's kiosk>/<holon id>` is a whole holon's screen.
  */
-const KIOSK_ADDRESS = process.env.KIOSK_ADDRESS || 'https://hubs.network';
-
-/** The kiosk link for a holon — its own board, docked on sight there. */
 function boardUrl(holonId: string | number): string {
-  return `${KIOSK_ADDRESS}/${encodeURIComponent(String(holonId ?? '').trim())}`;
+  return kioskUrl(holonId);
 }
 
 /**

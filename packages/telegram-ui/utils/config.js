@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { log } from './logger.js';
+import { kioskAddress } from './kiosk.js';
 
 // Load the monorepo root .env first (single source of truth shared with web + mcp-ui),
 // then fall through to a local .env if any package-specific overrides exist.
@@ -165,7 +166,7 @@ class Config {
   }
 
   get kioskAddress() {
-    return this.getString('KIOSK_ADDRESS', 'https://hubs.network');
+    return kioskAddress();
   }
 
   // Feature Flags

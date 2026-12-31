@@ -72,6 +72,16 @@ describe('the purpose in the bot', () => {
       `https://hubs.network/${encodeURIComponent(T)}/dna?edit`
     );
     expect(dnaEditUrl(T)).toBe(extra.reply_markup.inline_keyboard[0][0].url);
+
+    // The editor is on this bot's own kiosk (KIOSK_ADDRESS).
+    process.env.KIOSK_ADDRESS = 'https://app.holons.io/';
+    try {
+      expect(dnaEditUrl(T)).toBe(
+        `https://app.holons.io/${encodeURIComponent(T)}/dna?edit`
+      );
+    } finally {
+      delete process.env.KIOSK_ADDRESS;
+    }
   });
 
   it('no longer reads or writes settings.purpose anywhere in Settings', () => {

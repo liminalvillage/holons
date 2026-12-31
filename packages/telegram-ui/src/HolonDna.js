@@ -43,6 +43,7 @@ import {
 } from '@holons/core/dna';
 import { botKeys } from './custody.js';
 import { isTelegramGroup } from './JoinRequests.js';
+import { kioskUrl } from '../utils/kiosk.js';
 
 /** Telegram refuses a text over 4096 characters; leave room for the markup. */
 const CHUNK = 3500;
@@ -412,7 +413,7 @@ export default class HolonDna {
       rows.push([
         Markup.button.url(
           translated(language, 'dnaEdit', 'Edit DNA'),
-          `https://hubs.network/${encodeURIComponent(holon)}/dna?edit`
+          kioskUrl(holon, 'dna?edit')
         ),
       ]);
     }

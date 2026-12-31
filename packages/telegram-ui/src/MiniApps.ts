@@ -4,19 +4,30 @@
 /**
  * @fileoverview Each service as its own Telegram Mini App, the way Elinor is
  * one app for shifts. A service is registered with BotFather (/newapp) under
- * its kiosk tab id as the short name, pointing at that tab's kiosk path —
- * `tasks` → https://hubs.network/tasks — and the bot's buttons open it on a
- * holon with `t.me/<bot>/<service>?startapp=<holon id>`. The kiosk reads the
- * holon from the start param and logs the person in from the launch itself.
+ * its kiosk tab id as the short name, pointing at that tab's path on this
+ * bot's kiosk (KIOSK_ADDRESS, utils/kiosk.js) — `tasks` →
+ * https://app.holons.io/tasks on @HolonsBot, https://hubs.network/tasks on
+ * @HubsNetwork_bot — and the bot's buttons open it on a holon with
+ * `t.me/<bot>/<service>?startapp=<holon id>`. The kiosk reads the holon from
+ * the start param and logs the person in from the launch itself, which only
+ * a kiosk that holds this bot's token can verify (BOT_TOKEN / BOT_TOKENS on
+ * that deploy).
  *
  * Telegram can't tell us which short names a bot has registered, so the
  * services that are live are listed in MINI_APPS (comma-separated, e.g.
- * `MINI_APPS=tasks`); an unlisted one keeps its old link.
+ * `MINI_APPS=tasks`); an unlisted one keeps its old link. The list is per
+ * bot: one that shares an .env with another and has registered nothing sets
+ * `MINI_APPS=` in its own.
  */
 
 import i18next from 'i18next';
 import { Markup } from 'telegraf';
-import type { InlineKeyboardButton } from 'telegraf/types';
+import type {
+  InlineKeyboardButton,
+  MenuButton,
+  MenuButtonWebApp,
+} from 'telegraf/types';
+import { kioskAddress } from '../utils/kiosk.js';
 
 /** The services this bot has registered as Mini Apps (MINI_APPS). */
 export function miniApps(env: NodeJS.ProcessEnv = process.env): Set<string> {
@@ -111,4 +122,41 @@ export function miniAppsKeyboard(
   for (let i = 0; i < buttons.length; i += 2)
     rows.push(buttons.slice(i, i + 2));
   return rows;
+}
+
+/**
+ * The private-chat menu button: with Mini Apps registered (MINI_APPS) it
+ * opens this bot's kiosk on the person's own holon, every service a tab
+ * away; otherwise the dashboard.
+ */
+export function appsMenuButton(
+  dashboardAddress: string,
+  env: NodeJS.ProcessEnv = process.env
+): MenuButtonWebApp {
+  const apps = miniApps(env).size > 0;
+  return {
+    type: 'web_app',
+    text: apps ? 'Apps' : 'Dashboard',
+    web_app: { url: apps ? kioskAddress(env) : dashboardAddress },
+  };
+}
+
+/** The one call of Telegraf's this needs: it reads `menuButton`, camelCase. */
+interface MenuButtonSetter {
+  setChatMenuButton(extra: { menuButton: MenuButton }): Promise<unknown>;
+}
+
+/**
+ * Make `appsMenuButton` the bot's default menu button. Telegraf takes the
+ * button as `menuButton` — handed the Bot API's `menu_button` it sends none,
+ * which RESETS the button to the command list on every start.
+ */
+export async function setAppsMenuButton(
+  telegram: MenuButtonSetter,
+  dashboardAddress: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<MenuButtonWebApp> {
+  const menuButton = appsMenuButton(dashboardAddress, env);
+  await telegram.setChatMenuButton({ menuButton });
+  return menuButton;
 }

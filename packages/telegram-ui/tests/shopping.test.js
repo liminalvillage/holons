@@ -46,6 +46,36 @@ describe('Shopping (telegram)', () => {
     await i18next.init({ lng: 'en', fallbackLng: 'en', resources: { en } });
   });
 
+  it('ends with the lists Mini App button when this bot has it registered', async () => {
+    const { shopping } = make();
+    const ctx = {
+      chat: { id: CHAT },
+      botInfo: { username: 'HolonsBot' },
+      message: { text: '/shopping' },
+      reply: vi.fn(async () => ({})),
+    };
+    process.env.MINI_APPS = 'tasks,checklists';
+    try {
+      await shopping.shopping(ctx);
+    } finally {
+      delete process.env.MINI_APPS;
+    }
+    const rows = ctx.reply.mock.calls[0][1].reply_markup.inline_keyboard;
+    expect(rows.at(-1)).toHaveLength(1);
+    expect(rows.at(-1)[0].url).toBe(
+      `https://t.me/HolonsBot/checklists?startapp=${CHAT}`
+    );
+
+    // Not registered: the list ends with its own two buttons, as before.
+    ctx.reply.mockClear();
+    await shopping.shopping(ctx);
+    const plain = ctx.reply.mock.calls[0][1].reply_markup.inline_keyboard;
+    expect(plain.at(-1).map(b => b.callback_data)).toEqual([
+      'add_shopping_item',
+      'done_shopping',
+    ]);
+  });
+
   it('has no per-item share button: rows are just the toggle', () => {
     const { shopping, bot } = make();
     const kb = shopping.getShoppingListKeyboard(list().items, 'en', true);

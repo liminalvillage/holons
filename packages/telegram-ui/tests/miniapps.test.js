@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, it, expect } from 'vitest';
-import { miniApps, miniAppUrl, miniAppButton } from '../src/MiniApps.ts';
+import {
+  miniApps,
+  miniAppUrl,
+  miniAppButton,
+  appsMenuButton,
+  setAppsMenuButton,
+} from '../src/MiniApps.ts';
+import { kioskAddress, kioskUrl } from '../utils/kiosk.js';
 
 describe('miniApps', () => {
   it('lists the registered services from MINI_APPS', () => {
@@ -44,5 +51,68 @@ describe('miniAppButton', () => {
     } finally {
       delete process.env.MINI_APPS;
     }
+  });
+});
+
+describe('kioskAddress', () => {
+  it("is this bot's own kiosk, hubs.network when none is named", () => {
+    expect(kioskAddress({})).toBe('https://hubs.network');
+    expect(kioskAddress({ KIOSK_ADDRESS: ' ' })).toBe('https://hubs.network');
+    expect(kioskAddress({ KIOSK_ADDRESS: 'https://app.holons.io/' })).toBe(
+      'https://app.holons.io'
+    );
+  });
+
+  it('links a holon, and a page of it, on that kiosk', () => {
+    const env = { KIOSK_ADDRESS: 'https://app.holons.io' };
+    expect(kioskUrl(-100123, '', env)).toBe('https://app.holons.io/-100123');
+    expect(kioskUrl('a b', 'dna?edit', env)).toBe(
+      'https://app.holons.io/a%20b/dna?edit'
+    );
+  });
+});
+
+describe('the menu button', () => {
+  const DASH = 'https://dashboard.holons.io';
+
+  it("opens this bot's kiosk once Mini Apps are registered", () => {
+    expect(
+      appsMenuButton(DASH, {
+        MINI_APPS: 'tasks',
+        KIOSK_ADDRESS: 'https://app.holons.io',
+      })
+    ).toEqual({
+      type: 'web_app',
+      text: 'Apps',
+      web_app: { url: 'https://app.holons.io' },
+    });
+    expect(appsMenuButton(DASH, {})).toEqual({
+      type: 'web_app',
+      text: 'Dashboard',
+      web_app: { url: DASH },
+    });
+  });
+
+  it('reaches Telegram: Telegraf reads `menuButton`, not `menu_button`', async () => {
+    // Telegraf 4's own method, as it is written (telegram.js): a button
+    // handed over under any other name is sent as none, which resets it.
+    const sent = [];
+    const telegram = {
+      setChatMenuButton({ chatId, menuButton } = {}) {
+        sent.push({ chat_id: chatId, menu_button: menuButton });
+        return Promise.resolve(true);
+      },
+    };
+    await setAppsMenuButton(telegram, DASH, { MINI_APPS: 'tasks' });
+    expect(sent).toEqual([
+      {
+        chat_id: undefined,
+        menu_button: {
+          type: 'web_app',
+          text: 'Apps',
+          web_app: { url: 'https://hubs.network' },
+        },
+      },
+    ]);
   });
 });

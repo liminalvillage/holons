@@ -4,7 +4,7 @@ import ServiceContainer, { errorMessage } from './ServiceContainer.js';
 import { serviceDefinitions, postInitHooks } from './ServiceDefinitions.js';
 import { log } from '../utils/logger.js';
 import { config } from '../utils/config.js';
-import { miniApps } from '../src/MiniApps.js';
+import { setAppsMenuButton } from '../src/MiniApps.js';
 
 /** Shape of an entry in {@link serviceDefinitions}. */
 interface ServiceDefinitionEntry {
@@ -201,16 +201,11 @@ class HolonsBot {
    */
   private async setupMenuButton(telebot: TelebotLike): Promise<void> {
     try {
-      const apps = miniApps().size > 0;
-      // Telegraf accepts the underlying Bot API shape (snake_case `menu_button`).
-      await telebot.telegram.setChatMenuButton({
-        menu_button: {
-          type: 'web_app',
-          text: apps ? 'Apps' : 'Dashboard',
-          web_app: { url: apps ? config.kioskAddress : config.dashboardAddress },
-        },
-      } as unknown as Parameters<typeof telebot.telegram.setChatMenuButton>[0]);
-      log.info(`Bot menu button opens the ${apps ? 'kiosk apps' : 'dashboard'}`);
+      const button = await setAppsMenuButton(
+        telebot.telegram,
+        String(config.dashboardAddress)
+      );
+      log.info(`Bot menu button "${button.text}" opens ${button.web_app.url}`);
     } catch (error) {
       log.warn('Failed to set menu button (non-critical)', { error: errorMessage(error) });
     }

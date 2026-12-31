@@ -82,6 +82,7 @@ import { botKeys } from './custody.js';
 import HolonOnboarding from './HolonOnboarding.js';
 import { isAdmin as isChatAdmin } from './utilities.js';
 import { holonText } from '../utils/holonNoun.js';
+import { kioskAddress, kioskUrl } from '../utils/kiosk.js';
 
 const ACTION = { approve: 'joinok', decline: 'joinno' };
 /** Callback data is capped at 64 bytes: the key's first half names the request. */
@@ -96,8 +97,6 @@ const toldId = (holon, pubkey) =>
 const OWNERS_FRESH_SEC = 600;
 /** How often the admins' review cards are checked against who is linked. */
 const REVIEW_SWEEP_MS = 2 * 60 * 1000;
-const KIOSK_ADDRESS = () =>
-  (process.env.KIOSK_ADDRESS || 'https://hubs.network').replace(/\/+$/, '');
 const IN_CHAT = new Set(['creator', 'administrator', 'member', 'restricted']);
 
 const esc = s =>
@@ -357,7 +356,7 @@ export default class JoinRequests {
     const shown = esc(who.name || shortNpub(request.pubkey));
     const name = tgId ? `<a href="tg://user?id=${tgId}">${shown}</a>` : shown;
     // One-shot: it opens the holon on "Link them?" for an admin's key.
-    const url = joinLinkUrl(KIOSK_ADDRESS(), holon, request.pubkey);
+    const url = joinLinkUrl(kioskAddress(), holon, request.pubkey);
     const plainName = who.name || shortNpub(request.pubkey);
     let told = 0;
     const homes = [];
@@ -453,7 +452,7 @@ export default class JoinRequests {
                 holon: holonName,
                 interpolation: { escapeValue: false },
               }),
-              `${KIOSK_ADDRESS()}/${encodeURIComponent(holon)}`
+              kioskUrl(holon)
             ),
           ]),
         }
@@ -887,7 +886,7 @@ export default class JoinRequests {
             language,
             'onbDnaFirst',
             'Before asking to join, read and agree to the DNA of this {@holon}: {{url}}',
-            { url: `https://hubs.network/${encodeURIComponent(holon)}/apply` }
+            { url: kioskUrl(holon, 'apply') }
           )
         );
       return 'dna';
