@@ -4,7 +4,7 @@ import ServiceContainer, { errorMessage } from './ServiceContainer.js';
 import { serviceDefinitions, postInitHooks } from './ServiceDefinitions.js';
 import { log } from '../utils/logger.js';
 import { config } from '../utils/config.js';
-import { setAppsMenuButton } from '../src/MiniApps.js';
+import { keepAppsMenuButton } from '../src/MiniApps.js';
 
 /** Shape of an entry in {@link serviceDefinitions}. */
 interface ServiceDefinitionEntry {
@@ -200,15 +200,24 @@ class HolonsBot {
    * otherwise the dashboard.
    */
   private async setupMenuButton(telebot: TelebotLike): Promise<void> {
-    try {
-      const button = await setAppsMenuButton(
-        telebot.telegram,
-        String(config.dashboardAddress)
-      );
-      log.info(`Bot menu button "${button.text}" opens ${button.web_app.url}`);
-    } catch (error) {
-      log.warn('Failed to set menu button (non-critical)', { error: errorMessage(error) });
-    }
+    await keepAppsMenuButton(
+      telebot.telegram,
+      String(config.dashboardAddress),
+      outcome => {
+        if ('button' in outcome) {
+          const { text, web_app } = outcome.button;
+          log.info(`Bot menu button "${text}" opens ${web_app.url}`);
+          return;
+        }
+        const next =
+          outcome.retryInMs == null
+            ? 'giving up until the next start'
+            : `trying again in ${Math.round(outcome.retryInMs / 1000)}s`;
+        log.warn(`Failed to set menu button (non-critical), ${next}`, {
+          error: errorMessage(outcome.error),
+        });
+      }
+    );
   }
 
   /** Runs post-initialization hooks for services that require additional setup. */

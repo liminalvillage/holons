@@ -160,3 +160,46 @@ export async function setAppsMenuButton(
   await telegram.setChatMenuButton({ menuButton });
   return menuButton;
 }
+
+/** When a failed try is repeated: a start-up hiccup first, then an outage. */
+export const MENU_BUTTON_RETRY_MS: readonly number[] = [
+  30_000,
+  5 * 60_000,
+  30 * 60_000,
+];
+
+/**
+ * `setAppsMenuButton`, kept at until it lands. The bot sets the button once,
+ * as it starts — the moment the box is busiest — and a single request lost
+ * then left the command list in place until the next restart. The first try
+ * is awaited; later ones run on unref'd timers, so they never hold a
+ * shutdown. `report` hears every outcome: the button, or the error and how
+ * long until the next try (null when there is none).
+ */
+export async function keepAppsMenuButton(
+  telegram: MenuButtonSetter,
+  dashboardAddress: string,
+  report: (
+    outcome:
+      | { button: MenuButtonWebApp }
+      | { error: unknown; retryInMs: number | null }
+  ) => void,
+  {
+    env = process.env,
+    retryMs = MENU_BUTTON_RETRY_MS,
+  }: { env?: NodeJS.ProcessEnv; retryMs?: readonly number[] } = {}
+): Promise<void> {
+  const attempt = async (n: number): Promise<void> => {
+    try {
+      report({
+        button: await setAppsMenuButton(telegram, dashboardAddress, env),
+      });
+    } catch (error) {
+      const retryInMs = retryMs[n] ?? null;
+      report({ error, retryInMs });
+      if (retryInMs != null)
+        setTimeout(() => void attempt(n + 1), retryInMs).unref?.();
+    }
+  };
+  await attempt(0);
+}

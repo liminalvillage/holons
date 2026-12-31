@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   miniApps,
   miniAppUrl,
   miniAppButton,
   appsMenuButton,
   setAppsMenuButton,
+  keepAppsMenuButton,
 } from '../src/MiniApps.ts';
 import { kioskAddress, kioskUrl } from '../utils/kiosk.js';
 
@@ -114,5 +115,56 @@ describe('the menu button', () => {
         },
       },
     ]);
+  });
+
+  it('is tried again after a failed start, and then left alone', async () => {
+    vi.useFakeTimers();
+    try {
+      let fail = 2;
+      const telegram = {
+        setChatMenuButton: vi.fn(async () => {
+          if (fail-- > 0) throw new Error('request failed');
+          return true;
+        }),
+      };
+      const seen = [];
+      await keepAppsMenuButton(
+        telegram,
+        DASH,
+        o => seen.push('button' in o ? o.button.text : o.retryInMs),
+        { env: { MINI_APPS: 'tasks' }, retryMs: [1000, 5000] }
+      );
+      // The first try is awaited and lost; the bot starts regardless.
+      expect(seen).toEqual([1000]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(seen).toEqual([1000, 5000]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(seen).toEqual([1000, 5000, 'Apps']);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(telegram.setChatMenuButton).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up once the tries are spent', async () => {
+    vi.useFakeTimers();
+    try {
+      const telegram = {
+        setChatMenuButton: vi.fn(async () => {
+          throw new Error('request failed');
+        }),
+      };
+      const seen = [];
+      await keepAppsMenuButton(telegram, DASH, o => seen.push(o.retryInMs), {
+        env: {},
+        retryMs: [1000],
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(seen).toEqual([1000, null]);
+      expect(telegram.setChatMenuButton).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
