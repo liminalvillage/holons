@@ -5,9 +5,10 @@ This directory contains scripts for managing JSON schemas in the HolonsBot proje
 ## Scripts
 
 ### 🚀 auto-deploy.sh
-Runs from cron every minute on the bot server. **A push to `dev` is the bots' deploy:** once the commit's CI has passed, the script checks that commit out, rebuilds core and restarts every bot, one at a time.
+Runs from cron every minute on the bot server. **A push to `dev` is the bots' deploy:** once the commit's CI has passed, the script checks that commit out, rebuilds the packages the bots run from `dist/` (core, ai-ui, mcp-ui, voice-ui) and restarts every bot, one at a time.
 
 - CI not finished, failed or unreachable: nothing is deployed, and the reason is logged once in `/var/log/holonsbot-autodeploy.log`.
+- A build that fails restarts nothing and is not tried again until a new commit arrives (or `/var/lib/holonsbot-autodeploy.built` is removed). A deploy cut short before its build finished is finished on the next run.
 - Never commit or merge on the server: while its checkout has commits `origin/dev` does not, nothing is deployed.
 - `DEPLOY_WITHOUT_CI=1 packages/telegram-ui/scripts/auto-deploy.sh` deploys without waiting for CI.
 
