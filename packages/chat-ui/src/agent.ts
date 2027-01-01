@@ -35,6 +35,7 @@ import { formatCommandResult } from './command.js';
 import { boardToolsFor } from './media/boardTools.js';
 import { TurnMedia } from './media/turnMedia.js';
 import { MAX_VISION_IMAGES } from './media/vision.js';
+import { ACK_EMOJI, parseAck, type Ack } from './reactions.js';
 import { resolveReplyImage, type MediaFetchOptions } from './media/resolve.js';
 import { cardPage, questCardElement, themeCss } from './render/questCard.js';
 import { screenshotCard } from './render/screenshot.js';
@@ -52,7 +53,7 @@ import type { Log, SandboxActor } from './types.js';
 export function systemPrompt(
   surface: string,
   emphasis = true,
-  opts: { autoAttach?: boolean; boards?: boolean } = {}
+  opts: { autoAttach?: boolean; boards?: boolean; marks?: boolean } = {}
 ): string {
   return (
     `You are the Holons assistant inside a ${surface} group. The group is one ` +
@@ -89,11 +90,33 @@ export function systemPrompt(
     'photo, its hosted URL is in the context: use it as the picture field when ' +
     'they ask to add it to something. When the photo itself is shown to you, ' +
     'read it: writing on a card or a board is text to file (tag_add) or tasks ' +
-    'to create, things on a shelf are items to add, a receipt is an expense; ' +
-    'say what you read and keep the photo on the record. ' +
-    'Never paste picture URLs into the text.'
+    'to create, things on a shelf are items to add, a receipt, a bill or an ' +
+    'invoice is an expense (who it is from, the total and its currency, the ' +
+    'date, what it is for); say what you read and keep the photo on the ' +
+    'record. When the photo is of the message they reply to, their words say ' +
+    'what to do with it. If you cannot make out what matters on it, say which ' +
+    'part and ask. ' +
+    'Never paste picture URLs into the text.' +
+    (opts.marks === false ? '' : MARKS_PROMPT)
   );
 }
+
+/**
+ * How the model answers with a mark (reactions.ts). The app puts 👀 on the
+ * member's message while the turn runs; this is the rule for ending it
+ * without words.
+ */
+const MARKS_PROMPT =
+  ' Marks instead of words: while you work, the member sees 👀 on their ' +
+  'message. Do not answer just to confirm. When all you would say is that ' +
+  'you took note, or that it is done, write no sentence: answer with only ' +
+  '👀 when they told you something and you took it in (keep it first when a ' +
+  'tool can: a task or an event to update, a tag, the memory of the holon), ' +
+  'or with only ✅ when you did what they asked and a tool call succeeded. ' +
+  'The app shows it as a mark on their message. Use words when they asked a ' +
+  'question, when something did not work or was done differently than ' +
+  'asked, when you need to ask back, and when what you read or worked out ' +
+  '(a total, a date, a name) is worth telling them.';
 
 /** Kept for callers that predate multi-surface prompts. */
 export const SYSTEM_PROMPT = systemPrompt('WhatsApp');
@@ -105,8 +128,11 @@ export type InboundPicture =
       /** The same photo for the model to look at (see media/vision.ts). */
       image?: PromptImage;
     }
-  /** Received but could not be stored (why, in plain words). */
-  | { failed: string };
+  /**
+   * Received but could not be stored (why, in plain words); still shown to
+   * the model when it can be read.
+   */
+  | { failed: string; image?: PromptImage };
 
 /** A document (a PDF) that came with the message or the one it replies to. */
 export type InboundDocument =
@@ -201,6 +227,11 @@ export interface SandboxAgentDeps {
   autoAttachPictures?: boolean;
   /** Offer the rendered boards (task list, calendar, roles); default true. */
   boards?: boolean;
+  /**
+   * Answer with a mark (👀 noted, ✅ done) when there is nothing else to
+   * say (CHAT_REACTIONS, default true; see reactions.ts).
+   */
+  marks?: boolean;
   /** SVG → PNG override for the boards (tests). */
   renderBoard?: (svg: string) => Promise<Uint8Array>;
   /** Task cards: HTML page → PNG (default: headless Chromium; tests override). */
@@ -235,6 +266,7 @@ export class SandboxAgent {
   private readonly system: string;
   private readonly boards: boolean;
   private readonly autoAttach: boolean;
+  private readonly marks: boolean;
   /** The admin command tools, built once per offered tool list (see `knowsCommand`). */
   private knownTools?: {
     offered: unknown;
@@ -245,10 +277,11 @@ export class SandboxAgent {
   constructor(private readonly deps: SandboxAgentDeps) {
     this.boards = deps.boards ?? true;
     this.autoAttach = deps.autoAttachPictures ?? true;
+    this.marks = deps.marks ?? true;
     this.system = systemPrompt(
       deps.surface ?? 'WhatsApp',
       deps.emphasis ?? true,
-      { autoAttach: this.autoAttach, boards: this.boards }
+      { autoAttach: this.autoAttach, boards: this.boards, marks: this.marks }
     );
   }
 
@@ -279,7 +312,9 @@ export class SandboxAgent {
       lines.push(
         'url' in p
           ? `The member attached a photo${p.image ? ' (shown above: read it when the request is about what is on it)' : ''}, uploaded at ${p.url} (use this URL as the picture field to add it to a record).`
-          : `The member attached a photo but it could not be stored (${p.failed}); tell them if they wanted it saved.`
+          : p.image
+            ? `The member attached a photo (shown above: read it when the request is about what is on it). It could not be stored (${p.failed}), so it cannot be put on a record: tell them if they wanted it kept.`
+            : `The member attached a photo but it could not be stored (${p.failed}); tell them if they wanted it saved.`
       );
     }
     for (const d of input.documents ?? []) {
@@ -431,7 +466,7 @@ export class SandboxAgent {
 
     // The member's photos, for the model to look at (this turn only).
     const seen = (input.pictures ?? [])
-      .flatMap(p => ('url' in p && p.image ? [p.image] : []))
+      .flatMap(p => (p.image ? [p.image] : []))
       .slice(0, MAX_VISION_IMAGES);
 
     const run = async (prompt: string, past: HistoryMessage[]) => {
@@ -454,8 +489,10 @@ export class SandboxAgent {
     };
 
     let reply = await run(`${preamble}\n\nMessage: ${said}`, history);
+    // A ✅ says "done" as much as a sentence does: it needs a write behind it.
     const claimed =
-      claimsCompletedAction(reply) && !hasSuccessfulWrite(session.audit);
+      (claimsCompletedAction(reply) || this.ackOf(reply) === 'done') &&
+      !hasSuccessfulWrite(session.audit);
     const dodged =
       looksLikeActionRequest(said) &&
       !hasWriteAttempt(session.audit) &&
@@ -475,12 +512,27 @@ export class SandboxAgent {
         ? await this.attachCard(media, session.language)
         : null;
     const images = media.images();
+    // A mark with no write behind it after the corrective pass stays a
+    // plain 👀: seen, nothing claimed.
+    let ack = this.ackOf(reply);
+    if (ack === 'done' && !hasSuccessfulWrite(session.audit)) ack = 'seen';
+    if (ack) reply = ACK_EMOJI[ack];
     this.deps.histories.record(
       input.chatId,
       input.pictures?.length ? `${said} [photo attached]` : said,
       images.length ? `${reply} [${images.length} picture(s) shown]` : reply
     );
-    return { text: reply, images, ...(cardOf ? { cardOf } : {}) };
+    return {
+      text: reply,
+      images,
+      ...(cardOf ? { cardOf } : {}),
+      ...(ack ? { ack } : {}),
+    };
+  }
+
+  /** The mark a reply is, when marks are on and it is nothing else. */
+  private ackOf(reply: string): Ack | null {
+    return this.marks ? parseAck(reply) : null;
   }
 
   /**

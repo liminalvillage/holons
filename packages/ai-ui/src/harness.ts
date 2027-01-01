@@ -30,7 +30,7 @@ export interface ToolAudit {
  * lens-cache flushes.
  */
 const WRITE_NAME =
-  /(create|add|remove|delete|toggle|save|complete|update|set|join|leave|borrow|return|publish|seed|rsvp|clear|apply|put|migrate|normalize|navigate)/;
+  /(create|add|remove|delete|toggle|save|complete|update|set|join|leave|borrow|return|publish|seed|rsvp|clear|apply|put|migrate|normalize|navigate|remember)/;
 
 export function isWriteTool(name: string): boolean {
   if (name.startsWith('lens_get')) return false;
@@ -56,8 +56,21 @@ export function hasWriteAttempt(audit: ToolAudit[]): boolean {
 const CLAIM =
   /\b(i(?:'ve| have| already)?|has been|have been|is now|are now|successfully|it's been)\b[^.!?]{0,80}\b(deleted|removed|created|added|completed|marked|saved|updated|renamed|assigned|joined|borrowed|returned|cleared|cancell?ed|done|switched|opened|moved|(?:re)?scheduled|changed)\b/i;
 
+/** "I haven't added it", "nothing was changed": the opposite of a claim. */
+const NEGATED = /\b(not|never|nothing)\b|n['’]t\b/i;
+
 export function claimsCompletedAction(reply: string): boolean {
-  return CLAIM.test(reply);
+  // Every "I …" up to its nearest verb, one after the other: "I could not
+  // delete it, but I have added a note" still claims the note.
+  const claim = new RegExp(CLAIM.source.replace('{0,80}', '{0,80}?'), 'gi');
+  for (let m = claim.exec(reply); m; m = claim.exec(reply)) {
+    // "Nothing has been changed": the word before the claim can negate it.
+    const before = reply.slice(Math.max(0, m.index - 12), m.index);
+    const lead = before.slice(before.search(/[^.!?]*$/));
+    if (!NEGATED.test(lead + m[0])) return true;
+    claim.lastIndex = m.index + 1;
+  }
+  return false;
 }
 
 /**

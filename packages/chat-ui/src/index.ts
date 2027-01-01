@@ -171,8 +171,18 @@ export {
   MAX_VISION_BYTES,
   MAX_VISION_IMAGES,
   promptImage,
+  receivedPicture,
   viewable,
 } from './media/vision.js';
+export {
+  ACK_EMOJI,
+  LOOKING_EMOJI,
+  TurnMark,
+  parseAck,
+  type Ack,
+  type React,
+  type TurnMarkOptions,
+} from './reactions.js';
 export {
   hostInboundAudio,
   hostInboundDocument,

@@ -35,7 +35,7 @@ import {
   resolveReply,
   shouldRespondInGroup,
   textReply,
-  viewable,
+  receivedPicture,
   type ChatAgent,
   type ChatBindingStore,
   type ChatReply,
@@ -52,6 +52,7 @@ import {
   type Transcriber,
   type AddressJudge,
   type HeardInChat,
+  type React,
 } from '@holons/chat-ui';
 import {
   MAX_CHAT_DOCUMENT_BYTES,
@@ -118,10 +119,14 @@ export interface SocketLike {
   ev: { on(event: string, listener: (arg: any) => void): void };
 }
 
-/** What the UI sends: text, or an image with an optional caption. */
+/**
+ * What the UI sends: text, an image with an optional caption, or its
+ * reaction on a message (an empty text takes the reaction off).
+ */
 export type OutgoingContent =
   | { text: string }
-  | { image: Buffer; caption?: string; mimetype?: string };
+  | { image: Buffer; caption?: string; mimetype?: string }
+  | { react: { text: string; key: unknown } };
 
 /** How many sent task cards are remembered for replies to them. */
 export const CARD_MEMORY = 500;
@@ -168,6 +173,11 @@ export interface WhatsAppUIDeps {
   names?: readonly string[];
   /** Decides whether a plain message naming or following the assistant is for it. */
   judge?: AddressJudge | null;
+  /**
+   * Mark a message (👀, ✅) instead of answering "noted" or "done" in words
+   * (CHAT_REACTIONS, default true).
+   */
+  reactions?: boolean;
   /** Found a holon for a group; returns its id. */
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
@@ -220,9 +230,20 @@ export class WhatsAppUI {
       ...(deps.observe ? { observe: deps.observe } : {}),
       ...(deps.names ? { names: deps.names } : {}),
       ...(deps.judge ? { judge: deps.judge } : {}),
+      marks: deps.reactions ?? true,
       createHolon: deps.createHolon,
       log: deps.log,
     });
+  }
+
+  /** The bot's reaction on a message; null takes it off. */
+  private reactOn(jid: string, msg: IncomingMessage): React {
+    return async emoji => {
+      if (!this.sock) throw new Error('not connected');
+      await this.sock.sendMessage(jid, {
+        react: { text: emoji ?? '', key: msg.key },
+      });
+    };
   }
 
   /** Attach to a (new) socket. Safe to call after every reconnect. */
@@ -387,6 +408,7 @@ export class WhatsAppUI {
       ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
       documents: () => this.inboundDocuments(msg),
+      react: this.reactOn(jid, msg),
     });
     this.deps.log?.info('Group turn', { replied: Boolean(reply) });
     if (reply) await this.send(jid, msg, reply);
@@ -498,29 +520,22 @@ export class WhatsAppUI {
     const quoted = own || fromBot ? null : quotedImage(msg.key, msg.message);
     const source = (own ?? quoted) as IncomingMessage | null;
     if (!source || !source.message) return [];
-    if (!this.deps.download || !this.deps.hostImage)
+    if (!this.deps.download)
       return [{ failed: 'pictures are not enabled on this bot' }];
     if (imageSize(source.message) > MAX_CHAT_IMAGE_BYTES)
       return [{ failed: 'the photo is too large' }];
     try {
-      const bytes = await this.deps.download(source);
-      const hosted = await this.deps.hostImage(new Uint8Array(bytes));
-      // Hosted to keep, and shown to the agent to read (a card, a receipt).
-      if (hosted.ok)
-        return [
-          { url: hosted.url, ...viewable(new Uint8Array(bytes), hosted.type) },
-        ];
-      this.deps.log?.warn('Could not host a received photo', {
-        reason: hosted.reason,
-      });
-      return [
-        {
-          failed:
-            hosted.reason === 'not-an-image' || hosted.reason === 'too-large'
-              ? 'it is not a supported picture'
-              : 'the picture server did not take it',
-        },
-      ];
+      const bytes = new Uint8Array(await this.deps.download(source));
+      const hosted = this.deps.hostImage
+        ? await this.deps.hostImage(bytes)
+        : null;
+      if (hosted && !hosted.ok)
+        this.deps.log?.warn('Could not host a received photo', {
+          reason: hosted.reason,
+        });
+      // Hosted to keep, and shown to the agent to read (a card, a bill) —
+      // read also when it could not be hosted.
+      return [receivedPicture(bytes, hosted)];
     } catch (err) {
       this.deps.log?.warn('Could not download a received photo', {
         error: String(err),
@@ -683,6 +698,7 @@ export class WhatsAppUI {
       ...(hasAudio ? { audio: () => this.inboundAudio(msg) } : {}),
       pictures: () => this.inboundPictures(msg),
       documents: () => this.inboundDocuments(msg),
+      react: this.reactOn(jid, msg),
     });
     this.deps.log?.info('Private turn', { replied: Boolean(reply) });
     if (reply) await this.send(jid, msg, reply);

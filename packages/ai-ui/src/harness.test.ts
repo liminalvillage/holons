@@ -22,6 +22,9 @@ describe('isWriteTool', () => {
       'tasks_save',
       'library_borrow',
       'holon_apply',
+      // Keeping something in a holon's memory is a write: "noted" needs it.
+      'holon_remember',
+      'brain_remember',
       'ui_navigate',
       'navigate',
     ]) {
@@ -69,6 +72,16 @@ describe('claimsCompletedAction', () => {
     expect(claimsCompletedAction('You have three open tasks.')).toBe(false);
     expect(claimsCompletedAction('Which task should I delete?')).toBe(false);
     expect(claimsCompletedAction('The task marked as done is "roof".')).toBe(false);
+  });
+
+  it('saying it was NOT done is not a claim', () => {
+    expect(claimsCompletedAction("The bill is 201.91 EUR. I haven't added it to the expenses yet.")).toBe(false);
+    expect(claimsCompletedAction('I have not saved anything.')).toBe(false);
+    expect(claimsCompletedAction('Nothing has been changed.')).toBe(false);
+    expect(claimsCompletedAction('It has never been updated.')).toBe(false);
+    // A real claim next to a negated one still counts.
+    expect(claimsCompletedAction('I could not delete it, but I have added a note.')).toBe(true);
+    expect(claimsCompletedAction("I haven't removed the old one. I have created the new task.")).toBe(true);
   });
 });
 

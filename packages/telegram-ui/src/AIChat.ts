@@ -15,8 +15,12 @@
  * free. AI_CHAT=off turns the assistant off.
  *
  * Telegram owns its transport here: who is addressed, the sender's key
- * (`telegram:<id>`, the bot's custody), photos (hosted on Blossom) and voice
- * notes (transcribed), and sending the reply with its pictures.
+ * (`telegram:<id>`, the bot's custody), photos (hosted on Blossom, and shown
+ * to the model to read: a bill, a card) and voice notes (transcribed),
+ * sending the reply with its pictures, and the marks on the member's message
+ * (chat-ui `reactions.ts`: 👀 while the assistant works and when it only
+ * took something in, 👌 when it did what was asked; CHAT_REACTIONS=off
+ * turns them off).
  *
  * @module src/AIChat
  */
@@ -64,6 +68,16 @@ const GONE = new Set(['left', 'kicked']);
 /** A group without premium hears the offer at most once per window. */
 const OFFER_WINDOW_MS = 10 * 60 * 1000;
 const ADMIN_TTL_MS = 5 * 60 * 1000;
+/**
+ * "Done" as a Telegram reaction: a bot may only use the emoji Telegram
+ * lists, and ✅ is not one of them.
+ */
+const DONE_REACTION = '👌';
+
+const isImageFile = (d: any): boolean =>
+  /^image\/(jpeg|png|gif|webp)\b/i.test(d?.mime_type ?? '');
+const isPdf = (d: any): boolean =>
+  /^application\/pdf\b/i.test(d?.mime_type ?? '');
 
 /** Is the assistant switched on (AI_CHAT, default on when Claude is configured)? */
 export function aiChatEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -103,6 +117,8 @@ export default class AIChat {
   private recent: RecentChatter | null = null;
   /** When the assistant last spoke in each group (built at the first group message: it needs the bot's names). */
   private attention: GroupAttention | null = null;
+  /** Marks on the member's message instead of "noted" / "done" in words (CHAT_REACTIONS). */
+  private readonly reactions: boolean;
 
   constructor(
     private readonly bot: Telegraf,
@@ -112,6 +128,9 @@ export default class AIChat {
   ) {
     this.env = options.env ?? process.env;
     this.now = options.now ?? Date.now;
+    this.reactions = !/^(0|false|no|off)$/i.test(
+      String(this.env.CHAT_REACTIONS ?? '').trim()
+    );
   }
 
   get enabled(): boolean {
@@ -180,6 +199,7 @@ export default class AIChat {
         this.env.DASHBOARD_ADDRESS?.trim() || 'https://dashboard.holons.io',
       autoAttachPictures: chat.autoAttachPictures,
       boards: chat.boards,
+      marks: this.reactions,
       media: { servers: this.servers },
     });
     this.transcriber = await createTranscriber(
@@ -334,7 +354,10 @@ export default class AIChat {
     });
   }
 
-  /** A private message in plain words (or a voice note), outside any scene. */
+  /**
+   * A private message in plain words (or a voice note, a PDF, a picture
+   * sent as a file), outside any scene. Photos come through `takePhoto`.
+   */
   isPrivateForMe(ctx: Ctx): boolean {
     if (ctx.chat?.type !== 'private') return false;
     if (ctx.scene?.current) return false;
@@ -342,11 +365,29 @@ export default class AIChat {
     if (!msg || ctx.from?.is_bot) return false;
     if (typeof msg.text === 'string')
       return msg.text.trim() !== '' && !/^\//.test(msg.text.trim());
+    if (/^\//.test(String(msg.caption ?? '').trim())) return false;
     return Boolean(
       msg.voice ||
         msg.audio ||
-        /^application\/pdf\b/i.test(msg.document?.mime_type ?? '')
+        isPdf(msg.document) ||
+        isImageFile(msg.document)
     );
+  }
+
+  /**
+   * A photo in a private chat that no other flow claimed (the library's
+   * "send me its photo", a /card, a command in the caption): the assistant
+   * reads it, with the caption as the request. The bot's photo handler calls
+   * this last; true when the assistant took it.
+   */
+  takePhoto(ctx: Ctx): boolean {
+    if (!this.agent || ctx.chat?.type !== 'private') return false;
+    if (ctx.scene?.current || ctx.from?.is_bot) return false;
+    const msg = ctx.message;
+    if (!msg?.photo?.length) return false;
+    if (/^\//.test(String(msg.caption ?? '').trim())) return false;
+    this.enqueue(String(ctx.chat.id), () => this.handle(ctx));
+    return true;
   }
 
   /** A group message addressed to the bot, not a command, outside any scene. */
@@ -375,7 +416,6 @@ export default class AIChat {
 
   async handle(ctx: Ctx): Promise<void> {
     const holonId = String(ctx.chat.id);
-    const msg = ctx.message;
     // A private chat is the person's own holon: free, theirs to change.
     const isPrivate = ctx.chat.type === 'private';
 
@@ -394,6 +434,47 @@ export default class AIChat {
     const actorId = this.memberPubkey(String(ctx.from.id));
     if (!actorId) return;
     void ctx.sendChatAction?.('typing').catch(() => {});
+    // 👀 on their message at once: the assistant is on it.
+    const mark = new chatUi!.TurnMark(
+      this.reactions ? emoji => this.react(ctx, emoji) : null,
+      { emoji: { done: DONE_REACTION } }
+    );
+    mark.looking();
+    try {
+      await this.turn(ctx, actorId, mark);
+    } catch (err) {
+      await mark.clear();
+      throw err;
+    }
+  }
+
+  /** The bot's reaction on the member's message (null takes it off). */
+  private async react(ctx: Ctx, emoji: string | null): Promise<void> {
+    await ctx.telegram.callApi('setMessageReaction', {
+      chat_id: ctx.chat.id,
+      message_id: ctx.message.message_id,
+      reaction: emoji ? [{ type: 'emoji', emoji }] : [],
+    });
+  }
+
+  /** Send what is left of a reply once its mark is set (nothing, when the mark said it all). */
+  private async answer(
+    ctx: Ctx,
+    mark: InstanceType<ChatUi['TurnMark']>,
+    reply: ChatReply
+  ): Promise<void> {
+    const rest = await mark.settle(reply);
+    if (rest) await this.reply(ctx, rest);
+  }
+
+  private async turn(
+    ctx: Ctx,
+    actorId: string,
+    mark: InstanceType<ChatUi['TurnMark']>
+  ): Promise<void> {
+    const holonId = String(ctx.chat.id);
+    const msg = ctx.message;
+    const isPrivate = ctx.chat.type === 'private';
 
     const me = { id: ctx.botInfo.id, username: ctx.botInfo.username };
     let text = textWithoutBotMention(msg, me);
@@ -401,7 +482,7 @@ export default class AIChat {
     const own = audio.find(a => !a.quoted);
     if (!text && own) {
       if ('failed' in own) {
-        await this.reply(ctx, {
+        await this.answer(ctx, mark, {
           text: `I could not understand that voice note (${own.failed}) — please write it as text.`,
           images: [],
         });
@@ -418,7 +499,10 @@ export default class AIChat {
     if (!text && (audio.length || quoted?.text)) text = ui.WORDLESS_REPLY_TEXT;
     if (!text && !pictures.length && !documents.length) {
       if (!recent.length) {
-        await this.reply(ctx, { text: ui.BARE_MENTION_REPLY, images: [] });
+        await this.answer(ctx, mark, {
+          text: ui.BARE_MENTION_REPLY,
+          images: [],
+        });
         if (!isPrivate)
           this.attentionFor(ctx).spoke(
             holonId,
@@ -453,13 +537,15 @@ export default class AIChat {
       stillMember: async () =>
         isPrivate || this.stillMember(ctx, holonId, ctx.from.id),
     });
-    await this.reply(ctx, reply);
+    await this.answer(ctx, mark, reply);
     if (!isPrivate && reply.text) {
       // The exchange is open: a follow-up may reach the assistant without a mention.
       this.attentionFor(ctx).spoke(holonId, [String(ctx.from.id)], reply.text, {
         toName: ctx.from.first_name ?? ctx.from.username,
       });
-      this.heard(holonId, reply.text, ctx.botInfo?.first_name ?? 'Holons');
+      // A mark is not something the assistant said.
+      if (!reply.ack)
+        this.heard(holonId, reply.text, ctx.botInfo?.first_name ?? 'Holons');
     }
   }
 
@@ -540,7 +626,6 @@ export default class AIChat {
 
   /** The PDF sent with the message, or the one it replies to — hosted. */
   private async inboundDocuments(ctx: Ctx): Promise<InboundDocument[]> {
-    const isPdf = (d: any) => /^application\/pdf\b/i.test(d?.mime_type ?? '');
     const own = ctx.message?.document;
     const replied = ctx.message?.reply_to_message?.document;
     const doc = isPdf(own) ? own : isPdf(replied) ? replied : null;
@@ -575,44 +660,44 @@ export default class AIChat {
     }
   }
 
-  /** The photo sent with the message, or the one it replies to — hosted. */
+  /**
+   * The picture sent with the message, or the one it replies to: a photo,
+   * or an image sent as a file. Hosted so a record can keep it, and shown to
+   * the model so it can read what is on it — also when it could not be
+   * hosted (no media server here, or it refused).
+   */
   private async inboundPictures(ctx: Ctx): Promise<InboundPicture[]> {
-    const own = ctx.message?.photo;
-    const replied = ctx.message?.reply_to_message?.photo;
-    const sizes: any[] | undefined = own?.length
-      ? own
-      : replied?.length
-        ? replied
-        : undefined;
-    if (!sizes) return [];
-    const signer = holonSigner();
-    if (!signer || !this.servers.length)
-      return [{ failed: 'pictures are not enabled on this bot' }];
-    const best = [...sizes].sort(
-      (a, b) => (b.file_size ?? 0) - (a.file_size ?? 0)
-    )[0];
-    if ((best.file_size ?? 0) > MAX_CHAT_IMAGE_BYTES)
+    const fileOf = (m: any): { id: string; size: number } | null => {
+      if (m?.photo?.length) {
+        const best = [...m.photo].sort(
+          (a: any, b: any) => (b.file_size ?? 0) - (a.file_size ?? 0)
+        )[0];
+        return { id: best.file_id, size: best.file_size ?? 0 };
+      }
+      if (isImageFile(m?.document))
+        return { id: m.document.file_id, size: m.document.file_size ?? 0 };
+      return null;
+    };
+    const file =
+      fileOf(ctx.message) ?? fileOf(ctx.message?.reply_to_message) ?? null;
+    if (!file) return [];
+    if (file.size > MAX_CHAT_IMAGE_BYTES)
       return [{ failed: 'the photo is too large' }];
+    let bytes: Uint8Array;
     try {
-      const bytes = await this.bytesOf(ctx, best.file_id);
-      const { hostInboundImage, viewable } = chatUi!;
-      const hosted = await hostInboundImage(bytes, {
-        signer,
-        servers: this.servers,
-      });
-      if (hosted.ok)
-        return [{ url: hosted.url, ...viewable(bytes, hosted.type) }];
-      return [
-        {
-          failed:
-            hosted.reason === 'not-an-image' || hosted.reason === 'too-large'
-              ? 'it is not a supported picture'
-              : 'the picture server did not take it',
-        },
-      ];
+      bytes = await this.bytesOf(ctx, file.id);
     } catch {
       return [{ failed: 'it could not be downloaded' }];
     }
+    const { hostInboundImage, receivedPicture } = chatUi!;
+    const signer = holonSigner();
+    const hosted =
+      signer && this.servers.length
+        ? await hostInboundImage(bytes, { signer, servers: this.servers })
+        : null;
+    if (hosted && !hosted.ok)
+      console.warn('[ai-chat] received picture not hosted:', hosted.reason);
+    return [receivedPicture(bytes, hosted)];
   }
 
   /** Voice notes with the message, or the one it replies to — transcribed. */

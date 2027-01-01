@@ -8,6 +8,9 @@
  * takes, a few per message.
  */
 import type { PromptImage } from '@holons/ai-ui';
+import { checkChatImage } from '@holons/core/media';
+import type { InboundPicture } from '../agent.js';
+import type { HostOutcome } from './inbound.js';
 
 /** Raw bytes a provider takes for one image (5 MB once base64-encoded). */
 export const MAX_VISION_BYTES = 3_500_000;
@@ -37,4 +40,27 @@ export function viewable(
 ): { image?: PromptImage } {
   const image = promptImage(bytes, type);
   return image ? { image } : {};
+}
+
+/**
+ * What the agent is given for a photo a member sent: where it is kept, and
+ * the photo itself to read. A photo that could not be kept (no media server
+ * here, or it did not take it: `hosted` null or failed) is still read, so a
+ * bill is understood even when its picture cannot be put on a record.
+ */
+export function receivedPicture(
+  bytes: Uint8Array,
+  hosted: HostOutcome | null
+): InboundPicture {
+  if (hosted?.ok) return { url: hosted.url, ...viewable(bytes, hosted.type) };
+  const check = checkChatImage(bytes);
+  if (!check.ok) return { failed: 'it is not a supported picture' };
+  return {
+    failed: !hosted
+      ? 'pictures cannot be stored on this bot'
+      : hosted.reason === 'no-signer'
+        ? 'pictures cannot be stored on this bot'
+        : 'the picture server did not take it',
+    ...viewable(bytes, check.type),
+  };
 }

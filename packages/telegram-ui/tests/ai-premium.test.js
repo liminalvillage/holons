@@ -23,6 +23,10 @@ import AIChat from '../src/AIChat.ts';
 import Premium from '../src/Premium.ts';
 
 const BOT = { id: 999, username: 'HolonsBot' };
+/** A minimal PNG (magic bytes + padding). */
+const PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d,
+]);
 const GROUP = -100123;
 
 const mention = (text, extra = {}) => ({
@@ -299,6 +303,193 @@ describe('AIChat', () => {
       'done: add a task to fix the gate',
       expect.objectContaining({ reply_to_message_id: 55 })
     );
+  });
+
+  it('marks the message instead of answering "done": 👀 at once, then 👌, no text', async () => {
+    const t = await setup({ mode: 'off' });
+    t.agent.reply.mockResolvedValueOnce({
+      text: '✅',
+      images: [],
+      ack: 'done',
+    });
+    const ctx = groupCtx(t.bot, '@HolonsBot add a task to fix the gate');
+    await t.ai.handle(ctx);
+    const reactions = t.bot.telegram.callApi.mock.calls
+      .filter(c => c[0] === 'setMessageReaction')
+      .map(c => c[1]);
+    expect(reactions).toEqual([
+      {
+        chat_id: GROUP,
+        message_id: 55,
+        reaction: [{ type: 'emoji', emoji: '👀' }],
+      },
+      {
+        chat_id: GROUP,
+        message_id: 55,
+        reaction: [{ type: 'emoji', emoji: '👌' }],
+      },
+    ]);
+    expect(ctx.reply).not.toHaveBeenCalled();
+  });
+
+  it('an answer in words is sent, and the eyes come off', async () => {
+    const t = await setup({ mode: 'off' });
+    const ctx = groupCtx(t.bot, '@HolonsBot what is left?');
+    await t.ai.handle(ctx);
+    await new Promise(r => setTimeout(r, 0));
+    expect(ctx.reply).toHaveBeenCalledTimes(1);
+    expect(
+      t.bot.telegram.callApi.mock.calls
+        .filter(c => c[0] === 'setMessageReaction')
+        .map(c => c[1].reaction)
+    ).toEqual([[{ type: 'emoji', emoji: '👀' }], []]);
+  });
+
+  it('when Telegram refuses the reaction, the mark goes out as a message', async () => {
+    const t = await setup({ mode: 'off' });
+    t.bot.telegram.callApi.mockRejectedValue(new Error('REACTION_INVALID'));
+    t.agent.reply.mockResolvedValueOnce({
+      text: '👀',
+      images: [],
+      ack: 'seen',
+    });
+    const ctx = groupCtx(t.bot, '@HolonsBot the plumber comes on Thursday');
+    await t.ai.handle(ctx);
+    expect(ctx.reply).toHaveBeenCalledWith('👀', expect.anything());
+  });
+
+  it('CHAT_REACTIONS=off: no reaction is ever set', async () => {
+    const t = await setup({ mode: 'off' });
+    const ai = await new AIChat(t.bot, t.hs, null, {
+      agent: t.agent,
+      memberPubkey: id => `pub-${id}`,
+      judge: null,
+      env: { CHAT_REACTIONS: 'off' },
+    }).init();
+    await ai.handle(groupCtx(t.bot, '@HolonsBot hi there'));
+    expect(
+      t.bot.telegram.callApi.mock.calls.filter(
+        c => c[0] === 'setMessageReaction'
+      )
+    ).toHaveLength(0);
+  });
+
+  it('reads a photo sent with a request, also when it cannot be stored', async () => {
+    const t = await setup({ mode: 'off' });
+    const ai = await new AIChat(t.bot, t.hs, null, {
+      agent: t.agent,
+      memberPubkey: id => `pub-${id}`,
+      judge: null,
+      fetchBytes: async () => PNG,
+    }).init();
+    t.bot.telegram.getFileLink = vi.fn(async () => 'https://tg.example/f');
+    const caption = '@HolonsBot add this bill to the expenses';
+    const ctx = groupCtx(t.bot, caption, {
+      text: undefined,
+      entities: undefined,
+      caption,
+      caption_entities: [{ type: 'mention', offset: 0, length: 10 }],
+      photo: [
+        { file_id: 'small', file_size: 10 },
+        { file_id: 'big', file_size: 99 },
+      ],
+    });
+    expect(ai.isForMe(ctx)).toBe(true);
+    await ai.handle(ctx);
+    expect(t.bot.telegram.getFileLink).toHaveBeenCalledWith('big');
+    const input = t.agent.reply.mock.calls[0][0];
+    expect(input.text).toBe('add this bill to the expenses');
+    expect(input.pictures).toHaveLength(1);
+    // No media server in this test: not stored, still shown to the model.
+    expect(input.pictures[0].image).toEqual({
+      mediaType: 'image/png',
+      data: Buffer.from(PNG).toString('base64'),
+    });
+  });
+
+  it('reads the photo a message replies to, and a picture sent as a file', async () => {
+    const t = await setup({ mode: 'off' });
+    const ai = await new AIChat(t.bot, t.hs, null, {
+      agent: t.agent,
+      memberPubkey: id => `pub-${id}`,
+      judge: null,
+      fetchBytes: async () => PNG,
+    }).init();
+    t.bot.telegram.getFileLink = vi.fn(async () => 'https://tg.example/f');
+    await ai.handle(
+      groupCtx(t.bot, '@HolonsBot how much is it?', {
+        reply_to_message: {
+          from: { id: 8, first_name: 'Bo' },
+          photo: [{ file_id: 'bill', file_size: 50 }],
+        },
+      })
+    );
+    expect(t.bot.telegram.getFileLink).toHaveBeenLastCalledWith('bill');
+    expect(t.agent.reply.mock.calls[0][0].pictures[0].image).toBeTruthy();
+
+    await ai.handle(
+      groupCtx(t.bot, '@HolonsBot and this one?', {
+        reply_to_message: {
+          from: { id: 8, first_name: 'Bo' },
+          document: {
+            file_id: 'scan',
+            mime_type: 'image/png',
+            file_size: 50,
+          },
+        },
+      })
+    );
+    expect(t.bot.telegram.getFileLink).toHaveBeenLastCalledWith('scan');
+    expect(t.agent.reply.mock.calls[1][0].pictures[0].image).toBeTruthy();
+  });
+
+  it('in a private chat it takes a photo no other flow claimed', async () => {
+    const t = await setup();
+    const ai = await new AIChat(t.bot, t.hs, t.premium, {
+      agent: t.agent,
+      memberPubkey: id => `pub-${id}`,
+      judge: null,
+      fetchBytes: async () => PNG,
+    }).init();
+    t.bot.telegram.getFileLink = vi.fn(async () => 'https://tg.example/f');
+    const ctx = {
+      ...groupCtx(t.bot, '', {
+        text: undefined,
+        entities: undefined,
+        caption: 'the electricity bill, add it to my expenses',
+        photo: [{ file_id: 'bill', file_size: 50 }],
+      }),
+      chat: { id: 7, type: 'private' },
+    };
+    expect(ai.takePhoto(ctx)).toBe(true);
+    await vi.waitFor(() => expect(t.agent.reply).toHaveBeenCalledTimes(1));
+    const input = t.agent.reply.mock.calls[0][0];
+    expect(input.holonName).toBe('your personal holon');
+    expect(input.text).toBe('the electricity bill, add it to my expenses');
+    expect(input.pictures[0].image).toBeTruthy();
+    // A command in the caption, a group, a scene: not the assistant's.
+    expect(
+      ai.takePhoto({
+        ...ctx,
+        message: { ...ctx.message, caption: '/spent 12 pizza' },
+      })
+    ).toBe(false);
+    expect(
+      ai.takePhoto({ ...ctx, chat: { id: GROUP, type: 'supergroup' } })
+    ).toBe(false);
+    expect(ai.takePhoto({ ...ctx, scene: { current: { id: 'x' } } })).toBe(
+      false
+    );
+    // A picture sent as a file reaches it through the private handler.
+    expect(
+      ai.isPrivateForMe({
+        ...ctx,
+        message: {
+          message_id: 56,
+          document: { file_id: 'scan', mime_type: 'image/jpeg' },
+        },
+      })
+    ).toBe(true);
   });
 
   it('with AI_PREMIUM off every group gets the agent', async () => {

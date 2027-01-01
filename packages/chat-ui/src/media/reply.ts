@@ -24,6 +24,13 @@ export interface ChatReply {
    * sent message, so a reply to it is about that task.
    */
   cardOf?: string;
+  /**
+   * The reply is nothing but a mark (reactions.ts): the assistant took in
+   * what it was told (`seen`) or did what was asked (`done`). `text` is then
+   * that one emoji, so a surface that knows no marks still answers; one that
+   * does puts it on the member's message instead (`TurnMark.settle`).
+   */
+  ack?: 'seen' | 'done';
 }
 
 /** An image ready to send: checked bytes and their sniffed type. */

@@ -40,7 +40,7 @@ import {
   resolveReply,
   shouldRespondInGroup,
   textReply,
-  viewable,
+  receivedPicture,
   type ChatAgent,
   type ChatBindingStore,
   type ChatReply,
@@ -56,6 +56,7 @@ import {
   type Transcriber,
   type AddressJudge,
   type HeardInChat,
+  type React,
 } from '@holons/chat-ui';
 import {
   isAddressedToBot,
@@ -124,6 +125,11 @@ export interface SignalUIDeps {
   names?: readonly string[];
   /** Decides whether a plain message naming or following the assistant is for it. */
   judge?: AddressJudge | null;
+  /**
+   * Mark a message (👀, ✅) instead of answering "noted" or "done" in words
+   * (CHAT_REACTIONS, default true).
+   */
+  reactions?: boolean;
   createHolon(name: string): Promise<string>;
   transcriber: Transcriber | null;
   /** Host a received photo (Blossom); off when absent. */
@@ -180,6 +186,7 @@ export class SignalUI {
       ...(deps.observe ? { observe: deps.observe } : {}),
       ...(deps.names ? { names: deps.names } : {}),
       ...(deps.judge ? { judge: deps.judge } : {}),
+      marks: deps.reactions ?? true,
       createHolon: deps.createHolon,
       log: deps.log,
     });
@@ -300,6 +307,7 @@ export class SignalUI {
         : {}),
       pictures: () => this.inboundPictures(msg),
       documents: () => this.inboundDocuments(msg),
+      ...this.reactOn(group.apiId, msg),
     });
     if (reply) await this.send(group.apiId, msg, reply);
   }
@@ -456,6 +464,7 @@ export class SignalUI {
         : {}),
       pictures: () => this.inboundPictures(msg),
       documents: () => this.inboundDocuments(msg),
+      ...this.reactOn(msg.sourceUuid, msg),
     });
     if (reply) await this.send(msg.sourceUuid, msg, reply);
     else if (operator)
@@ -534,8 +543,6 @@ export class SignalUI {
       source = this.recent.find(msg.groupId, msg.quote).filter(isImage);
     const images = source.slice(0, MAX_REPLY_IMAGES);
     if (!images.length) return [];
-    if (!this.deps.hostImage)
-      return [{ failed: 'pictures are not enabled on this bot' }];
     const out: InboundPicture[] = [];
     for (const a of images) {
       if (a.size > MAX_CHAT_IMAGE_BYTES) {
@@ -543,24 +550,16 @@ export class SignalUI {
         continue;
       }
       try {
-        const bytes = await this.deps.api.attachment(a.id);
-        const hosted = await this.deps.hostImage(new Uint8Array(bytes));
-        if (hosted.ok)
-          out.push({
-            url: hosted.url,
-            ...viewable(new Uint8Array(bytes), hosted.type),
-          });
-        else {
+        const bytes = new Uint8Array(await this.deps.api.attachment(a.id));
+        const hosted = this.deps.hostImage
+          ? await this.deps.hostImage(bytes)
+          : null;
+        if (hosted && !hosted.ok)
           this.deps.log?.warn('Could not host a received photo', {
             reason: hosted.reason,
           });
-          out.push({
-            failed:
-              hosted.reason === 'not-an-image' || hosted.reason === 'too-large'
-                ? 'it is not a supported picture'
-                : 'the picture server did not take it',
-          });
-        }
+        // Read by the agent also when it could not be hosted.
+        out.push(receivedPicture(bytes, hosted));
       } catch (err) {
         this.deps.log?.warn('Could not download a received photo', {
           error: String(err),
@@ -569,6 +568,30 @@ export class SignalUI {
       }
     }
     return out;
+  }
+
+  /**
+   * The bot's reaction on a message, as a turn's `react` (nothing when the
+   * API has no reactions or the message carries no timestamp to point at).
+   */
+  private reactOn(recipient: string, msg: SignalMessage): { react?: React } {
+    const api = this.deps.api;
+    if (!api.react || !msg.timestamp) return {};
+    let shown: string | null = null;
+    return {
+      react: async emoji => {
+        // Signal removes a reaction by naming it.
+        if (emoji === null && shown === null) return;
+        await api.react!({
+          recipient,
+          targetAuthor: msg.sourceUuid,
+          timestamp: msg.timestamp,
+          emoji: emoji ?? shown!,
+          ...(emoji === null ? { remove: true } : {}),
+        });
+        shown = emoji;
+      },
+    };
   }
 
   /**

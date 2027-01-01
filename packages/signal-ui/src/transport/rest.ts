@@ -44,8 +44,21 @@ export interface SendRequest {
 export interface SignalApi {
   listGroups(): Promise<RestGroup[]>;
   send(req: SendRequest): Promise<void>;
+  /** Put the bot's reaction on a message, or take it off (`remove`). */
+  react?(req: ReactionRequest): Promise<void>;
   attachment(id: string): Promise<Buffer>;
   joinGroup(groupId: string): Promise<void>;
+}
+
+/** The bot's reaction on one message. */
+export interface ReactionRequest {
+  /** Where the message is: a group's API id or a person's ACI. */
+  recipient: string;
+  /** Who wrote the message, and when (its Signal timestamp). */
+  targetAuthor: string;
+  timestamp: number;
+  emoji: string;
+  remove?: boolean;
 }
 
 export class SignalRestError extends Error {
@@ -118,6 +131,18 @@ export class SignalRestClient implements SignalApi {
                 : {}),
             }
           : {}),
+      }),
+    });
+  }
+
+  async react(req: ReactionRequest): Promise<void> {
+    await this.call(`/v1/reactions/${encodeURIComponent(this.number)}`, {
+      method: req.remove ? 'DELETE' : 'POST',
+      body: JSON.stringify({
+        recipient: req.recipient,
+        reaction: req.emoji,
+        target_author: req.targetAuthor,
+        timestamp: req.timestamp,
       }),
     });
   }

@@ -172,6 +172,7 @@ export class WhatsAppBot {
           dashboardUrl: config.dashboardUrl,
           autoAttachPictures: config.chat.autoAttachPictures,
           boards: config.chat.boards,
+          marks: config.chat.reactions,
           media: { servers: resolveMediaServers(config.mediaServers) },
           log,
         }),
@@ -211,6 +212,7 @@ export class WhatsAppBot {
           linkCodeTtlMs: config.chat.linkCodeTtlMs,
           telegramBot: config.chat.telegramBot,
           memberRecheckMs: config.chat.memberRecheckMs,
+          reactions: config.chat.reactions,
           listGroups: async () => {
             if (!this.socket) return [];
             return Object.values(

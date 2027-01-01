@@ -64,6 +64,12 @@ export interface ChatConfig {
   readonly autoAttachPictures: boolean;
   /** CHAT_BOARDS: rendered task/calendar/roles images. */
   readonly boards: boolean;
+  /**
+   * CHAT_REACTIONS: the assistant marks a message (👀 while it works and
+   * when it took something in, ✅ when it did what was asked) instead of
+   * answering "noted" or "done" in words. Default on.
+   */
+  readonly reactions: boolean;
   /** CHAT_FFMPEG: binary for voice-note conversion ('off' = never). */
   readonly ffmpeg: string | null;
   /** CHAT_ATTACHMENT_CACHE_MINUTES: how long received photos can be replied to. */
@@ -120,6 +126,7 @@ export function loadChatConfig(
     memberRecheckMs: num(env.CHAT_MEMBER_RECHECK_SECONDS, 60, 0) * 1000,
     autoAttachPictures: flag(env.CHAT_AUTO_ATTACH_PICTURES, true),
     boards: flag(env.CHAT_BOARDS, true),
+    reactions: flag(env.CHAT_REACTIONS, true),
     ffmpeg: !ffmpeg || /^(off|false|no|0|none)$/i.test(ffmpeg) ? null : ffmpeg,
     attachmentCacheMs: num(env.CHAT_ATTACHMENT_CACHE_MINUTES, 30, 0) * 60000,
     proactiveMs: num(env.CHAT_PROACTIVE_SECONDS, 60, 0) * 1000,

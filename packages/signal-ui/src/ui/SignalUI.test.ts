@@ -13,7 +13,12 @@ import {
 import { JPEG_BYTES, PNG_BYTES, memoryStore } from '@holons/chat-ui/testing';
 import { chatMemberSubject, createSecretCustody } from '@holons/core/auth';
 import { MENTION_PLACEHOLDER } from '../transport/envelope.js';
-import type { RestGroup, SendRequest, SignalApi } from '../transport/rest.js';
+import type {
+  ReactionRequest,
+  RestGroup,
+  SendRequest,
+  SignalApi,
+} from '../transport/rest.js';
 import { SignalGroupDirectory } from './groupDirectory.js';
 import { SignalUI, type SignalUIDeps } from './SignalUI.js';
 
@@ -206,6 +211,47 @@ describe('SignalUI — groups', () => {
       quote: { author: ADA },
     });
     expect(t.createHolon).toHaveBeenCalledWith('Orto comune');
+  });
+
+  it('marks the message instead of answering "done", and takes the eyes off when it answers in words', async () => {
+    const reacted: ReactionRequest[] = [];
+    const t = setup({
+      answer: input =>
+        /task/.test(input.text)
+          ? { text: '✅', images: [], ack: 'done' }
+          : { text: 'Two are left.', images: [] },
+    });
+    t.api.react = vi.fn(async (req: ReactionRequest) => void reacted.push(req));
+    await t.ui.start();
+    await deliver(t.ui, groupFrame(ADA, 'add a task to fix the gate'));
+    expect(t.sent).toEqual([]);
+    expect(reacted.map(r => [r.emoji, r.remove ?? false])).toEqual([
+      ['👀', false],
+      ['✅', false],
+    ]);
+    expect(reacted[0]).toMatchObject({
+      recipient: 'group.g1',
+      targetAuthor: ADA,
+    });
+
+    reacted.length = 0;
+    await deliver(t.ui, groupFrame(ADA, 'what is left?'));
+    await new Promise(r => setTimeout(r, 0));
+    expect(t.sent).toHaveLength(1);
+    // Signal takes a reaction off by naming it.
+    expect(reacted.map(r => [r.emoji, r.remove ?? false])).toEqual([
+      ['👀', false],
+      ['👀', true],
+    ]);
+  });
+
+  it('an API without reactions gets the mark as a message', async () => {
+    const t = setup({
+      answer: () => ({ text: '✅', images: [], ack: 'done' }),
+    });
+    await t.ui.start();
+    await deliver(t.ui, groupFrame(ADA, 'add a task to fix the gate'));
+    expect(t.sent[0]).toMatchObject({ recipient: 'group.g1', message: '✅' });
   });
 
   it('ignores someone who is not a member (after one refresh)', async () => {

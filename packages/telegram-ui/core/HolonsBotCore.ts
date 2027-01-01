@@ -45,6 +45,12 @@ interface TagsLike {
   handleCardPhoto(ctx: Context): unknown;
 }
 
+/** The slice of the assistant (src/AIChat.ts) that this module touches. */
+interface AIChatLike {
+  /** Take a private photo no other flow claimed; true when it did. */
+  takePhoto(ctx: Context): boolean;
+}
+
 /** The slice of the Quests service that this module touches. */
 interface QuestsLike {
   quest(command: string, ctx: Context): unknown;
@@ -381,6 +387,9 @@ class HolonsBot {
       const expenses = await this.container.get<ExpensesLike>('expenses');
       const library = await this.container.get<LibraryLike | null>('library');
       const tags = await this.container.get<TagsLike>('tags');
+      const aiChat = await this.container
+        .get<AIChatLike | null>('aiChat')
+        .catch(() => null);
 
       // Debug: Log all messages to see what's coming through
       telebot.on('message', (ctx, next) => {
@@ -440,12 +449,9 @@ class HolonsBot {
           }
         }
 
-        // Handle QR code processing here if needed
-        try {
-          // QR code processing logic would go here
-        } catch (error) {
-          console.log('QR processing error:', errorMessage(error));
-        }
+        // Nothing claimed it: in a private chat the assistant reads it
+        // (a bill, a card), with the caption as the request.
+        if (aiChat?.takePhoto(ctx)) return;
       });
 
       console.log('[HolonsBotCore] Photo handler setup completed');

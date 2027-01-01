@@ -81,10 +81,20 @@ function setup(
     image?: Buffer;
     caption?: string;
   }> = [];
+  const reacted: Array<{ jid: string; emoji: string; key: unknown }> = [];
   const listeners = new Map<string, (arg: any) => void>();
   const sock: SocketLike = {
     user: { id: `${BOT_PN}:7@s.whatsapp.net`, lid: '900:7@lid' },
     async sendMessage(jid, content) {
+      // The bot's marks on a message are not messages: kept apart.
+      if ('react' in content) {
+        reacted.push({
+          jid,
+          emoji: content.react.text,
+          key: content.react.key,
+        });
+        return {};
+      }
       sent.push({ jid, ...content });
       return { key: { id: `out${sent.length}` } };
     },
@@ -150,6 +160,7 @@ function setup(
   return {
     ui,
     sent,
+    reacted,
     agent,
     replies,
     createHolon,
@@ -646,9 +657,44 @@ describe('WhatsAppUI — pictures', () => {
         imageMessage: { caption: `@${BOT_PN} save this`, contextInfo: mention },
       },
     });
+    // Not stored, and still shown to the model: the bill is read anyway.
     expect(t.replies[0].pictures).toEqual([
-      { failed: 'the picture server did not take it' },
+      {
+        failed: 'the picture server did not take it',
+        image: {
+          mediaType: 'image/jpeg',
+          data: Buffer.from(JPEG_BYTES).toString('base64'),
+        },
+      },
     ]);
+  });
+});
+
+describe('WhatsAppUI — marks', () => {
+  it('"done" is a ✅ on the member\'s message, not a message', async () => {
+    const t = setup({
+      answer: () => ({ text: '✅', images: [], ack: 'done' }),
+    });
+    const msg = groupMsg(G1, BO, 'add a task to fix the gate');
+    await t.ui.handleMessage(msg);
+    expect(t.sent).toEqual([]);
+    expect(t.reacted.map(r => r.emoji)).toEqual(['👀', '✅']);
+    expect(t.reacted.every(r => r.jid === G1 && r.key === msg.key)).toBe(true);
+  });
+
+  it('an answer in words is sent and the eyes are taken off', async () => {
+    const t = setup();
+    await t.ui.handleMessage(groupMsg(G1, BO, 'what is left?'));
+    await new Promise(r => setTimeout(r, 0));
+    expect(t.sent).toHaveLength(1);
+    expect(t.reacted.map(r => r.emoji)).toEqual(['👀', '']);
+  });
+
+  it('with reactions off the assistant only writes', async () => {
+    const t = setup({ extra: { reactions: false } });
+    await t.ui.handleMessage(groupMsg(G1, BO, 'what is left?'));
+    expect(t.reacted).toEqual([]);
+    expect(t.sent).toHaveLength(1);
   });
 });
 

@@ -24,6 +24,10 @@
  *   on, the core policy (allowlist, daily cap) decides.
  * - one roster sync per group, re-synced on membership changes, leavers unseated
  * - voice notes transcribed (or the member asked for text), photos hosted
+ * - marks instead of words (reactions.ts): 👀 on the member's message while
+ *   the assistant works on it, left there when it only took something in,
+ *   ✅ when it did what was asked; a reply in words only when there is
+ *   something to say
  * - the agent turn as the sender, pinned to the bound holon, with a
  *   membership re-check before any write
  * - sign-in with this app (`@holons/core/auth` chat-login): `login <code>`
@@ -92,6 +96,7 @@ import type { GroupHistories } from './history.js';
 import { textReply, type ChatReply } from './media/reply.js';
 import type { MembershipSync } from './membership.js';
 import type { PremiumGate } from './premium.js';
+import { TurnMark, type Ack, type React } from './reactions.js';
 import type { Log, SandboxActor } from './types.js';
 import type { HeardInChat } from './toolSource.js';
 
@@ -183,6 +188,13 @@ export interface ChatSandboxDeps {
    * (`PERSONAL_HOLONS_LENS`). Absent: private chats answer only commands.
    */
   personal?: ChatBindingStore;
+  /**
+   * Marks on the member's message (`GroupTurn.react`); false = never, the
+   * assistant always answers in a message (CHAT_REACTIONS). Default true.
+   */
+  marks?: boolean;
+  /** This app's emoji for a mark, where it cannot show the usual one. */
+  markEmoji?: Partial<Record<Ack, string>>;
   now?: () => number;
   log?: Log;
 }
@@ -216,6 +228,12 @@ export interface GroupTurn {
   quoted?: QuotedContext;
   /** Re-check (fresh roster) that the sender is still in the group. */
   stillMember?: () => Promise<boolean>;
+  /**
+   * Put an emoji on this message as the bot's reaction (null takes it off).
+   * With it the assistant marks the message instead of answering "noted" or
+   * "done" in words (reactions.ts). Absent: the app has no reactions.
+   */
+  react?: React;
 }
 
 /** A private message to the bot, from anyone. */
@@ -234,6 +252,7 @@ export interface PrivateTurn extends DirectTurn {
   documents?: GroupTurn['documents'];
   audio?: GroupTurn['audio'];
   quoted?: QuotedContext;
+  react?: GroupTurn['react'];
 }
 
 /** The binding id of a private chat: one per account, never a group's id. */
@@ -539,7 +558,14 @@ export class ChatSandbox {
    */
   async handleGroupMessage(turn: GroupTurn): Promise<ChatReply | null> {
     this.attention.reset(turn.chatId);
-    const reply = await this.groupTurn(turn);
+    const mark = this.markOf(turn);
+    let reply: ChatReply | null;
+    try {
+      reply = await this.groupTurn(turn, mark);
+    } catch (err) {
+      await mark.clear();
+      throw err;
+    }
     // A plain answer from the assistant opens the exchange: a question back
     // ("Shall I?") waits for that member's answer, and for a little while a
     // follow-up may reach it without a mention.
@@ -553,9 +579,23 @@ export class ChatSandbox {
           asked: /\?\s*$/.test(reply.text) || reply.text === BARE_MENTION_REPLY,
         }
       );
-      this.report(turn.chatId, reply.text, this.deps.names?.[0] ?? 'Assistant');
+      // A mark is not something the assistant said.
+      if (!reply.ack)
+        this.report(
+          turn.chatId,
+          reply.text,
+          this.deps.names?.[0] ?? 'Assistant'
+        );
     }
-    return reply;
+    return reply ? mark.settle(reply) : null;
+  }
+
+  /** The mark on a turn's message: the app's reactions, unless switched off. */
+  private markOf(turn: Pick<GroupTurn, 'react'>): TurnMark {
+    return new TurnMark(this.deps.marks === false ? null : turn.react, {
+      ...(this.deps.markEmoji ? { emoji: this.deps.markEmoji } : {}),
+      ...(this.deps.log ? { log: this.deps.log } : {}),
+    });
   }
 
   /**
@@ -642,30 +682,38 @@ export class ChatSandbox {
         pictures: await turn.pictures?.(),
       });
     }
-    const said = await this.whatWasSaid(turn, false);
-    if ('reply' in said) return said.reply;
-    const { text, audio, pictures, documents } = said;
-    return this.deps.agent.reply({
-      chatId,
-      holonId,
-      holonName: 'your personal holon',
-      actor,
-      text,
-      ...(pictures.length ? { pictures } : {}),
-      ...(documents.length ? { documents } : {}),
-      ...(audio.length ? { audio } : {}),
-      ...(turn.quoted ? { quoted: turn.quoted } : {}),
-      ...(this.linkCodesEnabled()
-        ? {
-            linkCode: (scope: LinkCodeScope) =>
-              scope === 'person'
-                ? this.issuePersonCode(turn.participant, { inGroup: false })
-                : Promise.resolve(
-                    'Group codes are made in the group itself: send /linkcode there.'
-                  ),
-          }
-        : {}),
-    });
+    const mark = this.markOf(turn);
+    mark.looking();
+    try {
+      const said = await this.whatWasSaid(turn, false);
+      if ('reply' in said) return await mark.settle(said.reply);
+      const { text, audio, pictures, documents } = said;
+      const reply = await this.deps.agent.reply({
+        chatId,
+        holonId,
+        holonName: 'your personal holon',
+        actor,
+        text,
+        ...(pictures.length ? { pictures } : {}),
+        ...(documents.length ? { documents } : {}),
+        ...(audio.length ? { audio } : {}),
+        ...(turn.quoted ? { quoted: turn.quoted } : {}),
+        ...(this.linkCodesEnabled()
+          ? {
+              linkCode: (scope: LinkCodeScope) =>
+                scope === 'person'
+                  ? this.issuePersonCode(turn.participant, { inGroup: false })
+                  : Promise.resolve(
+                      'Group codes are made in the group itself: send /linkcode there.'
+                    ),
+            }
+          : {}),
+      });
+      return await mark.settle(reply);
+    } catch (err) {
+      await mark.clear();
+      throw err;
+    }
   }
 
   /** In-flight founding of personal holons, per private chat. */
@@ -732,7 +780,10 @@ export class ChatSandbox {
     return run;
   }
 
-  private async groupTurn(turn: GroupTurn): Promise<ChatReply | null> {
+  private async groupTurn(
+    turn: GroupTurn,
+    mark: TurnMark
+  ): Promise<ChatReply | null> {
     const command = splitCommand(turn.text);
     if (command) {
       const own = this.commands.get(command.name);
@@ -770,6 +821,9 @@ export class ChatSandbox {
       return textReply(this.deps.premium.offer(binding.holonId));
     }
 
+    // The assistant takes it: the member sees that at once, before the
+    // voice note is heard or the photo fetched.
+    mark.looking();
     const recent = this.recent.get(turn.chatId);
     const said = await this.whatWasSaid(turn, recent.length > 0);
     if ('reply' in said) return said.reply;

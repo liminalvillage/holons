@@ -32,6 +32,30 @@ describe('SignalRestClient', () => {
     );
   });
 
+  it('puts a reaction on a message, and takes it off', async () => {
+    const { http, api } = client(() => new Response(null, { status: 204 }));
+    const target = {
+      recipient: 'group.x',
+      targetAuthor: 'uuid-ada',
+      timestamp: 1700000000001,
+      emoji: '👀',
+    };
+    await api.react(target);
+    await api.react({ ...target, remove: true });
+    const [url, put] = http.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://signal-api:8080/v1/reactions/%2B393510000000');
+    expect(put.method).toBe('POST');
+    expect(JSON.parse(String(put.body))).toEqual({
+      recipient: 'group.x',
+      reaction: '👀',
+      target_author: 'uuid-ada',
+      timestamp: 1700000000001,
+    });
+    expect((http.mock.calls[1] as [string, RequestInit])[1].method).toBe(
+      'DELETE'
+    );
+  });
+
   it('sends text, attachments and the quote in one call', async () => {
     const { http, api } = client(
       () => new Response('{"timestamp":1}', { status: 201 })
