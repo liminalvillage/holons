@@ -53,6 +53,12 @@ async function workshop() {
   return { at, person };
 }
 
+/**
+ * A day a week from now: inside the programme (PROGRAMME_DAYS) on any day
+ * the tests run. A fixed day of next year fell out of it from January on.
+ */
+const soon = (): string => new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+
 async function until(read: () => Promise<string>, ok: RegExp, ms = 25_000): Promise<string> {
   const end = Date.now() + ms;
   for (;;) {
@@ -70,7 +76,7 @@ describe('a meeting place', () => {
     const bo = await person('bo');
 
     expect(await ada.kit('start', '--at', `${at}/`, '--name', 'Valle Alta', '--about', 'A mountain farm.', '--color', '#1d4f63')).toContain('is now at Winter Fair');
-    await ada.kit('add', 'event', '--title', 'Seed swap', '--when', `${new Date().getFullYear() + 1}-01-05T15:00`, '--place', 'The kitchen');
+    await ada.kit('add', 'event', '--title', 'Seed swap', '--when', `${soon()}T15:00`, '--place', 'The kitchen');
     const oil = /id (offer-\w+)/.exec(await ada.kit('add', 'offer', '--title', 'Olive oil', '--category', 'Food', '--quantity', '30', '--unit', 'l'))![1];
     expect(await ada.kit('who')).toBe('Nobody else is here yet.');
     // Commands find the site from the folder it is in, and from inside it.
@@ -139,7 +145,7 @@ describe('a meeting place', () => {
     expect(await readFile(join(ada.cwd, 'holon.json'), 'utf8')).not.toContain(key);
     await expect(ada.kit('start', '--at', at, '--name', 'A', '--about', 'B')).rejects.toThrow(/already has a site/);
 
-    const id = /id (event-\w+)/.exec(await ada.kit('add', 'event', '--title', 'Walk', '--when', `${new Date().getFullYear() + 1}-01-05`))![1];
+    const id = /id (event-\w+)/.exec(await ada.kit('add', 'event', '--title', 'Walk', '--when', soon()))![1];
     await ada.kit('change', id, '--title', 'Long walk', '--repeat', 'weekly');
     expect((await until(() => ada.kit('look'), /repeats weekly, "Long walk"/)).match(/Long walk/g)).toHaveLength(1);
     await ada.kit('about', '--url', 'a.example', '--about', 'New words');
